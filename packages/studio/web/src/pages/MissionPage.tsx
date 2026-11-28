@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useAgentFeed, useProjectSnapshot } from '../api/hooks';
 import { AgentPanel } from '../components/AgentPanel';
@@ -8,28 +8,106 @@ import { Icon } from '../components/Sprite';
 import { Topbar } from '../components/Topbar';
 import { useToast } from '../components/Toast';
 import { formatDate, useI18n } from '../i18n';
-import type { GateSnapshot, VerifyRun } from '../api/types';
+import type { GateSnapshot, StoredScene } from '../api/types';
 
-type PreviewTab = 'build' | 'evidence';
+/** 舞台在看什么：当前场景，还是上一次构建的截图 */
+type StageSource = 'scene' | 'build';
 
-function GateList({ run }: { run?: VerifyRun }) {
-  const { t: translate } = useI18n();
-  const gates = Object.entries(run?.gates ?? {});
-  if (gates.length === 0) {
-    return <div className="studio-agent-empty">{translate('studio.noRunRecorded')}</div>;
-  }
+const FACING = ['north', 'east', 'south', 'west'] as const;
+
+function GateRow({ name, gate }: { name: string; gate: GateSnapshot }) {
+  const { t } = useI18n();
   return (
-    <div className="studio-gate-list">
-      {gates.map(([name, gate]) => (
-        <div className={`studio-gate-row ${gateStatusClass(gate.status)}`} key={name}>
-          <span className="dot" />
-          <strong>{name}</strong>
-          <span className="gate-state">{translate(gateStatusKey(gate.status))}</span>
-          <small>{gate.detail ?? ''}</small>
-        </div>
-      ))}
+    <div className={`inspector-gate ${gateStatusClass(gate.status)}`}>
+      <span className="dot" />
+      <strong>{name}</strong>
+      <span>{t(gateStatusKey(gate.status))}</span>
+      <small>{gate.detail ?? ''}</small>
     </div>
   );
+}
+
+/** 选中一栋房子时的属性面板：这一栏存在的理由就是"它到底是什么"。 */
+function BuildingInspector({
+  scene,
+  buildingId,
+  onClear,
+}: {
+  scene: StoredScene;
+  buildingId: string;
+  onClear: () => void;
+}) {
+  const { t } = useI18n();
+  const building = scene.layout.buildings.find((item) => item.id === buildingId);
+  if (!building) return null;
+  const rows: Array<[string, string]> = [
+    [t('studio.prefab'), building.prefab],
+    [t('studio.band'), building.band ?? '—'],
+    [t('studio.floors'), String(building.floors ?? '—')],
+    [
+      t('studio.facing'),
+      building.facing === undefined ? '—' : t(`studio.facing.${FACING[building.facing] ?? 'north'}`),
+    ],
+    [t('studio.footprint'), `${building.rect.w}×${building.rect.h}`],
+    [t('studio.elevation'), String(building.elevation ?? 0)],
+    [t('studio.entrance'), building.entrance ? `${building.entrance.x},${building.entrance.y}` : '—'],
+  ];
+  return (
+    <section className="inspector-block inspector-selected">
+      <div className="inspector-head">
+        <span>{t('studio.selectedBuilding')}</span>
+        <button className="icon-btn" type="button" title={t('studio.clearSelection')} onClick={onClear}>
+          <Icon name="x" />
+        </button>
+      </div>
+      <div className="inspector-title">
+        <strong>{building.prefab}</strong>
+        <small>
+          {building.rect.x},{building.rect.y}
+        </small>
+      </div>
+      <dl className="kv-list">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+
+/**
+ * 按容器的实际尺寸算出"等比放下"的盒子。
+ *
+ * 场景 SVG 的坐标系就是 layout 的坐标系，所以叠在上面的点选格子按百分比定位；
+ * 只要外层盒子和画面一样大，点选就不会偏。用 aspect-ratio + width:100% 做不到
+ * "contain"（容器更矮时会被裁掉或拉伸），所以这里实测一次再摆。
+ */
+function useContainBox(
+  ref: React.RefObject<HTMLDivElement | null>,
+  ratio: number,
+): { width: number; height: number } | undefined {
+  const [box, setBox] = useState<{ width: number; height: number }>();
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || !Number.isFinite(ratio) || ratio <= 0) return;
+    const measure = () => {
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      if (!width || !height) return;
+      setBox(width / ratio <= height
+        ? { width, height: Math.round(width / ratio) }
+        : { width: Math.round(height * ratio), height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, ratio]);
+  return box;
 }
 
 export function MissionPage() {
@@ -38,15 +116,29 @@ export function MissionPage() {
   const queryClient = useQueryClient();
   const snapshot = useProjectSnapshot();
   const agent = useAgentFeed();
-  const [tab, setTab] = useState<PreviewTab>('build');
+  const [source, setSource] = useState<StageSource>('scene');
+  const [sceneId, setSceneId] = useState<string>();
+  const [selectedBuilding, setSelectedBuilding] = useState<string>();
   const [playUrl, setPlayUrl] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const canvasRef = useRef<HTMLDivElement>(null);
 
   const build = snapshot.data?.build;
   const latest = build?.latestRun;
-  const gates = useMemo(() => Object.values(latest?.gates ?? {}), [latest]);
-  const passed = gates.filter((gate) => (gate as GateSnapshot).status === 'pass').length;
+  const gates = useMemo(() => Object.entries(latest?.gates ?? {}), [latest]);
+  const passed = gates.filter(([, gate]) => gate.status === 'pass').length;
   const screenshot = build?.screenshot?.url;
+
+  const scenesQuery = useQuery({ queryKey: ['studio', 'scenes'], queryFn: api.scenes });
+  const scenes = scenesQuery.data?.scenes ?? [];
+  const activeSceneId = sceneId ?? scenes[0]?.id;
+  const sceneQuery = useQuery({
+    queryKey: ['studio', 'scene', activeSceneId],
+    queryFn: () => api.scene(activeSceneId as string),
+    enabled: Boolean(activeSceneId),
+  });
+  const scene = sceneQuery.data?.scene;
+  const showScene = source === 'scene' && Boolean(scene);
 
   async function runVerify(visual = false) {
     setBusy(true);
@@ -71,38 +163,30 @@ export function MissionPage() {
     }
   }
 
-  const actions = (
-    <>
-      <span className="saved">
-        <span className="dot" />
-        <span>{snapshot.isSuccess ? t('studio.ready') : t('common.loading')}</span>
-      </span>
-      <button className="button primary" type="button" disabled={busy} onClick={() => void runVerify(false)}>
-        <Icon name="check" /> {t('studio.verify')}
-      </button>
-      <div className="avatar">GD</div>
-    </>
-  );
+  const bounds = scene?.layout.bounds ?? { width: 1, height: 1 };
+  const box = useContainBox(canvasRef, bounds.width / bounds.height);
+  const stageName = showScene && scene
+    ? scene.name
+    : (snapshot.data?.project.name ?? 'Project');
+  const stageMeta = showScene && scene
+    ? `${build?.engine ?? '—'} · ${scene.layout.buildings.length} ${t('common.buildings')} · ${formatDate(scene.createdAt, locale)}`
+    : `${build?.engine ?? '—'} · ${snapshot.data?.assets.length ?? 0} ${t('common.assets')}`;
 
   return (
     <>
       <Topbar
-        actions={actions}
-        crumb={
+        crumb={(
           <>
             <strong>{snapshot.data?.project.name ?? 'Project'}</strong>
             <span className="sep">/</span>
-            <span>{t('studio.build')}</span>
-            <span className="sep">·</span>
-            <span>
-              {build?.engine ?? 'unknown'} · {snapshot.data?.assets.length ?? 0} {t('common.assets')}
-            </span>
+            <span>{t('studio.workbench')}</span>
           </>
-        }
+        )}
+        actions={<div className="avatar">GD</div>}
       />
 
       <main className="mission-grid">
-        <aside className="mission-col mission-col-agent" aria-label={t('studio.agent')}>
+        <aside className="mission-col mission-col-task" aria-label={t('studio.agent')}>
           <AgentPanel
             snapshot={agent.data}
             connected={agent.connected}
@@ -112,29 +196,14 @@ export function MissionPage() {
           />
         </aside>
 
-        <section className="mission-col mission-col-stage" aria-label={t('studio.buildTab')}>
-          <div className="studio-toolbar">
-            <div className="studio-tabs" role="tablist" aria-label={t('studio.buildTab')}>
-              <button
-                className="studio-tab"
-                type="button"
-                role="tab"
-                aria-selected={tab === 'build'}
-                onClick={() => setTab('build')}
-              >
-                {t('studio.buildTab')}
-              </button>
-              <button
-                className="studio-tab"
-                type="button"
-                role="tab"
-                aria-selected={tab === 'evidence'}
-                onClick={() => setTab('evidence')}
-              >
-                {t('studio.evidenceTab')}
-              </button>
+        <section className="mission-col mission-col-stage" aria-label={t('studio.stage')}>
+          <div className="stage-bar">
+            <div className="stage-heading">
+              <span className={`stage-dot ${latest?.ok ? 'ok' : latest ? 'bad' : ''}`} />
+              <strong>{stageName}</strong>
+              <small>{stageMeta}</small>
             </div>
-            <div className="studio-toolbar-actions">
+            <div className="stage-actions">
               <button className="icon-btn" type="button" title={t('studio.play')} onClick={() => void startPlaytest()}>
                 <Icon name="play" />
               </button>
@@ -158,28 +227,83 @@ export function MissionPage() {
             </div>
           </div>
 
-          <div className="preview-wrap">
-            <div className="preview-frame">
-              {playUrl ? (
-                <iframe className="play-frame" title={t('studio.play')} src={playUrl} />
-              ) : tab === 'build' && screenshot ? (
-                <img src={screenshot} alt={t('studio.screenshot')} />
-              ) : (
-                <div className="preview-empty">
-                  <div>
-                    <strong>{t('studio.noScreenshot')}</strong>
-                    <span>{t('studio.noScreenshotHint')}</span>
-                  </div>
+          <div className={`stage-canvas ${showScene ? 'is-scene' : ''}`} ref={canvasRef}>
+            {playUrl ? (
+              <iframe className="play-frame" title={t('studio.play')} src={playUrl} />
+            ) : showScene && scene ? (
+              <div
+                className="stage-scene"
+                style={box ? { width: box.width, height: box.height } : undefined}
+                onClick={() => setSelectedBuilding(undefined)}
+                role="presentation"
+              >
+                <div
+                  className="stage-scene-art"
+                  // 场景 SVG 是求解器直接产出的，坐标系和 layout 一致；
+                  // 这里只负责显示，点选靠在上面盖一层透明格子。
+                  dangerouslySetInnerHTML={{ __html: scene.svg }}
+                />
+                {scene.layout.buildings.map((building) => (
+                  <button
+                    key={building.id}
+                    type="button"
+                    className={`hitbox ${selectedBuilding === building.id ? 'is-selected' : ''}`}
+                    style={{
+                      left: `${(building.rect.x / bounds.width) * 100}%`,
+                      top: `${(building.rect.y / bounds.height) * 100}%`,
+                      width: `${(building.rect.w / bounds.width) * 100}%`,
+                      height: `${(building.rect.h / bounds.height) * 100}%`,
+                    }}
+                    title={building.prefab}
+                    aria-label={building.prefab}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedBuilding(building.id);
+                    }}
+                  />
+                ))}
+              </div>
+            ) : source === 'build' && screenshot ? (
+              <img src={screenshot} alt={t('studio.screenshot')} />
+            ) : (
+              <div className="preview-empty">
+                <div>
+                  <strong>{t('studio.noScreenshot')}</strong>
+                  <span>{t('studio.noScreenshotHint')}</span>
+                  <a className="button secondary empty-cta" href="/scenes">
+                    {t('studio.scenes')}
+                  </a>
                 </div>
-              )}
-            </div>
-            <div className="preview-meta">
-              <span>{screenshot ?? '—'}</span>
-              <span className="spacer" />
-              <span>{latest ? formatDate(latest.createdAt, locale) : 'NO RUN'}</span>
-              <span className="sep">·</span>
-              <span>{build?.engine ?? '—'}</span>
-            </div>
+              </div>
+            )}
+          </div>
+
+          <div className="stage-strip" role="tablist" aria-label={t('studio.history')}>
+            <button
+              type="button"
+              className={`stage-thumb ${source === 'build' ? 'is-active' : ''}`}
+              onClick={() => setSource('build')}
+            >
+              <Icon name="folder" />
+              <span>{t('studio.buildShot')}</span>
+            </button>
+            {scenes.slice(0, 7).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`stage-thumb ${source === 'scene' && activeSceneId === item.id ? 'is-active' : ''}`}
+                title={`${item.name} · ${item.buildings} ${t('common.buildings')}`}
+                onClick={() => {
+                  setSource('scene');
+                  setSceneId(item.id);
+                  setSelectedBuilding(undefined);
+                }}
+              >
+                <span className={`thumb-dot ${item.pass ? 'ok' : 'bad'}`} />
+                <span>{item.name}</span>
+              </button>
+            ))}
+            {scenes.length === 0 && <span className="context-path">{t('studio.noScenes')}</span>}
           </div>
 
           <section className="studio-log" aria-label={t('studio.latestVerification')}>
@@ -191,90 +315,87 @@ export function MissionPage() {
           </section>
         </section>
 
-        <aside className="mission-col mission-col-context" aria-label={t('studio.projectMeta')}>
-          <div className="studio-gate-head">
-            <div className="eyebrow">
-              {t('studio.releaseGate')} <span className="accent">/</span> {latest ? 'RUN' : 'NO RUN'}
+        <aside className="mission-col mission-col-inspector" aria-label={t('studio.inspector')}>
+          {selectedBuilding && scene ? (
+            <BuildingInspector
+              scene={scene}
+              buildingId={selectedBuilding}
+              onClear={() => setSelectedBuilding(undefined)}
+            />
+          ) : null}
+
+          <section className="inspector-block">
+            <div className="inspector-head">
+              <span>{t('studio.releaseGate')}</span>
+              <span>{latest ? 'RUN' : 'NO RUN'}</span>
             </div>
-            <div className="studio-score">
+            <div className="inspector-score">
               <strong>{passed}</strong>
               <span>/{gates.length || 3}</span>
-              <span className="studio-gate-word">{latest ? (latest.ok ? t('studio.verified') : t('studio.needsFix')) : t('studio.notVerified')}</span>
+              <small className={latest?.ok ? 'ok' : latest ? 'bad' : ''}>
+                {latest ? (latest.ok ? t('studio.verified') : t('studio.needsFix')) : t('studio.notVerified')}
+              </small>
             </div>
-          </div>
-          <GateList run={latest} />
-          <div className="studio-verify">
-            <button className="button primary" type="button" disabled={busy} onClick={() => void runVerify(false)}>
+            <div className="inspector-gates">
+              {gates.length === 0 && <p className="context-path">{t('studio.noRunRecorded')}</p>}
+              {gates.map(([name, gate]) => (
+                <GateRow key={name} name={name} gate={gate} />
+              ))}
+            </div>
+            <button
+              className="button primary inspector-verify"
+              type="button"
+              disabled={busy}
+              onClick={() => void runVerify(false)}
+            >
               <Icon name="check" /> {t('studio.runVerification')}
             </button>
+          </section>
+
+          <details className="inspector-details">
+            <summary>{t('studio.details')}</summary>
+            <div className="inspector-detail-body">
+              <div className="context-title">
+                <span>{t('studio.buildContract')}</span>
+                <span>{build?.manifest && build?.lockfile ? t('studio.ready') : t('studio.incomplete')}</span>
+              </div>
+              <ul className="context-list">
+                <li>
+                  <span>{t('studio.manifest')}</span>
+                  <strong>{build?.manifest ? t('common.present') : t('common.missing')}</strong>
+                </li>
+                <li>
+                  <span>{t('studio.lockfile')}</span>
+                  <strong>{build?.lockfile ? t('common.present') : t('common.missing')}</strong>
+                </li>
+              </ul>
+              <div className="context-title">
+                <span>{t('studio.session')}</span>
+                <span>{build?.session ? `${build.session.steps ?? 0} ${t('studio.steps')}` : '—'}</span>
+              </div>
+              <p className="context-path">{snapshot.data?.project.root ?? '—'}</p>
+              <div className="context-title">
+                <span>{t('studio.recentRuns')}</span>
+                <span>{build?.runs.length ?? 0}</span>
+              </div>
+              <div className="context-runs">
+                {(build?.runs ?? []).slice(0, 5).map((run) => (
+                  <div className="context-run" key={run.id}>
+                    <span className={run.ok ? 'ok' : 'bad'}>{run.ok ? '✓' : '✕'}</span>
+                    <span>{formatDate(run.createdAt, locale)}</span>
+                    <span>{run.durationMs}ms</span>
+                  </div>
+                ))}
+                {(build?.runs.length ?? 0) === 0 && <p className="context-path">{t('studio.noRuns')}</p>}
+              </div>
+            </div>
+          </details>
+
+          <div className="inspector-foot">
+            <a className="button secondary" href="/assets">
+              <Icon name="folder" /> {t('studio.assetCanvas')}
+            </a>
           </div>
-
-          <section className="context-card">
-            <div className="eyebrow">{t('studio.projectBuild')}</div>
-            <h2>{snapshot.data?.project.name ?? 'Project'}</h2>
-            <div className="context-meta">
-              <span>{build?.engine ?? t('studio.unknownEngine')}</span>
-              <span className="sep">/</span>
-              <span>
-                {snapshot.data?.assets.length ?? 0} {t('common.assets')}
-              </span>
-            </div>
-            <p className="context-path">{snapshot.data?.project.root ?? '—'}</p>
-            <div className="context-actions">
-              <a className="button secondary" href="/assets">
-                <Icon name="folder" /> {t('studio.assetCanvas')}
-              </a>
-            </div>
-          </section>
-
-          <section className="context-card">
-            <div className="context-title">
-              <span>{t('studio.buildContract')}</span>
-              <span>{build?.manifest && build?.lockfile ? t('studio.ready') : t('studio.incomplete')}</span>
-            </div>
-            <ul className="context-list">
-              <li>
-                <span>{t('studio.manifest')}</span>
-                <strong>{build?.manifest ? t('common.present') : t('common.missing')}</strong>
-              </li>
-              <li>
-                <span>{t('studio.lockfile')}</span>
-                <strong>{build?.lockfile ? t('common.present') : t('common.missing')}</strong>
-              </li>
-            </ul>
-          </section>
-
-          <section className="context-card">
-            <div className="context-title">
-              <span>{t('studio.session')}</span>
-              <span>{build?.session ? `${build.session.steps ?? 0} ${t('studio.steps')}` : t('studio.sessionNoneState')}</span>
-            </div>
-            {build?.session ? (
-              <p className="context-path">
-                {build.session.updatedAt ? formatDate(build.session.updatedAt, locale) : '—'} · {build.session.eventCount ?? 0}{' '}
-                {t('studio.events')}
-              </p>
-            ) : (
-              <p className="context-note">{t('studio.sessionNone')}</p>
-            )}
-          </section>
-
-          <section className="context-card">
-            <div className="context-title">
-              <span>{t('studio.recentRuns')}</span>
-              <span>{build?.runs.length ?? 0}</span>
-            </div>
-            <div className="context-runs">
-              {(build?.runs ?? []).slice(0, 5).map((run) => (
-                <div className="context-run" key={run.id}>
-                  <span className={run.ok ? 'ok' : 'bad'}>{run.ok ? '✓' : '✕'}</span>
-                  <span>{formatDate(run.createdAt, locale)}</span>
-                  <span>{run.durationMs}ms</span>
-                </div>
-              ))}
-              {(build?.runs.length ?? 0) === 0 && <p className="context-path">{t('studio.noRuns')}</p>}
-            </div>
-          </section>
         </aside>
       </main>
     </>

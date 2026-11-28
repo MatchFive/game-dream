@@ -19,7 +19,7 @@ describe('studio top bar navigation', () => {
     for (const route of ['to="/"', 'to="/assets"', 'to="/settings"']) {
       expect(topbar).toContain(route);
     }
-    for (const key of ['studio.mission', 'studio.assets', 'studio.settings']) {
+    for (const key of ['studio.workbench', 'studio.assets', 'studio.settings']) {
       expect(topbar).toContain(key);
     }
   });

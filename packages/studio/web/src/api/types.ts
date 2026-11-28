@@ -180,8 +180,22 @@ export interface StoredScene {
   createdAt: string;
   spec: { unmet?: string[]; [key: string]: unknown };
   layout: {
-    buildings: Array<{ id: string; prefab: string; rect: { x: number; y: number; w: number; h: number } }>;
-    props: Array<{ id: string; type: string }>;
+    buildings: Array<{
+      id: string;
+      prefab: string;
+      rect: { x: number; y: number; w: number; h: number };
+      role?: string;
+      /** 0=北 1=东 2=南 3=西 */
+      facing?: number;
+      floors?: number;
+      band?: 'main' | 'street' | 'back' | 'yard' | 'outskirt';
+      elevation?: number;
+      entrance?: { x: number; y: number };
+      typology?: 'street-wall' | 'courtyard' | 'standalone';
+      color?: string;
+      roof?: string;
+    }>;
+    props: Array<{ id: string; type: string; at?: { x: number; y: number } }>;
     lots: Array<{ id: string; kind: string }>;
     anchors: Array<{ id: string; kind: string }>;
     bounds: { width: number; height: number };

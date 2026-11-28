@@ -22,14 +22,16 @@ export function Topbar({ crumb, actions }: TopbarProps) {
       </a>
       <div className="crumb">{crumb}</div>
       <nav className="studio-nav" aria-label="Studio sections">
-        <NavLink to="/projects">{t('studio.projects')}</NavLink>
         <NavLink to="/" end>
-          {t('studio.mission')}
+          {t('studio.workbench')}
         </NavLink>
-        <NavLink to="/assets">{t('studio.assets')}</NavLink>
         <NavLink to="/scenes">{t('studio.scenes')}</NavLink>
+        <NavLink to="/assets">{t('studio.assets')}</NavLink>
         <NavLink to="/library">{t('studio.library')}</NavLink>
-        <NavLink to="/settings">{t('studio.settings')}</NavLink>
+        <NavLink to="/projects">{t('studio.projects')}</NavLink>
+        <NavLink className="studio-nav-gear" to="/settings" title={t('studio.settings')} aria-label={t('studio.settings')}>
+          <Icon name="gear" />
+        </NavLink>
       </nav>
       <div className="top-actions">
         <button

@@ -446,6 +446,9 @@ export function AgentPanel({ snapshot, connected, onChanged }: AgentPanelProps) 
           rows={2}
         />
         <div className="studio-agent-options">
+          <details className="studio-agent-params">
+            <summary>{t('studio.params')}</summary>
+            <div className="studio-agent-params-body">
           <label className="studio-check">
             <input type="checkbox" checked={resume} onChange={(event) => setResume(event.target.checked)} />{' '}
             <span>{t('studio.agentResume')}</span>
@@ -490,6 +493,8 @@ export function AgentPanel({ snapshot, connected, onChanged }: AgentPanelProps) 
               onChange={(event) => setMaxCost(event.target.value)}
             />
           </label>
+            </div>
+          </details>
           {run?.status === 'running' || run?.status === 'awaiting-approval' ? (
             <button
               className="button secondary"
