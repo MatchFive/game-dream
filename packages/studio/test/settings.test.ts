@@ -91,6 +91,16 @@ describe('studio settings and projects', () => {
       expect(JSON.parse(readFileSync(join(target, '.gamedream', 'engine.json'), 'utf8')).engine)
         .toBe('web');
 
+      // 中文目录名必须能用：以前强行 slug 成 a-z0-9 会变空串，报一句看不懂的 name is required
+      const chinese = join(workspace, '城墙镇');
+      const cjk = await fetch(`${studio.url}/api/projects`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: '城墙镇', engine: 'web', dir: chinese }),
+      }).then((response) => response.json()) as { project: { name: string; path: string } };
+      expect(cjk.project.path).toBe(chinese);
+      expect(existsSync(join(chinese, 'index.html'))).toBe(true);
+
       // 空目录：不指定引擎就打回，指定了就声明成该引擎的项目
       const blank = join(workspace, 'blank-folder');
       mkdirSync(blank, { recursive: true });

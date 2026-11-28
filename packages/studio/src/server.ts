@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgentManager, AGENT_POLICY_TOOLS } from './agent.js';
 import { AssetAgentManager } from './asset-agent.js';
@@ -968,12 +968,19 @@ async function handleWorkspaceApi(
       const engine: ProjectEngine = body.engine === 'unity' || body.engine === 'web'
         ? body.engine
         : 'godot';
-      const name = (requestedName || `project-${Date.now().toString(36)}`)
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, '-')
-        .replace(/^-+|-+$/g, '')
+      // 目录名就是文件夹名：中文名必须能用（以前强行 slug 成 a-z0-9，
+      // 「无法编辑」会被转成空串，然后报一句看不懂的 name is required）。
+      const rawName = requestedName
+        || (typeof body.dir === 'string' && body.dir.trim()
+          ? basename(resolve(body.dir.trim()))
+          : '')
+        || `project-${Date.now().toString(36)}`;
+      const name = rawName
+        .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
+        .replace(/\s+/g, ' ')
+        .replace(/^[.\s-]+|[.\s-]+$/g, '')
         .slice(0, 60);
-      if (!name) throw new Error('project name is required');
+      if (!name) throw new Error('项目名不能全是空格或非法字符');
       // 目录可以指定到工作区外（绝对路径），不指定就落在 <workspace>/<name>。
       const requestedDir = typeof body.dir === 'string' ? body.dir.trim() : '';
       const projectPath = requestedDir

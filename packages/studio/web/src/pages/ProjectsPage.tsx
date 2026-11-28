@@ -170,7 +170,7 @@ export function ProjectsPage() {
             <p className="context-note">{t('settings.createNote')}</p>
             <div className="settings-actions">
               <button className="button primary" type="button" disabled={busy} onClick={() => void createProject()}>
-                {t('settings.create')}
+                {busy ? t('settings.creating') : t('settings.create')}
               </button>
             </div>
 
