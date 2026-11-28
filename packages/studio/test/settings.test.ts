@@ -63,6 +63,58 @@ describe('studio settings and projects', () => {
     expect(findRunningStudio(project)).toBeUndefined();
   });
 
+  it('creates a project in a chosen directory and engine, and can adopt an empty folder', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'gamedream-newproject-'));
+    const current = join(workspace, 'current');
+    mkdirSync(current, { recursive: true });
+    writeFileSync(join(current, 'project.godot'), '[application]\n');
+    const studio = await startStudioServer({
+      projectDir: current,
+      workspaceDir: workspace,
+      port: 0,
+      cliEntry: fakeCreateCli(workspace),
+    });
+    try {
+      // 指定目录 + 引擎：Web 走"只建空壳"，不假装生成了游戏
+      const target = join(workspace, 'my-web-game');
+      const created = await fetch(`${studio.url}/api/projects`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'my-web-game', engine: 'web', dir: target }),
+      }).then((response) => response.json()) as {
+        project: { engine: string; path: string };
+        note?: string;
+      };
+      expect(created.project.engine).toBe('web');
+      expect(created.project.path).toBe(target);
+      expect(existsSync(join(target, 'index.html'))).toBe(true);
+      expect(JSON.parse(readFileSync(join(target, '.gamedream', 'engine.json'), 'utf8')).engine)
+        .toBe('web');
+
+      // 空目录：不指定引擎就打回，指定了就声明成该引擎的项目
+      const blank = join(workspace, 'blank-folder');
+      mkdirSync(blank, { recursive: true });
+      const refused = await fetch(`${studio.url}/api/projects/open`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: blank }),
+      });
+      expect(refused.status).toBe(409);
+      expect((await refused.json() as { needsEngine?: boolean }).needsEngine).toBe(true);
+
+      const adopted = await fetch(`${studio.url}/api/projects/open`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: blank, engine: 'godot' }),
+      }).then((response) => response.json()) as { project: { engine: string } };
+      expect(adopted.project.engine).toBe('godot');
+      expect(JSON.parse(readFileSync(join(blank, '.gamedream', 'engine.json'), 'utf8')).engine)
+        .toBe('godot');
+    } finally {
+      await studio.close();
+    }
+  });
+
   it('does not mistake a filesystem root for a workspace', () => {
     // 仓库落在盘符根下（F://game-dream）时，父目录是 F://，不是工作区；
     // 退回到项目目录，否则设置会写进 F://.gamedream 且设置页看起来永远是空的。
@@ -158,7 +210,9 @@ describe('studio settings and projects', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ path: unknown }),
       });
-      expect(rejected.status).toBe(400);
+      // 认不出引擎 → 409 + needsEngine，把选择权交回去，不猜
+      expect(rejected.status).toBe(409);
+      expect((await rejected.json() as { needsEngine?: boolean }).needsEngine).toBe(true);
     } finally {
       await studio.close();
     }

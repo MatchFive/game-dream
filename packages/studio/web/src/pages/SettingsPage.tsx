@@ -9,6 +9,8 @@ import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
 import type { PublicSettings } from '../api/types';
 
+type EngineChoice = 'godot' | 'unity' | 'web';
+
 interface FormState {
   provider: 'auto' | 'fake' | 'openai';
   model: string;
@@ -49,7 +51,10 @@ export function SettingsPage() {
   const [status, setStatus] = useState('');
   const [projectName, setProjectName] = useState('');
   const [projectPrompt, setProjectPrompt] = useState('');
+  const [projectEngine, setProjectEngine] = useState<EngineChoice>('godot');
+  const [projectDir, setProjectDir] = useState('');
   const [importPath, setImportPath] = useState('');
+  const [importEngine, setImportEngine] = useState<EngineChoice | 'auto'>('auto');
 
   useEffect(() => {
     if (settingsQuery.data && !form) setForm(toForm(settingsQuery.data.settings));
@@ -84,27 +89,36 @@ export function SettingsPage() {
   }
 
   async function createProject() {
-    if (!projectName.trim() || !projectPrompt.trim()) {
-      toast.push(t('settings.needNameAndPrompt'), 'error');
+    if (!projectName.trim() && !projectDir.trim()) {
+      toast.push(t('settings.needName'), 'error');
       return;
     }
     try {
-      await api.createProject({ name: projectName, prompt: projectPrompt });
+      const result = await api.createProject({
+        name: projectName,
+        prompt: projectPrompt,
+        engine: projectEngine,
+        dir: projectDir,
+      });
       setProjectName('');
       setProjectPrompt('');
+      setProjectDir('');
       await queryClient.invalidateQueries({ queryKey: ['studio'] });
-      toast.push(t('settings.projectCreated'));
+      toast.push(result.note ?? t('settings.projectCreated'));
     } catch (error) {
       toast.push((error as Error).message, 'error');
     }
   }
 
-  async function openProject(path: string) {
+  async function openProject(path: string, engine?: EngineChoice | 'auto') {
     try {
-      await api.openProject(path);
+      await api.openProject(path, engine && engine !== 'auto' ? engine : undefined);
       toast.push(t('settings.projectOpened'));
+      await queryClient.invalidateQueries({ queryKey: ['studio'] });
     } catch (error) {
-      toast.push((error as Error).message, 'error');
+      const message = (error as Error).message;
+      // 认不出引擎时把选择器推到眼前，而不是让人对着报错猜
+      toast.push(message.includes('needsEngine') || message.includes('引擎') ? `${message} —— ${t('settings.pickEngineHint')}` : message, 'error');
     }
   }
 
@@ -246,9 +260,25 @@ export function SettingsPage() {
               <input value={projectName} placeholder="my-survivor" onChange={(event) => setProjectName(event.target.value)} />
             </label>
             <label className="settings-field">
+              <span>{t('settings.engine')}</span>
+              <select value={projectEngine} onChange={(event) => setProjectEngine(event.target.value as EngineChoice)}>
+                <option value="godot">Godot</option>
+                <option value="unity">Unity</option>
+                <option value="web">Web</option>
+              </select>
+            </label>
+            <PathField
+              label={t('settings.createDir')}
+              kind="folder"
+              value={projectDir}
+              placeholder={t('settings.createDirPlaceholder')}
+              onChange={setProjectDir}
+            />
+            <label className="settings-field">
               <span>{t('settings.prompt')}</span>
               <textarea value={projectPrompt} placeholder={t('settings.promptPlaceholder')} onChange={(event) => setProjectPrompt(event.target.value)} />
             </label>
+            <p className="context-note">{t('settings.createNote')}</p>
             <div className="settings-actions">
               <button className="button primary" type="button" onClick={() => void createProject()}>
                 {t('settings.create')}
@@ -256,12 +286,25 @@ export function SettingsPage() {
             </div>
 
             <h2>{t('settings.openExisting')}</h2>
+            <PathField
+              label={t('settings.projectPath')}
+              kind="folder"
+              value={importPath}
+              placeholder="D:/projects/my-game"
+              onChange={setImportPath}
+            />
             <label className="settings-field">
-              <span>{t('settings.projectPath')}</span>
-              <input value={importPath} placeholder="D:/projects/my-game" onChange={(event) => setImportPath(event.target.value)} />
+              <span>{t('settings.engine')}</span>
+              <select value={importEngine} onChange={(event) => setImportEngine(event.target.value as EngineChoice | 'auto')}>
+                <option value="auto">{t('settings.engineAuto')}</option>
+                <option value="godot">Godot</option>
+                <option value="unity">Unity</option>
+                <option value="web">Web</option>
+              </select>
             </label>
+            <p className="context-note">{t('settings.openEngineHint')}</p>
             <div className="settings-actions">
-              <button className="button secondary" type="button" onClick={() => void openProject(importPath)}>
+              <button className="button secondary" type="button" onClick={() => void openProject(importPath, importEngine)}>
                 {t('settings.open')}
               </button>
             </div>

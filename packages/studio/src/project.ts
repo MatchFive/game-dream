@@ -63,6 +63,44 @@ function studioDirectory(root: string): string {
   return join(root, '.gamedream', STUDIO_DIR);
 }
 
+export interface EngineMarker {
+  engine: Exclude<EngineKind, 'unknown'>;
+  name?: string;
+  createdAt?: string;
+}
+
+function engineMarkerPath(root: string): string {
+  return join(root, '.gamedream', 'engine.json');
+}
+
+/** 用户显式声明过引擎的文件夹（空白目录初始化、或识别不出来的项目）。 */
+export function readEngineMarker(root: string): EngineMarker | undefined {
+  const file = engineMarkerPath(root);
+  if (!existsSync(file)) return undefined;
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as EngineMarker;
+    if (raw?.engine === 'godot' || raw?.engine === 'web' || raw?.engine === 'unity') return raw;
+  } catch {
+    // 坏掉的标记当成没有
+  }
+  return undefined;
+}
+
+export function writeEngineMarker(
+  root: string,
+  engine: Exclude<EngineKind, 'unknown'>,
+  name?: string,
+): EngineMarker {
+  const marker: EngineMarker = { engine, name, createdAt: new Date().toISOString() };
+  mkdirSync(join(root, '.gamedream'), { recursive: true });
+  writeFileSync(engineMarkerPath(root), `${JSON.stringify(marker, null, 2)}\n`, 'utf8');
+  return marker;
+}
+
+/**
+ * 认一个目录属于哪个引擎。先看引擎自己的标志文件，再看用户用
+ * `.gamedream/engine.json` 显式声明的引擎——空目录初始化出来的项目就是靠后者。
+ */
 export function detectEngine(root: string): EngineKind {
   if (existsSync(join(root, 'project.godot'))) return 'godot';
   if (existsSync(join(root, 'ProjectSettings', 'ProjectVersion.txt'))) return 'unity';
@@ -72,6 +110,8 @@ export function detectEngine(root: string): EngineKind {
   ) {
     return 'web';
   }
+  const marker = readEngineMarker(root);
+  if (marker) return marker.engine;
   return 'unknown';
 }
 

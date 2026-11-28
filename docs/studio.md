@@ -126,15 +126,35 @@ Settings are stored under the workspace at
 `GAMEDREAM_WORKSPACE`, then the parent directory of the Studio project; pass
 `dream studio --workspace <dir>` to choose it explicitly.
 
-The same page lists projects directly under the workspace whose engine can be
-detected. **Create** runs `dream create` with the configured provider and opens
-the new project in a separate Studio server/tab; an **Open existing project**
-field accepts a server-side absolute path (or the folder picker) for projects
-outside the workspace; it validates that the directory looks like a
-GameDream/Godot/Web/Unity project. Recent paths are kept in browser storage.
-**Open** starts another
-project Studio on an ephemeral localhost port. The current project remains
-untouched.
+### 项目：新建与导入
+
+列表 = 工作区下一层的项目 + 当前项目 + `projects.json` 里记着的导入项目，
+判据只有一个：`detectEngine()` 认得出引擎。
+
+**新建项目**接受四样东西：目录名、引擎（godot / unity / web）、目录（可选）、
+游戏想法（可选）。
+
+| 输入 | 行为 |
+| --- | --- |
+| Godot + 有想法 | 跑 `dream create`（真脚手架，走模型与模板） |
+| Godot + 没想法 | 只写一个能打开的最小 `project.godot` + `.gamedream/engine.json` |
+| Web | 写最小 `index.html` + 引擎声明，不假装有玩法 |
+| Unity | **拒绝**：Unity 工程必须由 Unity Hub 生成，手写 `ProjectSettings` 只会得到一个打不开的假工程 |
+
+目录留空 = `<workspace>/<目录名>`；填相对路径必须在工作区内；填绝对路径可以落在
+任何位置（导入别人的工程时用得上）。
+
+**导入已有项目**走 `POST /api/projects/open { path, engine? }`：
+
+- 目录里有 `project.godot` / `ProjectSettings/ProjectVersion.txt` / `index.html`
+  就按它识别引擎，`engine` 字段可省略；
+- 认不出来时返回 **409 + `needsEngine: true`**，前端提示"选个引擎再打开"；
+  用户在界面指定引擎后，这个目录会被 `writeEngineMarker()` 写成
+  `.gamedream/engine.json`，从此算该引擎的项目（空文件夹就是这么变成"可用工作位置"的）。
+
+导入过的项目写进 `<workspace>/.gamedream/studio/projects.json`（最多 20 条），
+所以工作区外的项目下次还在列表里。打开仍然是在同一个进程里起子实例（ephemeral 端口），
+当前项目不受影响。
 
 ## Build bindings
 

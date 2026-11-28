@@ -16,7 +16,14 @@ import { AgentManager, AGENT_POLICY_TOOLS } from './agent.js';
 import { AssetAgentManager } from './asset-agent.js';
 import { isLoopbackAddress, pickPath, type DialogRequest } from './dialog.js';
 import { createAnimationAtlas } from './animation-atlas.js';
-import { listProjects, projectNameForDirectory } from './projects.js';
+import {
+  initializeProjectLocation,
+  listProjects,
+  projectNameForDirectory,
+  readRecentProjects,
+  rememberProject,
+  type ProjectEngine,
+} from './projects.js';
 import {
   loadStudioSettings,
   publicStudioSettings,
@@ -29,7 +36,7 @@ import { findAsset, loadCanvas, loadProject, mimeForFile, renameAsset, saveCanva
 import { ComfyAudioRunner, ComfyWorkflowRunner } from './comfyui.js';
 import { WorkflowRegistry } from './workflows.js';
 import { generateSfx } from './sfx.js';
-import { detectEngine } from './project.js';
+import { detectEngine, writeEngineMarker } from './project.js';
 import { artDir, buildScene, ensureArtwork, exportScene, listScenes, loadScene, reviewScene, resolveKit } from './scenes.js';
 import { exportBadcase, sceneInsights } from './insights.js';
 import {
@@ -919,36 +926,81 @@ async function handleWorkspaceApi(
   }
 
   if (method === 'GET' && pathname === '/api/projects') {
+    const projects = listProjects(context.workspaceDir, [
+      context.root,
+      ...readRecentProjects(context.workspaceDir),
+    ]);
     json(response, 200, {
       workspace: context.workspaceDir,
       current: context.root,
-      projects: listProjects(context.workspaceDir),
+      projects,
     });
     return;
   }
 
   if (method === 'POST' && pathname === '/api/projects') {
     try {
-      if (!context.cliEntry) throw new Error('agent CLI entry is not configured');
       const body = (await readJson(request)) as {
         name?: unknown;
         prompt?: unknown;
         provider?: unknown;
+        engine?: unknown;
+        dir?: unknown;
       };
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       const requestedName = typeof body.name === 'string' ? body.name.trim() : '';
+      const engine: ProjectEngine = body.engine === 'unity' || body.engine === 'web'
+        ? body.engine
+        : 'godot';
       const name = (requestedName || `project-${Date.now().toString(36)}`)
         .toLowerCase()
         .replace(/[^a-z0-9_-]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 60);
-      if (!prompt) throw new Error('prompt is required');
       if (!name) throw new Error('project name is required');
-      const projectPath = resolve(context.workspaceDir, name);
-      if (!projectPath.startsWith(`${resolve(context.workspaceDir)}${requireSeparator()}`)) {
+      // 目录可以指定到工作区外（绝对路径），不指定就落在 <workspace>/<name>。
+      const requestedDir = typeof body.dir === 'string' ? body.dir.trim() : '';
+      const projectPath = requestedDir
+        ? resolve(context.workspaceDir, requestedDir)
+        : resolve(context.workspaceDir, name);
+      if (
+        requestedDir
+        && !isAbsolute(requestedDir)
+        && !projectPath.startsWith(`${resolve(context.workspaceDir)}${requireSeparator()}`)
+      ) {
         throw new Error('project path escapes workspace');
       }
-      if (existsSync(projectPath)) throw new Error(`project already exists: ${projectPath}`);
+
+      // 非 Godot 引擎没有脚手架模板：只在指定位置初始化一个可用工程壳，
+      // 内容留给项目 agent，不假装已经生成了游戏。
+      if (engine !== 'godot' || !prompt) {
+        const initialized = initializeProjectLocation({
+          dir: projectPath,
+          engine,
+          name: requestedName || name,
+        });
+        rememberProject(context.workspaceDir, initialized.path);
+        json(response, 201, {
+          project: {
+            name: initialized.name,
+            path: initialized.path,
+            engine: initialized.engine,
+            modifiedAt: new Date().toISOString(),
+          },
+          files: initialized.files,
+          note: engine === 'godot'
+            ? '只建了空工程壳；要生成内容请给描述，或让项目 agent 接手'
+            : `${engine} 工程已初始化，内容由项目 agent 生成`,
+        });
+        return;
+      }
+
+      if (!context.cliEntry) throw new Error('agent CLI entry is not configured');
+      // 选来的空文件夹要能用：只有非空目录才算"已存在"
+      if (existsSync(projectPath)) {
+        const entries = readdirSync(projectPath).filter((entry) => entry !== '.gamedream');
+        if (entries.length > 0) throw new Error(`project already exists: ${projectPath}`);
+      }
       const settings = context.runtime.getSettings();
       const provider = body.provider === 'fake' || body.provider === 'openai'
         ? body.provider
@@ -985,6 +1037,7 @@ async function handleWorkspaceApi(
           (result.stderr || result.stdout || `create exited ${result.status}`).trim().slice(0, 2000),
         );
       }
+      rememberProject(context.workspaceDir, projectPath);
       json(response, 201, {
         project: {
           name: projectNameForDirectory(projectPath),
@@ -1002,7 +1055,7 @@ async function handleWorkspaceApi(
 
   if (method === 'POST' && pathname === '/api/projects/open') {
     try {
-      const body = (await readJson(request)) as { path?: unknown };
+      const body = (await readJson(request)) as { path?: unknown; engine?: unknown };
       const requested = typeof body.path === 'string' ? body.path.trim() : '';
       if (!requested) throw new Error('project path is required');
       const workspaceRoot = resolve(context.workspaceDir);
@@ -1016,15 +1069,31 @@ async function handleWorkspaceApi(
         throw new Error('project path escapes workspace');
       }
       if (!existsSync(projectPath) || !statSync(projectPath).isDirectory()) {
-        throw new Error('project not found');
+        throw new Error(`project not found: ${projectPath}`);
       }
-      const engine = detectEngine(projectPath);
-      const hasSpec = existsSync(join(projectPath, 'gamedream.yaml'));
-      if (engine === 'unknown' && !hasSpec) {
-        throw new Error(
-          'not a recognized project (expected project.godot, index.html, ProjectSettings/ProjectVersion.txt, or gamedream.yaml)',
-        );
+      let engine = detectEngine(projectPath);
+      const requestedEngine: ProjectEngine = body.engine === 'unity' || body.engine === 'web'
+        ? body.engine
+        : 'godot';
+      const explicitEngine = body.engine === 'godot' || body.engine === 'unity' || body.engine === 'web';
+      if (engine === 'unknown') {
+        const hasSpec = existsSync(join(projectPath, 'gamedream.yaml'));
+        if (explicitEngine) {
+          // 用户点名了引擎：把这个文件夹声明成该引擎的项目（空目录初始化的走法）。
+          writeEngineMarker(projectPath, requestedEngine, projectNameForDirectory(projectPath));
+          engine = requestedEngine;
+        } else if (!hasSpec) {
+          // 认不出来就把选择权交回去，别猜。
+          json(response, 409, {
+            error: `认不出这个目录属于哪个引擎：${projectPath}`,
+            needsEngine: true,
+            path: projectPath,
+            expected: ['project.godot', 'ProjectSettings/ProjectVersion.txt', 'index.html', 'gamedream.yaml'],
+          });
+          return;
+        }
       }
+      rememberProject(context.workspaceDir, projectPath);
       const url = await context.openProject(projectPath);
       json(response, 200, {
         url,

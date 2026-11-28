@@ -62,9 +62,21 @@ export const api = {
   saveSettings: (body: Record<string, unknown>) =>
     post<SettingsPayload>('/api/settings', body),
   projects: () => request<ProjectsPayload>('/api/projects'),
-  createProject: (body: { name: string; prompt: string }) =>
-    post<{ project: ProjectsPayload['projects'][number] }>('/api/projects', body),
-  openProject: (path: string) => post<unknown>('/api/projects/open', { path }),
+  createProject: (body: {
+    name: string;
+    prompt?: string;
+    engine?: 'godot' | 'unity' | 'web';
+    dir?: string;
+  }) => post<{
+    project: ProjectsPayload['projects'][number];
+    note?: string;
+    files?: string[];
+  }>('/api/projects', body),
+  openProject: (path: string, engine?: 'godot' | 'unity' | 'web') =>
+    post<{ url: string; project: ProjectsPayload['projects'][number] }>(
+      '/api/projects/open',
+      engine ? { path, engine } : { path },
+    ),
 
   agent: () => request<AgentSnapshots>('/api/agent'),
   startAgent: (body: {
