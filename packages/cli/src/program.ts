@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { spawn } from 'node:child_process';
-import { startStudioServer } from '@gamedream/studio';
+import { findRunningStudio, startStudioServer } from '@gamedream/studio';
 import {
   detectGodot,
   exportProject,
@@ -197,17 +197,28 @@ export function createProgram(): Command {
     .description('Open the local project studio and Asset Canvas')
     .option('--path <dir>', 'project root', '.')
     .option('--workspace <dir>', 'workspace for settings and managed projects')
+    .option('--new', 'start a second server even if this workspace already has one')
     .option('--host <host>', 'HTTP bind host', '127.0.0.1')
     .option('--port <port>', 'HTTP port', '4173')
     .option('--open', 'open the studio in the default browser')
     .option('--json', 'print JSON')
     .action(
-      async (options: { path: string; workspace?: string; host: string; port: string; open?: boolean; json?: boolean }) => {
+      async (options: { path: string; workspace?: string; host: string; port: string; open?: boolean; json?: boolean; new?: boolean }) => {
         try {
           const port = Number(options.port);
           if (!Number.isInteger(port) || port < 0 || port > 65535) {
             printLine('--port must be an integer between 0 and 65535');
             process.exitCode = 1;
+            return;
+          }
+          // 一个工作区只开一个实例：第二个实例会让"设置写在哪份文件里"变成猜谜，
+          // 同一个项目也可能被两个进程同时改。要并行开，显式加 --new。
+          const existing = options.new ? undefined : findRunningStudio(options.path);
+          if (existing) {
+            printLine(`GameDream Studio 已经在运行：${existing.url}`);
+            printLine(`  工作区 ${existing.workspaceDir}`);
+            printLine(`  项目   ${existing.projectDir}`);
+            printLine('  项目请从那个实例的项目面板打开；确实要并行开第二个，加 --new。');
             return;
           }
           const studio = await startStudioServer({
@@ -216,6 +227,7 @@ export function createProgram(): Command {
             host: options.host,
             port,
             cliEntry: process.argv[1],
+            lock: true,
           });
           if (options.json) printJson({ url: studio.url, port: studio.port });
           else {

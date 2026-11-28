@@ -361,11 +361,18 @@ skill roots:
 | `agent.skillsDirs` | `F:/game-dream/skills`、`C:/Users/32113/.workbuddy/skills` | 前者是本仓库的 5 个技能（gdscript / godot-gdscript-patterns / godot-ui / game-feel / survivor-demo），后者是用户级 7 个（superpowers-skill、game-designer、design-ui-ux-game、game-ui-ux-to-engine、comfyui-local-qwen、ui-ux-pro-max、luoke-daily-assistant）。合计 12 个，`dream develop --skills` 会把它们列进提示词，模型按需 `read_skill`。 |
 | `agent.mcpConfigs` | `F:/game-dream/.mcp.json` | MiniMax MCP，暴露 `MiniMax/web_search` 与 `MiniMax/understand_image`。 |
 
-**设置是按工作区存的**，工作区默认是"项目目录的父目录"。所以从 `dist/cn-auto` 打开 Studio，
-它读的是 `dist/.gamedream/studio/settings.json`，仓库根那份根本不参与——表现就是"技能和 MCP 又是空的"。
+**设置是按工作区存的**，工作区默认是"项目目录的父目录"。所以从 `dist/cn-auto` 打开 Studio，它读的是 `dist/.gamedream/studio/settings.json`，仓库根那份根本不参与——表现就是"技能和 MCP 又是空的"。
 把仓库放在盘符根下（`F:\game-dream`）时父目录是 `F:\`，更糟：设置会写进 `F:\.gamedream`，
 设置页看起来永远是空的。现在父目录是盘符根（或 `/`）时退回项目目录自己，
 设置页也直接显示当前生效的 `settingsFile` 路径。
+
+**一个工作区只跑一个实例**。启动时把 `{pid, port, url, projectDir, workspaceDir}` 写进
+`<workspace>/.gamedream/studio/server.json`；`dream studio` 启动前从项目目录往上找这把锁，
+命中就把地址打出来直接退出。要并行开第二个必须显式 `--new`。打开项目走的是同进程的
+子实例（`port: 0`，不写锁），所以点几次项目都不会多出进程。
+
+多开会出什么事：同一个项目被两个进程同时改、设置写进两份文件、agent 的预览刷新到另一个端口。
+这些都是调试期才会犯的错，所以用锁挡住，而不是靠自觉。
 
 **MiniMax MCP 怎么来的**：`uvx minimax-coding-plan-mcp` 走 stdio，配置形状与 Claude Code 一致：
 

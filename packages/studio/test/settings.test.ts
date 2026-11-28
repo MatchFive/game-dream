@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { resolveWorkspaceDir, startStudioServer } from '../src/server.js';
+import { findRunningStudio, readStudioLock, resolveWorkspaceDir, startStudioServer } from '../src/server.js';
 import { listProjects } from '../src/projects.js';
 import {
   loadStudioSettings,
@@ -30,6 +30,39 @@ console.log(JSON.stringify({ outDir: out }));
 }
 
 describe('studio settings and projects', () => {
+  it('keeps one server per workspace and hides itself once closed', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'gamedream-lock-'));
+    const project = join(workspace, 'game');
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, 'project.godot'), '[application]\n');
+
+    expect(findRunningStudio(project)).toBeUndefined();
+
+    const studio = await startStudioServer({
+      projectDir: project,
+      host: '127.0.0.1',
+      port: 0,
+      lock: true,
+    });
+    const lock = findRunningStudio(join(workspace, 'nested', 'deep'));
+    expect(lock?.port).toBe(studio.port);
+    expect(lock?.workspaceDir).toBe(resolve(workspace));
+    expect(readStudioLock(workspace)?.url).toBe(studio.url);
+
+    // 子实例（打开项目时同进程起的那种）不该覆盖主实例的锁
+    const child = await startStudioServer({
+      projectDir: project,
+      workspaceDir: workspace,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    expect(readStudioLock(workspace)?.port).toBe(studio.port);
+    await child.close();
+
+    await studio.close();
+    expect(findRunningStudio(project)).toBeUndefined();
+  });
+
   it('does not mistake a filesystem root for a workspace', () => {
     // 仓库落在盘符根下（F://game-dream）时，父目录是 F://，不是工作区；
     // 退回到项目目录，否则设置会写进 F://.gamedream 且设置页看起来永远是空的。

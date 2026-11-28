@@ -1,4 +1,12 @@
-export { startStudioServer, type StudioServerHandle, type StudioServerOptions } from './server.js';
+export {
+  findRunningStudio,
+  readStudioLock,
+  resolveWorkspaceDir,
+  startStudioServer,
+  type StudioLock,
+  type StudioServerHandle,
+  type StudioServerOptions,
+} from './server.js';
 export {
   AgentManager,
   type AgentApproval,

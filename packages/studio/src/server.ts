@@ -1,4 +1,13 @@
-import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -51,6 +60,12 @@ export interface StudioServerOptions {
   port?: number;
   comfyui?: Partial<ComfyUiConfig>;
   cliEntry?: string;
+  /**
+   * 写工作区锁（`<workspace>/.gamedream/studio/server.json`），默认不写。
+   * 只有 `dream studio` 这个入口需要它；项目子实例（同进程、port 0）和测试都不该写，
+   * 否则会把主实例的锁盖成自己的端口。
+   */
+  lock?: boolean;
   workspaceDir?: string;
   openDialog?: (request: DialogRequest) => Promise<string | undefined>;
 }
@@ -309,6 +324,72 @@ export function resolveWorkspaceDir(projectDir: string, explicit?: string): stri
   return parent === dirname(parent) ? root : parent;
 }
 
+export interface StudioLock {
+  pid: number;
+  port: number;
+  url: string;
+  projectDir: string;
+  workspaceDir: string;
+  startedAt: string;
+}
+
+function lockFile(workspaceDir: string): string {
+  return join(workspaceDir, '.gamedream', 'studio', 'server.json');
+}
+
+/** 上一次运行留下的锁；进程没了就当没有（崩过之后不会把它自己挡在门外）。 */
+export function readStudioLock(workspaceDir: string): StudioLock | undefined {
+  const file = lockFile(workspaceDir);
+  if (!existsSync(file)) return undefined;
+  let lock: StudioLock;
+  try {
+    lock = JSON.parse(readFileSync(file, 'utf8')) as StudioLock;
+  } catch {
+    return undefined;
+  }
+  if (!lock?.pid || !lock.url) return undefined;
+  if (lock.pid === process.pid) return lock;
+  try {
+    process.kill(lock.pid, 0);
+  } catch {
+    return undefined;
+  }
+  return lock;
+}
+
+/**
+ * 从项目目录往上找：是不是已经有一个 Studio 在这个工作区跑着。
+ * 一个工作区只该有一个实例——多开会让"设置写在哪个文件里"变成猜谜，
+ * 也会让同一个项目被两个进程同时改。
+ */
+export function findRunningStudio(projectDir: string): StudioLock | undefined {
+  let dir = resolve(projectDir);
+  for (let depth = 0; depth < 16; depth += 1) {
+    const found = readStudioLock(dir);
+    if (found) return found;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return undefined;
+}
+
+function writeStudioLock(workspaceDir: string, lock: StudioLock): void {
+  const file = lockFile(workspaceDir);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(lock, null, 2)}\n`, 'utf8');
+}
+
+function clearStudioLock(workspaceDir: string, port: number): void {
+  const lock = readStudioLock(workspaceDir);
+  if (lock && lock.port !== port) return;
+  try {
+    rmSync(lockFile(workspaceDir), { force: true });
+  } catch {
+    // 锁清不掉不该把退出流程弄崩
+  }
+}
+
 export async function startStudioServer(options: StudioServerOptions): Promise<StudioServerHandle> {
   const root = resolve(options.projectDir);
   if (!existsSync(root)) throw new Error(`project directory not found: ${root}`);
@@ -445,6 +526,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
                 host,
                 port: 0,
                 cliEntry,
+                lock: false,
               });
               childServers.add(child);
               return child.url;
@@ -544,10 +626,23 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
   const address = server.address();
   const actualPort = typeof address === 'object' && address ? address.port : port;
   const displayHost = host === '0.0.0.0' ? '127.0.0.1' : host;
+  const url = `http://${displayHost}:${actualPort}`;
+  const useLock = options.lock === true;
+  if (useLock) {
+    writeStudioLock(workspaceDir, {
+      pid: process.pid,
+      port: actualPort,
+      url,
+      projectDir: root,
+      workspaceDir,
+      startedAt: new Date().toISOString(),
+    });
+  }
   return {
-    url: `http://${displayHost}:${actualPort}`,
+    url,
     port: actualPort,
     close: () => new Promise((resolveClose, rejectClose) => {
+      if (useLock) clearStudioLock(workspaceDir, actualPort);
       stopPlaytest();
       agent.close();
       for (const run of assetAgent.list()) {
