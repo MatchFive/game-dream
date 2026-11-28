@@ -361,6 +361,12 @@ skill roots:
 | `agent.skillsDirs` | `F:/game-dream/skills`、`C:/Users/32113/.workbuddy/skills` | 前者是本仓库的 5 个技能（gdscript / godot-gdscript-patterns / godot-ui / game-feel / survivor-demo），后者是用户级 7 个（superpowers-skill、game-designer、design-ui-ux-game、game-ui-ux-to-engine、comfyui-local-qwen、ui-ux-pro-max、luoke-daily-assistant）。合计 12 个，`dream develop --skills` 会把它们列进提示词，模型按需 `read_skill`。 |
 | `agent.mcpConfigs` | `F:/game-dream/.mcp.json` | MiniMax MCP，暴露 `MiniMax/web_search` 与 `MiniMax/understand_image`。 |
 
+**设置是按工作区存的**，工作区默认是"项目目录的父目录"。所以从 `dist/cn-auto` 打开 Studio，
+它读的是 `dist/.gamedream/studio/settings.json`，仓库根那份根本不参与——表现就是"技能和 MCP 又是空的"。
+把仓库放在盘符根下（`F:\game-dream`）时父目录是 `F:\`，更糟：设置会写进 `F:\.gamedream`，
+设置页看起来永远是空的。现在父目录是盘符根（或 `/`）时退回项目目录自己，
+设置页也直接显示当前生效的 `settingsFile` 路径。
+
 **MiniMax MCP 怎么来的**：`uvx minimax-coding-plan-mcp` 走 stdio，配置形状与 Claude Code 一致：
 
 ```json

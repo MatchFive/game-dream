@@ -12,6 +12,7 @@ import {
   loadStudioSettings,
   publicStudioSettings,
   saveStudioSettings,
+  settingsPath,
   studioEnv,
   type StudioSettings,
 } from './settings.js';
@@ -295,13 +296,25 @@ function detectUnityPlayer(root: string): string | undefined {
   return undefined;
 }
 
+/**
+ * 没显式给 `--workspace` 时，工作区默认取"项目目录的父目录"——因为工作区是
+ * "装项目的文件夹"。但仓库直接放在盘符根下时（`F:\game-dream`），父目录是 `F:\`，
+ * 它不是工作区，是个盘符：设置会写到 `F:\.gamedream`，表现成"设置页永远是空的"。
+ * 盘符根（或 `/`）当父目录时，退回到项目目录自己。
+ */
+export function resolveWorkspaceDir(projectDir: string, explicit?: string): string {
+  const root = resolve(projectDir);
+  if (explicit) return resolve(explicit);
+  const parent = dirname(root);
+  return parent === dirname(parent) ? root : parent;
+}
+
 export async function startStudioServer(options: StudioServerOptions): Promise<StudioServerHandle> {
   const root = resolve(options.projectDir);
   if (!existsSync(root)) throw new Error(`project directory not found: ${root}`);
-  const workspaceDir = resolve(
-    options.workspaceDir
-      ?? process.env.GAMEDREAM_WORKSPACE
-      ?? dirname(root),
+  const workspaceDir = resolveWorkspaceDir(
+    root,
+    options.workspaceDir ?? process.env.GAMEDREAM_WORKSPACE,
   );
   const host = options.host ?? process.env.STUDIO_HOST ?? '127.0.0.1';
   const port = options.port ?? Number(process.env.STUDIO_PORT ?? 4173);
@@ -778,6 +791,9 @@ async function handleWorkspaceApi(
     json(response, 200, {
       settings: publicStudioSettings(context.runtime.getSettings()),
       workspace: context.workspaceDir,
+      // 设置是**按工作区**存的，页面得能说清"你改的是哪个文件"，否则
+      // 换个工作区就看起来"技能/MCP 全是空的"。
+      settingsFile: settingsPath(context.workspaceDir),
     });
     return;
   }
@@ -799,6 +815,7 @@ async function handleWorkspaceApi(
       json(response, 200, {
         settings: publicStudioSettings(next),
         workspace: context.workspaceDir,
+        settingsFile: settingsPath(context.workspaceDir),
       });
     } catch (error) {
       json(response, 400, { error: (error as Error).message });

@@ -87,6 +87,8 @@ export interface PublicSettings {
 export interface SettingsPayload {
   settings: PublicSettings;
   workspace: string;
+  /** `<workspace>/.gamedream/studio/settings.json`，设置页要显示它 */
+  settingsFile?: string;
 }
 
 export interface ProjectRecord {

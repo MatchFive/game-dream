@@ -204,6 +204,10 @@ export function SettingsPage() {
               values={form.mcpConfigs}
               onChange={(values) => patch('mcpConfigs', values)}
             />
+            <p className="context-path" title={settingsQuery.data?.settingsFile}>
+              {t('settings.agentSettingsFile')}: {settingsQuery.data?.settingsFile ?? '—'}
+            </p>
+            <p className="context-note">{t('settings.agentSettingsFileHint')}</p>
 
             <h2>{t('settings.sectionEngine')}</h2>
             <PathField

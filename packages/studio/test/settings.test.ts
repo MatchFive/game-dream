@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { startStudioServer } from '../src/server.js';
+import { join, resolve } from 'node:path';
+import { resolveWorkspaceDir, startStudioServer } from '../src/server.js';
 import { listProjects } from '../src/projects.js';
 import {
   loadStudioSettings,
@@ -30,6 +30,14 @@ console.log(JSON.stringify({ outDir: out }));
 }
 
 describe('studio settings and projects', () => {
+  it('does not mistake a filesystem root for a workspace', () => {
+    // 仓库落在盘符根下（F://game-dream）时，父目录是 F://，不是工作区；
+    // 退回到项目目录，否则设置会写进 F://.gamedream 且设置页看起来永远是空的。
+    expect(resolveWorkspaceDir('/repo')).toBe(resolve('/repo'));
+    expect(resolveWorkspaceDir('/repo/game')).toBe(resolve('/repo'));
+    expect(resolveWorkspaceDir('/repo/game', '/elsewhere')).toBe(resolve('/elsewhere'));
+  });
+
   it('persists settings, keeps the API key private, and lists projects', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'gamedream-workspace-'));
     const current = join(workspace, 'current');
