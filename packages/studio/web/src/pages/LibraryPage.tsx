@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { Topbar } from '../components/Topbar';
+import { PageHeader, PageTabs } from '../components/PageHeader';
 import { Icon } from '../components/Sprite';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
@@ -98,16 +98,18 @@ export function LibraryPage() {
 
   return (
     <>
-      <Topbar
-        crumb={(
-          <span>
-            <strong>{t('library.title')}</strong>
-            <small className="crumb-note">
-              {summary
-                ? t('library.subtitle', { sprites: summary.sprites, sheets: summary.sheets, model: summary.model })
-                : t('library.emptySubtitle')}
-            </small>
-          </span>
+      <PageHeader
+        title={t('library.title')}
+        meta={summary
+          ? t('library.subtitle', { sprites: summary.sprites, sheets: summary.sheets, model: summary.model })
+          : t('library.emptySubtitle')}
+        tabs={(
+          <PageTabs
+            items={[
+              { to: '/assets', label: t('studio.assets'), end: true },
+              { to: '/library', label: t('library.title') },
+            ]}
+          />
         )}
         actions={(
           <Link className="button secondary" to="/scenes">

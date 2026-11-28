@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { Topbar } from '../components/Topbar';
+import { PageHeader, PageTabs } from '../components/PageHeader';
 import { Icon } from '../components/Sprite';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
@@ -109,7 +109,18 @@ export function InsightsPage() {
 
   return (
     <>
-      <Topbar crumb={<strong>{t('insights.title')}</strong>} actions={actions} />
+      <PageHeader
+        title={t('insights.title')}
+        actions={actions}
+        tabs={(
+          <PageTabs
+            items={[
+              { to: '/scenes', label: t('studio.scenes'), end: true },
+              { to: '/scenes/insights', label: t('insights.title') },
+            ]}
+          />
+        )}
+      />
       <main className="insights-layout">
         <aside className="insights-clusters" aria-label={t('insights.title')}>
           {data && (

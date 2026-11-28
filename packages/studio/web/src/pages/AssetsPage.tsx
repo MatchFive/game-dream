@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import { useStudioState, useWorkflowsQuery } from '../api/hooks';
 import { AssetAgentDialog } from '../components/AssetAgentDialog';
 import { Icon } from '../components/Sprite';
-import { Topbar } from '../components/Topbar';
+import { PageHeader, PageTabs } from '../components/PageHeader';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
 import type { CanvasNode, StudioAsset } from '../api/types';
@@ -325,26 +325,22 @@ export function AssetsPage() {
 
   return (
     <>
-      <Topbar
-        crumb={
-          <>
-            <strong>{state.data?.project.name ?? 'Project'}</strong>
-            <span className="sep">/</span>
-            <span>{t('studio.assets')}</span>
-            <span className="sep">·</span>
-            <span>
-              {assets.length} {t('common.assets')}
-            </span>
-          </>
-        }
-        actions={
-          <>
-            <button className="button primary" type="button" disabled={generating} onClick={() => void generate()}>
-              <Icon name="spark" /> {t('assets.generate')}
-            </button>
-            <div className="avatar">GD</div>
-          </>
-        }
+      <PageHeader
+        title={t('studio.assets')}
+        meta={`${assets.length} ${t('common.assets')}`}
+        tabs={(
+          <PageTabs
+            items={[
+              { to: '/assets', label: t('studio.assets'), end: true },
+              { to: '/library', label: t('library.title') },
+            ]}
+          />
+        )}
+        actions={(
+          <button className="button primary" type="button" disabled={generating} onClick={() => void generate()}>
+            <Icon name="spark" /> {t('assets.generate')}
+          </button>
+        )}
       />
 
       <main className="assets-grid">

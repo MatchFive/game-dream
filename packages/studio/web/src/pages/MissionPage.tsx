@@ -5,7 +5,6 @@ import { useAgentFeed, useProjectSnapshot } from '../api/hooks';
 import { AgentPanel } from '../components/AgentPanel';
 import { gateStatusClass, gateStatusKey } from '../lib/gates';
 import { Icon } from '../components/Sprite';
-import { Topbar } from '../components/Topbar';
 import { useToast } from '../components/Toast';
 import { formatDate, useI18n } from '../i18n';
 import type { GateSnapshot, StoredScene } from '../api/types';
@@ -174,17 +173,6 @@ export function MissionPage() {
 
   return (
     <>
-      <Topbar
-        crumb={(
-          <>
-            <strong>{snapshot.data?.project.name ?? 'Project'}</strong>
-            <span className="sep">/</span>
-            <span>{t('studio.workbench')}</span>
-          </>
-        )}
-        actions={<div className="avatar">GD</div>}
-      />
-
       <main className="mission-grid">
         <aside className="mission-col mission-col-task" aria-label={t('studio.agent')}>
           <AgentPanel

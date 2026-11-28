@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useProjectsQuery, useSettingsQuery } from '../api/hooks';
 import { PathField } from '../components/PathPicker';
-import { Topbar } from '../components/Topbar';
+import { PageHeader } from '../components/PageHeader';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
 
@@ -85,13 +85,9 @@ export function ProjectsPage() {
 
   return (
     <>
-      <Topbar
-        crumb={(
-          <span>
-            <strong>{t('settings.projectsTitle')}</strong>
-            <small className="crumb-note">{settingsQuery.data?.workspace ?? '—'}</small>
-          </span>
-        )}
+      <PageHeader
+        title={t('settings.projectsTitle')}
+        meta={settingsQuery.data?.workspace ?? '—'}
       />
 
       <main className="settings-main">

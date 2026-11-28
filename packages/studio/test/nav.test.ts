@@ -13,27 +13,46 @@ function read(relative: string): string {
 // 顶栏导航只能有一份实现。三个页面曾经各自写一套（分段胶囊 / 两颗按钮 /
 // 硬编码英文），这里把它锁在共享的 Topbar 组件里，只允许 aria-current 随路由变化。
 describe('studio top bar navigation', () => {
-  it('lives in one shared component', () => {
-    const topbar = read('components/Topbar.tsx');
-    expect(topbar).toMatch(/<nav className="studio-nav"/);
-    for (const route of ['to="/"', 'to="/assets"', 'to="/settings"']) {
-      expect(topbar).toContain(route);
+  it('lives in one shared shell component', () => {
+    const shell = read('components/StudioShell.tsx');
+    expect(shell).toMatch(/<nav className="studio-nav"/);
+    for (const route of ["to: '/'", "to: '/assets'"]) {
+      expect(shell).toContain(route);
     }
+    // 设置不进一级导航，挂在右上齿轮上
+    expect(shell).toContain('to="/settings"');
     for (const key of ['studio.workbench', 'studio.assets', 'studio.settings']) {
-      expect(topbar).toContain(key);
+      expect(shell).toContain(key);
+    }
+  });
+
+  it('never renders a second navigation inside a page', () => {
+    // 导航只能有一处：页面自己再渲染一份，位置就会随 crumb 宽度漂移。
+    for (const page of readdirSync(join(web, 'pages'))) {
+      const source = read(join('pages', page));
+      expect(source).not.toContain('studio-nav');
+      expect(source).not.toContain('<Topbar');
+    }
+  });
+
+  it('gives every page the same header row', () => {
+    for (const page of ['MissionPage.tsx', 'AssetsPage.tsx', 'ScenesPage.tsx', 'LibraryPage.tsx', 'ProjectsPage.tsx', 'SettingsPage.tsx']) {
+      const source = read(join('pages', page));
+      expect(source).toMatch(/PageHeader|stage-bar/);
     }
   });
 
   it('lets the router own the active state', () => {
-    const topbar = read('components/Topbar.tsx');
-    expect(topbar).toContain('NavLink');
-    expect(topbar).not.toContain('aria-current="page"');
+    const shell = read('components/StudioShell.tsx');
+    expect(shell).toContain('NavLink');
+    expect(shell).not.toContain('aria-current="page"');
   });
 
-  it('keeps the locale toggle on every page', () => {
-    expect(read('components/Topbar.tsx')).toContain('onClick={toggle}');
+  it('keeps the locale toggle in the shell, not per page', () => {
+    const shell = read('components/StudioShell.tsx');
+    expect(shell).toContain('onClick={toggle}');
     for (const page of ['pages/MissionPage.tsx', 'pages/AssetsPage.tsx', 'pages/SettingsPage.tsx', 'pages/ProjectsPage.tsx']) {
-      expect(read(page)).toContain('<Topbar');
+      expect(read(page)).not.toContain('<Topbar');
     }
   });
 

@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import { useSettingsQuery } from '../api/hooks';
 import { PathField, PathListField } from '../components/PathPicker';
 import { Icon } from '../components/Sprite';
-import { Topbar } from '../components/Topbar';
+import { PageHeader } from '../components/PageHeader';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
 import type { PublicSettings } from '../api/types';
@@ -83,7 +83,7 @@ export function SettingsPage() {
   if (!form) {
     return (
       <>
-        <Topbar crumb={<strong>{t('studio.settings')}</strong>} />
+        <PageHeader title={t('studio.settings')} />
         <main className="settings-main">
           <p className="context-path">{t('common.loading')}…</p>
         </main>
@@ -93,15 +93,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <Topbar
-        crumb={
-          <>
-            <strong>{t('studio.settings')}</strong>
-            <span className="sep">/</span>
-            <span>{t('settings.crumbSub')}</span>
-          </>
-        }
-      />
+      <PageHeader title={t('studio.settings')} meta={t('settings.crumbSub')} />
       <main className="settings-main">
         <div className="settings-grid">
           <section className="settings-card">

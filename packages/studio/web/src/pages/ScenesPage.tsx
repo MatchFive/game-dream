@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Topbar } from '../components/Topbar';
+import { PageHeader, PageTabs } from '../components/PageHeader';
 import { Icon } from '../components/Sprite';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
@@ -107,7 +107,18 @@ export function ScenesPage() {
 
   return (
     <>
-      <Topbar crumb={<strong>{t('studio.scenes')}</strong>} actions={actions} />
+      <PageHeader
+        title={t('studio.scenes')}
+        actions={actions}
+        tabs={(
+          <PageTabs
+            items={[
+              { to: '/scenes', label: t('studio.scenes'), end: true },
+              { to: '/scenes/insights', label: t('insights.title') },
+            ]}
+          />
+        )}
+      />
       <main className="scenes-layout">
         <aside className="scenes-list" aria-label={t('studio.scenes')}>
           {items.length === 0 && <div className="studio-agent-empty">{t('scenes.empty')}</div>}
