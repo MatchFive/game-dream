@@ -351,6 +351,51 @@ skill roots:
 - Settings exposes both path lists; the Agent child receives them through
   environment variables/CLI args.
 
+#### 本机当前接线（2026-11-29）
+
+`.gamedream/studio/settings.json` 是本地文件（`.gamedream/` 已 gitignore），
+设了两处：
+
+| 字段 | 值 | 作用 |
+| --- | --- | --- |
+| `agent.skillsDirs` | `F:/game-dream/skills`、`C:/Users/32113/.workbuddy/skills` | 前者是本仓库的 5 个技能（gdscript / godot-gdscript-patterns / godot-ui / game-feel / survivor-demo），后者是用户级 7 个（superpowers-skill、game-designer、design-ui-ux-game、game-ui-ux-to-engine、comfyui-local-qwen、ui-ux-pro-max、luoke-daily-assistant）。合计 12 个，`dream develop --skills` 会把它们列进提示词，模型按需 `read_skill`。 |
+| `agent.mcpConfigs` | `F:/game-dream/.mcp.json` | MiniMax MCP，暴露 `MiniMax/web_search` 与 `MiniMax/understand_image`。 |
+
+**MiniMax MCP 怎么来的**：`uvx minimax-coding-plan-mcp` 走 stdio，配置形状与 Claude Code 一致：
+
+```json
+{
+  "mcpServers": {
+    "MiniMax": {
+      "command": "uvx",
+      "args": ["minimax-coding-plan-mcp"],
+      "env": { "MINIMAX_API_KEY": "<key>", "MINIMAX_API_HOST": "https://api.minimax.cn" }
+    }
+  }
+}
+```
+
+- `.mcp.json` **含密钥，已 gitignore**；仓库里只有 `.mcp.json.example`。
+- 工作区的 `.mcp.json` 会被 `dream develop` 自动发现，所以不写 Settings 也能用；
+  写进 Settings 只是让设置页如实显示。
+- 每次 `develop` 起来会 spawn 一次 `uvx`（首次会拉包），冷启动多几秒。
+- MCP 调用默认要审批（`--ask-tool mcp`）；在工作区授权面板点 **Always allow** 之后
+  会写 `permissions.json`，后续不再问。
+
+验证（不花模型 token，只打 MCP）：
+
+```bash
+node -e "
+const { McpRegistry } = require('./packages/cli/dist/commands/mcp.js');
+McpRegistry.connect(['F:/game-dream/.mcp.json'], ['MiniMax']).then(async (r) => {
+  console.log(r.tools.map((t) => t.qualifiedName));
+  const out = await r.call({ server: 'MiniMax', name: 'web_search', args: { query: 'Godot 4.4 TileMapLayer terrain' } });
+  console.log('chars', out.length);
+  r.close();
+});
+"
+```
+
 The Studio Agent panel accepts a maximum step count, optional token budget, and
 optional USD budget before starting a run. When provider-reported usage reaches
 a limit, the CLI emits `run/budget`, stops before the next tool/model action,

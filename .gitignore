@@ -7,6 +7,8 @@ dist/
 tmp/
 build/
 .commandcode/
+# 本地 MCP 配置含密钥，只提交 .mcp.json.example
+.mcp.json
 *.log
 !docs/evidence/**/*.log
 *.tsbuildinfo
