@@ -25,6 +25,8 @@ export function createProvider(options: {
     baseUrl: env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
     model: env.GAMEDREAM_MODEL ?? 'gpt-4o-mini',
     timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 120_000,
+    // 推理模型的思考也吃这个预算：默认给 4096，可用 GAMEDREAM_MAX_OUTPUT_TOKENS 调
+    maxOutputTokens: Number(env.GAMEDREAM_MAX_OUTPUT_TOKENS ?? 4096) || 4096,
     fetchImpl: options.fetchImpl,
   });
 }

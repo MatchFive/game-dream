@@ -140,6 +140,13 @@ export interface AgentRun {
   log?: string;
 }
 
+/**
+ * 一局"建到能跑"要读文件、改文件、验证、修错，12 步不够：
+ * 实测 12 步全花在读文件上，验证已经过了却没走到 finish 就被判失败。
+ * 24 步给"读 → 改 → 验 → 修一次"留出余量。
+ */
+export const DEFAULT_MAX_STEPS = 24;
+
 export interface AgentBatch {
   id: string;
   prompt: string;
@@ -481,7 +488,7 @@ export class AgentManager {
     if (prompt.length > 6000) throw new Error('prompt is limited to 6000 characters');
     if (!this.cliEntry) throw new Error('agent CLI entry is not configured');
     const count = clampCandidates(input.candidates);
-    const maxSteps = Math.max(1, Math.min(48, Number(input.maxSteps) || 12));
+    const maxSteps = Math.max(1, Math.min(64, Number(input.maxSteps) || DEFAULT_MAX_STEPS));
     const maxTokens = optionalTokenLimit(input.maxTokens);
     const maxPromptTokens = optionalTokenLimit(input.maxPromptTokens);
     const maxCostUsd = optionalCostLimit(input.maxCostUsd);
@@ -771,7 +778,7 @@ export class AgentManager {
       join(this.root, '.mcp.json'),
       join(this.root, '.commandcode', 'mcp.json'),
     ].filter((path, index, all) => existsSync(path) && all.indexOf(path) === index);
-    const maxSteps = Math.max(1, Math.min(48, Number(input.maxSteps) || batch.maxSteps || 12));
+    const maxSteps = Math.max(1, Math.min(64, Number(input.maxSteps) || batch.maxSteps || DEFAULT_MAX_STEPS));
     const maxTokens = optionalTokenLimit(input.maxTokens ?? batch.maxTokens);
     const maxPromptTokens = optionalTokenLimit(input.maxPromptTokens ?? batch.maxPromptTokens);
     const maxCostUsd = optionalCostLimit(input.maxCostUsd ?? batch.maxCostUsd);

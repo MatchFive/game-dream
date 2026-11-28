@@ -66,12 +66,57 @@ describe('AgentLoop native tools', () => {
       'step 1',
       'step 2',
     ]);
+    // 第 1 步不再插"收工提醒"：4 步的预算里从一开始就催，会让模型跳过功能直接 finish
     expect(result.session.fork('cp-1').messages.map((message) => message.role)).toEqual([
       'user',
       'assistant',
       'tool',
-      'user',
     ]);
+  });
+
+  it('nudges finish once, and only after half the step budget is spent', async () => {
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'nudge-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        if (turn <= 4) {
+          return {
+            content: '',
+            toolCalls: [{ id: `call_${turn}`, name: 'echo', arguments: '{}' }],
+            usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+          };
+        }
+        return {
+          content: '',
+          toolCalls: [{ id: 'call_finish', name: 'finish', arguments: '{}' }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    const tools: AgentTool[] = [
+      { name: 'echo', description: 'echo', async execute() { return { ok: true, output: 'ok' }; } },
+      { name: 'finish', description: 'done', async execute() { return { ok: true, output: 'done' }; } },
+    ];
+    const loop = new AgentLoop<Record<string, never>>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools,
+      context: {},
+      maxSteps: 6,
+      nativeTools: true,
+      canFinish: () => ({ ok: true }),
+    });
+    const result = await loop.run();
+    const nudges = result.session.messages.filter(
+      (message) => message.role === 'user' && /acceptance item/.test(message.content),
+    );
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0]?.content).toMatch(/do not finish early/);
   });
 
   it('stops before executing a tool when the token budget is exceeded', async () => {

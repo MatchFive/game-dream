@@ -111,6 +111,8 @@ export interface RequestRunOptions {
   env?: NodeJS.ProcessEnv;
   /** 明确允许在没有引擎的环境里跑（会把 G2/G3 降级为 skip） */
   allowMissingEngine?: boolean;
+  /** 读模型配置的目录（默认与 outDir 相同；工程在别处时指到工作区） */
+  workspaceDir?: string;
 }
 
 /**
@@ -135,6 +137,7 @@ export async function requestRun(id: string, options: RequestRunOptions) {
     // run id 用需求 id：运行记录和需求一一对应，事后能查"这一版是谁做的"
     runId: request.id,
     allowMissingEngine: options.allowMissingEngine,
+    workspaceDir: options.workspaceDir,
   };
 
   requestSet(options.dir ?? 'requests', request.id, { status: 'running', runId: request.id });

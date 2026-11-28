@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { loadStudioSettings, studioEnv } from '@gamedream/studio';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
   AgentLoop,
@@ -46,6 +47,9 @@ export interface DevelopmentCase {
   expected_markers?: string[];
   expected_playable?: boolean;
 }
+
+/** 与 Studio 侧对齐：24 步（读 → 改 → 验 → 修） */
+export const DEFAULT_MAX_STEPS = 24;
 
 export interface DevelopOptions {
   prompt: string;
@@ -85,6 +89,8 @@ export interface DevelopOptions {
   onChunk?: (chunk: string) => void;
   /** 跳过引擎预检：只有明确知道要在无引擎环境下跑工具流程时才打开 */
   allowMissingEngine?: boolean;
+  /** 读模型配置的目录（默认与 outDir 相同） */
+  workspaceDir?: string;
 }
 
 const ENGINE_MISSING_ERROR =
@@ -416,14 +422,34 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'read_file',
-    description: 'Read a UTF-8 file relative to the generated project.',
+    description:
+      'Read a UTF-8 file relative to the generated project. For files longer than ~200 lines, page with '
+      + 'offset (1-based line to start at) and limit (number of lines, default 200, max 400). '
+      + 'The reply says which lines were returned and how many the file has.',
     async run(args, context) {
       try {
         const path = inside(context.outDir, String(args.path ?? ''));
         if (!existsSync(path) || statSync(path).isDirectory()) {
           return { ok: false, output: `not a file: ${args.path}` };
         }
-        return { ok: true, output: readFileSync(path, 'utf8').slice(0, 120_000) };
+        const text = readFileSync(path, 'utf8');
+        const lines = text.split('\n');
+        // 大文件必须能翻页：不给分页时模型会编造 offset/start_line 之类的参数反复试，
+        // 把整个 step 预算耗在"读不到后半段"上（survivor.gd 536 行就是这么卡住的）。
+        const rawOffset = Number(args.offset ?? args.start_line ?? 1);
+        const rawLimit = Number(args.limit ?? args.lines ?? 200);
+        const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 1;
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(400, Math.floor(rawLimit)) : 200;
+        const from = offset - 1;
+        const slice = lines.slice(from, from + limit);
+        const body = slice
+          .map((line, index) => `${String(from + index + 1).padStart(4, ' ')}| ${line}`)
+          .join('\n');
+        const header = `lines ${from + 1}-${Math.min(from + slice.length, lines.length)} of ${lines.length}`;
+        const footer = from + slice.length < lines.length
+          ? `\n… ${lines.length - (from + slice.length)} more lines; call read_file again with offset=${from + slice.length + 1}`
+          : '';
+        return { ok: true, output: `${header}\n${body}${footer}` };
       } catch (error) {
         return { ok: false, output: (error as Error).message };
       }
@@ -598,6 +624,63 @@ const TOOLS: Tool[] = [
   },
 ];
 
+/**
+ * 项目自己的模型配置（`.gamedream/studio/settings.json`），只取模型相关键。
+ * 读不到就返回空对象，交给 process.env 决定。
+ */
+function settingsModelEnv(projectDir: string, workspaceDir?: string): NodeJS.ProcessEnv {
+  for (const dir of [workspaceDir, projectDir]) {
+    if (!dir) continue;
+    try {
+      const settings = loadStudioSettings(dir);
+      if (settings.model.apiKey) return studioEnv(settings);
+    } catch {
+      // 读不到就试下一个
+    }
+  }
+  return {};
+}
+
+/**
+ * 工程地图：告诉模型"文件在哪、有多大"，省掉它用十几次 read_file 摸索。
+ * 实测 24 步里有 20 步在读文件、一步没写——地图能把这段探索压掉。
+ */
+function projectMap(dir: string, limit = 120): string {
+  const skip = new Set(['.godot', '.git', 'node_modules', '.gamedream']);
+  const lines: string[] = [];
+  const walk = (current: string, depth: number): void => {
+    if (lines.length >= limit) return;
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (lines.length >= limit) return;
+      if (skip.has(entry.name)) continue;
+      const full = join(current, entry.name);
+      const rel = relative(dir, full).split(sep).join('/');
+      if (entry.isDirectory()) {
+        if (depth >= 3) continue;
+        lines.push(`${rel}/`);
+        walk(full, depth + 1);
+        continue;
+      }
+      if (!/\.(gd|tscn|tres|json|yaml|yml|md|cfg|godot)$/.test(entry.name)) continue;
+      let size = 0;
+      try {
+        size = statSync(full).size;
+      } catch {
+        size = 0;
+      }
+      lines.push(`${rel} (${size}B)`);
+    }
+  };
+  walk(dir, 0);
+  return lines.length ? lines.join('\n') : '(empty)';
+}
+
 function scriptedProvider(): ModelProvider {
   return new FakeProvider({ responses: [...SCRIPTED_ACTIONS] });
 }
@@ -624,7 +707,7 @@ function systemPrompt(
     ...TOOLS.map((tool) => `- ${tool.name}: ${tool.description}`),
     ...mcpLines,
     'Start with scaffold. Verify, inspect failures, patch files with write_file, and verify again.',
-    'Call finish only when verification passes.',
+    'Call finish only when verification passes AND every acceptance item in the request is met.',
     '',
     'Selected skill:',
     skillText,
@@ -669,7 +752,10 @@ export async function developCandidates(
 }
 
 export async function developCommand(options: DevelopOptions): Promise<DevelopReport> {
-  const env = options.env ?? process.env;
+  // CLI 也要读项目自己的模型配置：.gamedream/studio/settings.json。
+  // 以前只看 process.env，没设 OPENAI_API_KEY 就会**静默**退到 FakeProvider——
+  // 跑出来三条假动作（scaffold → verify → finish）看起来像"做完了"，实际一行没改。
+  const env = { ...settingsModelEnv(options.outDir, options.workspaceDir), ...(options.env ?? process.env) };
   // 已有 Godot 项目但找不到引擎时，verify 会把 G2/G3 标成 skip，
   // 模型看不到硬失败就会一直 scaffold。这里在消耗任何模型步数之前先拦下来。
   if (!options.allowMissingEngine) {
@@ -705,10 +791,16 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
   const skillText = [...loadedBaseSkills, selectedSkill, availableSkillText]
     .filter(Boolean)
     .join('\n\n');
+  const fakeBecauseNoKey = options.providerKind === 'auto' && !env.OPENAI_API_KEY;
+  if (fakeBecauseNoKey) {
+    process.stderr.write(
+      'warning: 没有可用的模型 key（env 或 .gamedream/studio/settings.json 都没有），'
+      + '这次会用脚本化的假 provider：它只会 scaffold → verify → finish，不会真的改代码。\n',
+    );
+  }
   const provider =
     options.provider ??
-    (options.providerKind === 'fake' ||
-    (options.providerKind === 'auto' && !env.OPENAI_API_KEY)
+    (options.providerKind === 'fake' || fakeBecauseNoKey
       ? scriptedProvider()
       : createProvider({
           kind: options.providerKind,
@@ -875,6 +967,8 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
   };
   let lastVerify: VerifyReport | undefined;
   let lastMissingMarkers: string[] = [];
+  /** 这一轮是否真的动过文件（决定能不能收工） */
+  let mutated = false;
   const defaultPermissionPath = join(options.outDir, '.gamedream', 'permissions.json');
   const permissionPath =
     options.permissions ??
@@ -966,19 +1060,25 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
   }));
   const loop = new AgentLoop<DevelopContext>({
     system,
-    initialUser: `Build this game:\n${options.prompt}\n\nOutput directory: ${options.outDir}`,
+    initialUser: [
+      `Build this game:\n${options.prompt}`,
+      `Output directory: ${options.outDir}`,
+      'Project map (already scaffolded - do not call scaffold):',
+      projectMap(options.outDir),
+      'Edit game/ and modules/ directly with write_file / patch, then verify, then finish.',
+    ].join('\n\n'),
     provider,
     tools: harnessTools,
     pluginTree: new AgentPluginTree<DevelopContext>([
       { name: 'develop', plugins: [readBudgetPlugin()] },
     ]),
     context,
-    maxSteps: options.maxSteps ?? 12,
+    maxSteps: options.maxSteps ?? DEFAULT_MAX_STEPS,
     maxTokens: options.maxTokens,
     maxPromptTokens: options.maxPromptTokens,
     maxCostUsd: options.maxCostUsd,
     costRates,
-    compactChars: 80_000,
+    compactChars: 40_000,
     nativeTools,
     stream: Boolean(provider.completeChatStream),
     onChunk: options.onChunk || options.eventsFile
@@ -991,13 +1091,23 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     session,
     canFinish: () => {
       const gates = lastVerify?.gates;
-      const ok =
+      const verified =
         gates?.G1.status === 'pass' &&
         gates?.G2.status === 'pass' &&
         gates?.G3.status === 'pass' &&
         lastMissingMarkers.length === 0;
+      // 闸门只证明"工程能跑"，不证明"这条需求做完了"。
+      // 实测模型会在 scaffold 被拒、verify 通过之后直接 finish，一个文件都没动——
+      // 所以没写过文件就不许收工，逼它先读代码再改。
+      if (verified && !mutated) {
+        return {
+          ok: false,
+          reason:
+            'no file has been changed yet: read the project, implement the request, then verify again',
+        };
+      }
       return {
-        ok,
+        ok: verified,
         reason: gates
           ? 'verification has not passed or required case markers are missing'
           : 'run verify first',
@@ -1005,6 +1115,9 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     },
     onSession: () => saveSession(),
     onToolResult: (tool, result) => {
+      if (result.ok && (tool === 'write_file' || tool === 'patch' || tool === 'compose' || tool === 'scaffold')) {
+        mutated = true;
+      }
       appendFileSync(
         join(options.outDir, '.gamedream', 'audit.jsonl'),
         `${JSON.stringify({ tool, ok: result.ok, at: new Date().toISOString() })}\n`,

@@ -8,6 +8,37 @@ import type {
   ModelProvider,
 } from '../types.js';
 
+/**
+ * 收工提醒的措辞。要点不是"叫我 finish"，而是"验收项都满足才 finish"——
+ * 模型很听话，说 finish 就 finish，得让它先回来对一遍验收标准。
+ */
+/**
+ * 单次工具输出进上下文的上限。
+ *
+ * 原来是 24k 字符：一个真实工程读十来个文件就到 20 万字符，推理模型随后开始返回空回复。
+ * 8k 足够看一个函数/一张表，超出的让它按需再读。
+ */
+const MAX_TOOL_OUTPUT = 8_000;
+
+/** 只看不改的提醒：换动作比讲道理有用，模型对这个指令反应很直接。 */
+const READ_NUDGE =
+  'You have spent several steps reading without changing anything. Stop exploring: '
+  + 'edit the files named in the request with write_file or patch now, then verify.';
+
+/** 连续读满这么多步之后，读工具直接拒绝——只能写。 */
+const READ_LIMIT = 10;
+
+const READ_LIMIT_MESSAGE =
+  'Read budget exhausted for this turn: you have spent 10+ steps reading without a single edit. '
+  + 'Do not read more. Use write_file or patch on the file named in the request, then verify.';
+
+/** 哪些工具算"只看不改" */
+const READ_ONLY = new Set(['read_file', 'list_files', 'read_skill', 'search', 'grep']);
+
+const FINISH_NUDGE =
+  'Verification is clean. Check every acceptance item in the request: if they are all met, call finish; '
+  + 'otherwise keep implementing the missing parts (do not finish early).';
+
 export interface HarnessToolResult {
   ok: boolean;
   output: string;
@@ -181,6 +212,26 @@ export class AgentLoop<TContext> {
 
     session.record('turn/start', 0);
     save();
+
+    // 只在"步数过半 + verify 通过"时提醒一次收工。
+    // 以前是只要 verify 通过就每步都催，模型第 3 步就 finish，需求里的功能一个没做。
+    let finishNudged = false;
+    /**
+     * 连续"只看不改"的步数，到 6 步就明确要求动手。
+     * 实测推理模型会一路 read_file / list_files，把 32 步全花在探索上，一步不写。
+     */
+    let idleReads = 0;
+    let readNudged = false;
+    const maybeNudgeReading = (): boolean => {
+      if (readNudged || idleReads < 6) return false;
+      readNudged = true;
+      return true;
+    };
+    const canNudgeFinish = (): boolean =>
+      !finishNudged
+      && options.canFinish().ok
+      && steps >= Math.max(3, Math.ceil(options.maxSteps * 0.4));
+
     try {
       while (steps < options.maxSteps) {
         budgetExceeded = checkBudget();
@@ -257,11 +308,15 @@ export class AgentLoop<TContext> {
               } catch (error) {
                 parseError = `Invalid arguments for ${call.name}: ${(error as Error).message}`;
               }
-              result = parseError
-                ? { ok: false, output: parseError }
-                : await tool.execute(args, options.context);
+              if (!parseError && READ_ONLY.has(call.name) && idleReads >= READ_LIMIT) {
+                result = { ok: false, output: READ_LIMIT_MESSAGE };
+              } else {
+                result = parseError
+                  ? { ok: false, output: parseError }
+                  : await tool.execute(args, options.context);
+              }
             }
-            session.appendTool(result.output.slice(0, 24_000), call.name, result.ok, call.id);
+            session.appendTool(result.output.slice(0, MAX_TOOL_OUTPUT), call.name, result.ok, call.id);
             options.onToolResult?.(call.name, result, session);
             await options.pluginTree?.onToolResult({
               ...pluginContext(steps),
@@ -269,13 +324,14 @@ export class AgentLoop<TContext> {
               result,
             });
             if (call.name === 'finish') finishRequested = true;
+            idleReads = READ_ONLY.has(call.name) ? idleReads + 1 : 0;
           }
           session.record('step/end', steps);
           const decision = options.canFinish();
-          if (decision.ok) {
-            session.appendUser(
-              'Verification is clean. Call finish now unless a requested feature is still missing.',
-            );
+          if (maybeNudgeReading()) session.appendUser(READ_NUDGE);
+          if (canNudgeFinish()) {
+            finishNudged = true;
+            session.appendUser(FINISH_NUDGE);
           }
           session.compact(options.compactChars);
           session.checkpoint(`step ${steps}`);
@@ -315,9 +371,11 @@ export class AgentLoop<TContext> {
           continue;
         }
 
-        const result = await tool.execute(action.args, options.context);
+        const result = READ_ONLY.has(action.tool) && idleReads >= READ_LIMIT
+          ? { ok: false, output: READ_LIMIT_MESSAGE }
+          : await tool.execute(action.args, options.context);
         session.appendAssistant(raw);
-        session.appendTool(result.output.slice(0, 24_000), action.tool, result.ok);
+        session.appendTool(result.output.slice(0, MAX_TOOL_OUTPUT), action.tool, result.ok);
         options.onToolResult?.(action.tool, result, session);
         await options.pluginTree?.onToolResult({
           ...pluginContext(steps),
@@ -326,11 +384,12 @@ export class AgentLoop<TContext> {
         });
         session.record('step/end', steps);
 
+        idleReads = READ_ONLY.has(action.tool) ? idleReads + 1 : 0;
         const decision = options.canFinish();
-        if (decision.ok) {
-          session.appendUser(
-            'Verification is clean. Call finish now unless a requested feature is still missing.',
-          );
+        if (maybeNudgeReading()) session.appendUser(READ_NUDGE);
+        if (canNudgeFinish()) {
+          finishNudged = true;
+          session.appendUser(FINISH_NUDGE);
         }
         if (steps === options.maxSteps - 2) {
           session.appendUser(

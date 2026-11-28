@@ -14,6 +14,12 @@ export interface OpenAICompatibleOptions {
   baseUrl: string;
   model: string;
   timeoutMs?: number;
+  /**
+   * 单次回复的输出上限。推理模型（MiniMax-M3.x 这类）会把预算先烧在思考上，
+   * 不给足就会出现"正文为空 / 没有 tool 调用"——表现是 agent 在十几步之后突然
+   * 一直返回 "model action has no tool"。
+   */
+  maxOutputTokens?: number;
   fetchImpl?: typeof fetch;
 }
 
@@ -22,9 +28,36 @@ export class OpenAICompatibleProvider implements ModelProvider {
   readonly model: string;
   private readonly fetchImpl: typeof fetch;
 
+  /** 空回复重试时临时抬高的输出预算；用完恢复 */
+  private retryBudget?: number;
+
   constructor(private readonly options: OpenAICompatibleOptions) {
     this.model = options.model;
     this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  private currentMaxTokens(): number | undefined {
+    return this.retryBudget ?? this.options.maxOutputTokens;
+  }
+
+  /**
+   * 推理模型偶尔会把整个输出预算烧在思考上，正文和 tool_calls 都是空的。
+   * 这种空回复不该直接判死：抬高预算再要一次，能救回绝大多数。
+   */
+  private async withEmptyRetry<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      const failed = error as AgentError;
+      if (failed?.code !== 'PROVIDER_EMPTY_RESPONSE') throw error;
+      const base = this.options.maxOutputTokens ?? 4096;
+      this.retryBudget = Math.min(16_384, Math.max(8_192, base * 2));
+      try {
+        return await run();
+      } finally {
+        this.retryBudget = undefined;
+      }
+    }
   }
 
   async complete(request: ModelRequest): Promise<string> {
@@ -52,16 +85,23 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 
   async completeChatWithUsage(request: ChatRequest): Promise<ChatResult> {
-    return this.completeMessages(
+    return this.withEmptyRetry(() => this.completeMessages(
       request.messages,
       request.temperature,
       request.tools,
       request.signal,
       request.cacheKey,
-    );
+    ));
   }
 
   async completeChatStream(
+    request: ChatRequest,
+    onChunk?: (chunk: string) => void,
+  ): Promise<ChatResult> {
+    return this.withEmptyRetry(() => this.streamOnce(request, onChunk));
+  }
+
+  private async streamOnce(
     request: ChatRequest,
     onChunk?: (chunk: string) => void,
   ): Promise<ChatResult> {
@@ -84,6 +124,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
             model: this.options.model,
             messages: this.serializeMessages(request.messages),
             temperature: request.temperature ?? 0.2,
+            ...(this.currentMaxTokens() ? { max_tokens: this.currentMaxTokens() } : {}),
             ...(request.cacheKey ? { prompt_cache_key: request.cacheKey } : {}),
             ...(request.tools && request.tools.length > 0
               ? { tools: request.tools, tool_choice: 'auto' }
@@ -202,8 +243,51 @@ export class OpenAICompatibleProvider implements ModelProvider {
     return { content, toolCalls, usage };
   }
 
+  /**
+   * 把"断掉的工具调用链"清掉再发。
+   *
+   * 会话压缩、或上一次在一个 step 中途失败，都会留下孤立的 tool 消息或没有结果的
+   * tool_calls；MiniMax 这类端点会直接 400（tool call result does not follow tool call）。
+   * 这里按"assistant 的 tool_calls 必须被紧跟的 tool 消息逐条回应"来配对，对不上的丢掉。
+   */
+  private sanitize(messages: ChatMessage[]): ChatMessage[] {
+    const out: ChatMessage[] = [];
+    for (let index = 0; index < messages.length; index += 1) {
+      const message = messages[index];
+      if (message.role === 'assistant' && message.toolCalls?.length) {
+        const results: ChatMessage[] = [];
+        let cursor = index + 1;
+        while (cursor < messages.length && messages[cursor].role === 'tool') {
+          results.push(messages[cursor]);
+          cursor += 1;
+        }
+        const answered = new Set(
+          results.map((item) => item.toolCallId).filter((id): id is string => Boolean(id)),
+        );
+        const kept = message.toolCalls.filter((call) => answered.has(call.id));
+        if (kept.length === 0) {
+          // 一条都没回应：这条 assistant 的 tool_calls 不能悬空，有正文就降级成普通消息
+          if (message.content) out.push({ ...message, toolCalls: undefined });
+          index = cursor - 1;
+          continue;
+        }
+        out.push({ ...message, toolCalls: kept });
+        for (const result of results) {
+          if (result.toolCallId && kept.some((call) => call.id === result.toolCallId)) {
+            out.push(result);
+          }
+        }
+        index = cursor - 1;
+        continue;
+      }
+      if (message.role === 'tool') continue;
+      out.push(message);
+    }
+    return out;
+  }
+
   private serializeMessages(messages: ChatMessage[]): Record<string, unknown>[] {
-    return messages.map((message) => {
+    return this.sanitize(messages).map((message) => {
       const base: Record<string, unknown> = {
         role: message.role,
         content: message.content,
@@ -244,6 +328,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
             model: this.options.model,
             messages: this.serializeMessages(messages),
             temperature: temperature ?? 0.2,
+            ...(this.currentMaxTokens() ? { max_tokens: this.currentMaxTokens() } : {}),
             ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
             ...(tools && tools.length > 0
               ? { tools, tool_choice: 'auto' }

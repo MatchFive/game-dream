@@ -266,6 +266,7 @@ export function createProgram(): Command {
     .option('--max-prompt-tokens <count>', 'stop when prompt token usage reaches this limit')
     .option('--max-cost <usd>', 'stop before the next model call after this estimated USD cost')
     .option('--candidates <count>', 'generate and select among N candidates', '1')
+    .option('--workspace <dir>', 'read model settings from <dir>/.gamedream/studio')
     .option('--mcp-config <files>', 'MCP config files, comma-separated')
     .option('--mcp-server <names>', 'MCP server names, comma-separated')
     .option('--resume', 'resume the saved session in --out')
@@ -296,6 +297,7 @@ export function createProgram(): Command {
           maxPromptTokens?: string;
           maxCost?: string;
           candidates: string;
+          workspace?: string;
           mcpConfig?: string;
           mcpServer: string;
           resume?: boolean;
@@ -344,6 +346,7 @@ export function createProgram(): Command {
             maxCostUsd: parsePositiveNumberOption(options.maxCost, '--max-cost'),
             visual: options.visual,
             expectedMarkers: selected?.expected_markers,
+            workspaceDir: options.workspace,
             mcpConfig: options.mcpConfig,
             mcpConfigs: options.mcpConfig
               ?.split(',')
@@ -1369,7 +1372,8 @@ export function createProgram(): Command {
     .option('--dir <dir>', 'requests directory', 'requests')
     .option('--skills <dirs>', 'skill roots, comma-separated', 'skills')
     .option('--provider <kind>', 'auto | fake | openai', 'fake')
-    .option('--max-steps <count>', 'maximum tool steps', '12')
+    .option('--max-steps <count>', 'maximum tool steps', '24')
+    .option('--workspace <dir>', 'read model settings from <dir>/.gamedream/studio')
     .option('--visual', 'run G6 screenshot gate')
     .option('--allow-missing-engine', 'run tools even when no engine is installed')
     .action(async (id: string, options: {
@@ -1378,6 +1382,7 @@ export function createProgram(): Command {
       skills: string;
       provider: string;
       maxSteps: string;
+      workspace?: string;
       visual?: boolean;
       allowMissingEngine?: boolean;
     }) => {
@@ -1390,6 +1395,7 @@ export function createProgram(): Command {
           maxSteps: parseIntegerOption(options.maxSteps, '--max-steps', 1),
           visual: options.visual,
           allowMissingEngine: options.allowMissingEngine,
+          workspaceDir: options.workspace,
         });
         printLine(`${request.id}: finished=${report.finished ?? 'n/a'}`);
         printLine('verify the acceptance criteria, then: dream request set ' + request.id + ' --status done --run ' + request.id);
