@@ -32,6 +32,8 @@ export function ProjectsPage() {
 
   const projects = projectsQuery.data?.projects ?? [];
   const current = projectsQuery.data?.current;
+  const projectsRoot = projectsQuery.data?.projectsRoot ?? settingsQuery.data?.workspace ?? '';
+  const workspace = settingsQuery.data?.workspace ?? '';
 
   async function createProject() {
     if (!name.trim() && !dir.trim()) {
@@ -87,7 +89,9 @@ export function ProjectsPage() {
     <>
       <PageHeader
         title={t('settings.projectsTitle')}
-        meta={settingsQuery.data?.workspace ?? '—'}
+        meta={projectsRoot && workspace && projectsRoot !== workspace
+          ? `${t('settings.projectsRoot')}：${projectsRoot} · ${t('settings.workspace')}：${workspace}`
+          : workspace || '—'}
       />
 
       <main className="settings-main">
@@ -156,7 +160,9 @@ export function ProjectsPage() {
               label={t('settings.createDir')}
               kind="folder"
               value={dir}
-              placeholder={t('settings.createDirPlaceholder')}
+              placeholder={projectsRoot
+                ? `${t('settings.createDirPlaceholder')} · ${projectsRoot}`
+                : t('settings.createDirPlaceholder')}
               onChange={setDir}
             />
             <label className="settings-field">

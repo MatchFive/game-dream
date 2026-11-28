@@ -82,6 +82,7 @@ export interface PublicSettings {
   image: { url: string; workflow: string; workflowsDir: string };
   engines: { godotBin: string; unityBin: string };
   agent: { skillsDirs: string[]; mcpConfigs: string[] };
+  projects: { root: string };
 }
 
 export interface SettingsPayload {
@@ -100,6 +101,8 @@ export interface ProjectRecord {
 
 export interface ProjectsPayload {
   workspace: string;
+  /** 工程实际放的目录；和工作区不同根时这里会不一样 */
+  projectsRoot?: string;
   current: string;
   projects: ProjectRecord[];
 }

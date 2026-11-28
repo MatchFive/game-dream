@@ -144,8 +144,13 @@ Settings are stored under the workspace at
 | Web | 写最小 `index.html` + 引擎声明，不假装有玩法 |
 | Unity | **拒绝**：Unity 工程必须由 Unity Hub 生成，手写 `ProjectSettings` 只会得到一个打不开的假工程 |
 
-目录留空 = `<workspace>/<目录名>`；填相对路径必须在工作区内；填绝对路径可以落在
+目录留空 = `<项目根>/<目录名>`；填相对路径必须在工作区内；填绝对路径可以落在
 任何位置（导入别人的工程时用得上）。
+
+**项目根**（`settings.projects.root`，默认空 = 工作区）让工程和 Studio 的仓库不在一个地方：
+配置跟着仓库走，工程堆在 `F:/test` 这种地方。设了之后新建项目默认落在那儿，
+`GET /api/projects` 会同时扫工作区和项目根（返回里带 `projectsRoot` 说明扫的是哪），
+导入过的路径仍然记在 `projects.json` 里。
 
 **导入已有项目**走 `POST /api/projects/open { path, engine? }`：
 

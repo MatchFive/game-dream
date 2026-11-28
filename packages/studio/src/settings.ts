@@ -21,6 +21,13 @@ export interface StudioSettings {
     skillsDirs: string[];
     mcpConfigs: string[];
   };
+  projects: {
+    /**
+     * 游戏工程放哪。留空 = 工作区。
+     * 允许和工作区不同根：Studio 的配置跟着仓库走，工程可以堆在 D://games。
+     */
+    root: string;
+  };
 }
 
 export interface PublicStudioSettings extends Omit<StudioSettings, 'model'> {
@@ -58,6 +65,9 @@ export function defaultSettings(env: NodeJS.ProcessEnv = process.env): StudioSet
       skillsDirs: splitPaths(env.GAMEDREAM_SKILLS_DIRS),
       mcpConfigs: splitPaths(env.GAMEDREAM_MCP_CONFIGS),
     },
+    projects: {
+      root: env.GAMEDREAM_PROJECTS_ROOT ?? '',
+    },
   };
 }
 
@@ -91,6 +101,7 @@ export function loadStudioSettings(
     const image = (raw.image ?? {}) as Partial<StudioSettings['image']>;
     const engines = (raw.engines ?? {}) as Partial<StudioSettings['engines']>;
     const agent = (raw.agent ?? {}) as Partial<StudioSettings['agent']>;
+    const projects = (raw.projects ?? {}) as Partial<StudioSettings['projects']>;
     const provider = model.provider;
     return {
       model: {
@@ -114,6 +125,9 @@ export function loadStudioSettings(
         skillsDirs: stringList(agent.skillsDirs, defaults.agent.skillsDirs),
         mcpConfigs: stringList(agent.mcpConfigs, defaults.agent.mcpConfigs),
       },
+      projects: {
+        root: stringValue(projects.root, defaults.projects.root).trim(),
+      },
     };
   } catch {
     return defaults;
@@ -128,6 +142,7 @@ export function saveStudioSettings(
     image?: Partial<StudioSettings['image']>;
     engines?: Partial<StudioSettings['engines']>;
     agent?: Partial<StudioSettings['agent']>;
+    projects?: Partial<StudioSettings['projects']>;
   },
 ): StudioSettings {
   const model = { ...current.model, ...(patch.model ?? {}) };
@@ -153,6 +168,9 @@ export function saveStudioSettings(
       skillsDirs: stringList(patch.agent?.skillsDirs, current.agent.skillsDirs),
       mcpConfigs: stringList(patch.agent?.mcpConfigs, current.agent.mcpConfigs),
     },
+    projects: {
+      root: String(patch.projects?.root ?? current.projects.root).trim(),
+    },
   };
   const file = settingsPath(workspaceDir);
   mkdirSync(dirname(file), { recursive: true });
@@ -165,6 +183,7 @@ export function publicStudioSettings(settings: StudioSettings): PublicStudioSett
     image: settings.image,
     engines: settings.engines,
     agent: settings.agent,
+    projects: settings.projects,
     model: {
       provider: settings.model.provider,
       model: settings.model.model,
@@ -183,6 +202,7 @@ export function studioEnv(settings: StudioSettings): NodeJS.ProcessEnv {
     COMFYUI_URL: settings.image.url,
     COMFYUI_WORKFLOW: settings.image.workflow,
     COMFYUI_WORKFLOWS: settings.image.workflowsDir,
+    GAMEDREAM_PROJECTS_ROOT: settings.projects.root,
     GAMEDREAM_SKILLS_DIRS: settings.agent.skillsDirs.join(','),
     GAMEDREAM_MCP_CONFIGS: settings.agent.mcpConfigs.join(','),
     GODOT_BIN: settings.engines.godotBin || process.env.GODOT_BIN,

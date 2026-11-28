@@ -101,6 +101,27 @@ describe('studio settings and projects', () => {
       expect(cjk.project.path).toBe(chinese);
       expect(existsSync(join(chinese, 'index.html'))).toBe(true);
 
+      // 项目根和工作区分开：新建默认落到项目根，列表也扫它
+      const projectsRoot = join(workspace, 'elsewhere');
+      mkdirSync(projectsRoot, { recursive: true });
+      await fetch(`${studio.url}/api/settings`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ projects: { root: projectsRoot } }),
+      });
+      const inProjectsRoot = await fetch(`${studio.url}/api/projects`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'park-town', engine: 'web' }),
+      }).then((response) => response.json()) as { project: { path: string } };
+      expect(inProjectsRoot.project.path).toBe(join(projectsRoot, 'park-town'));
+      const listed = await fetch(`${studio.url}/api/projects`).then((response) => response.json()) as {
+        projectsRoot: string;
+        projects: Array<{ path: string }>;
+      };
+      expect(listed.projectsRoot).toBe(projectsRoot);
+      expect(listed.projects.some((project) => project.path === inProjectsRoot.project.path)).toBe(true);
+
       // 空目录：不指定引擎就打回，指定了就声明成该引擎的项目
       const blank = join(workspace, 'blank-folder');
       mkdirSync(blank, { recursive: true });

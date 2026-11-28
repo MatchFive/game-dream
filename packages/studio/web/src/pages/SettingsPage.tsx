@@ -22,6 +22,7 @@ interface FormState {
   unityBin: string;
   skillsDirs: string[];
   mcpConfigs: string[];
+  projectsRoot: string;
 }
 
 function toForm(settings: PublicSettings): FormState {
@@ -37,6 +38,7 @@ function toForm(settings: PublicSettings): FormState {
     unityBin: settings.engines.unityBin,
     skillsDirs: settings.agent.skillsDirs,
     mcpConfigs: settings.agent.mcpConfigs,
+    projectsRoot: settings.projects.root,
   };
 }
 
@@ -70,6 +72,7 @@ export function SettingsPage() {
         image: { url: form.comfyUrl, workflow: form.workflow, workflowsDir: form.workflowsDir },
         engines: { godotBin: form.godotBin, unityBin: form.unityBin },
         agent: { skillsDirs: form.skillsDirs, mcpConfigs: form.mcpConfigs },
+        projects: { root: form.projectsRoot },
       });
       await queryClient.invalidateQueries({ queryKey: ['studio'] });
       setStatus(t('settings.saved'));
@@ -172,6 +175,16 @@ export function SettingsPage() {
               {t('settings.agentSettingsFile')}: {settingsQuery.data?.settingsFile ?? '—'}
             </p>
             <p className="context-note">{t('settings.agentSettingsFileHint')}</p>
+
+            <h2>{t('settings.sectionProjects')}</h2>
+            <PathField
+              label={t('settings.projectsRoot')}
+              kind="folder"
+              value={form.projectsRoot}
+              placeholder={t('settings.projectsRootPlaceholder')}
+              onChange={(value) => patch('projectsRoot', value)}
+            />
+            <p className="context-note">{t('settings.projectsRootHint')}</p>
 
             <h2>{t('settings.sectionEngine')}</h2>
             <PathField

@@ -58,7 +58,16 @@ export function rememberProject(workspaceDir: string, projectPath: string): void
   writeFileSync(file, `${JSON.stringify({ paths }, null, 2)}\n`, 'utf8');
 }
 
-export function listProjects(workspaceDir: string, extraPaths: string[] = []): ManagedProject[] {
+/**
+ * 扫几个"装项目的文件夹"，再并上显式记着的路径。
+ *
+ * 允许传多个根：工作区（Studio 的配置在这儿）和项目根（工程堆在别处，
+ * 比如 F://test）可以是两个不同的目录，列表要把两边都扫到。
+ */
+export function listProjects(
+  roots: string | string[],
+  extraPaths: string[] = [],
+): ManagedProject[] {
   const projects: ManagedProject[] = [];
   const seen = new Set<string>();
   const push = (path: string): void => {
@@ -73,10 +82,11 @@ export function listProjects(workspaceDir: string, extraPaths: string[] = []): M
       modifiedAt: statSync(path).mtime.toISOString(),
     });
   };
-  if (existsSync(workspaceDir)) {
-    for (const entry of readdirSync(workspaceDir, { withFileTypes: true })) {
+  for (const root of Array.isArray(roots) ? roots : [roots]) {
+    if (!root || !existsSync(root)) continue;
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue;
-      push(join(workspaceDir, entry.name));
+      push(join(root, entry.name));
     }
   }
   for (const path of extraPaths) push(path);

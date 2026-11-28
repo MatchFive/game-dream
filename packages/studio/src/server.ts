@@ -942,12 +942,16 @@ async function handleWorkspaceApi(
   }
 
   if (method === 'GET' && pathname === '/api/projects') {
-    const projects = listProjects(context.workspaceDir, [
+    // 项目根可以和仓库不在一处（比如工程都堆在 F://test）
+    const projectsRoot = context.runtime.getSettings().projects.root;
+    const roots = [context.workspaceDir, projectsRoot ? resolve(projectsRoot) : ''];
+    const projects = listProjects(roots, [
       context.root,
       ...readRecentProjects(context.workspaceDir),
     ]);
     json(response, 200, {
       workspace: context.workspaceDir,
+      projectsRoot: projectsRoot || context.workspaceDir,
       current: context.root,
       projects,
     });
@@ -983,9 +987,11 @@ async function handleWorkspaceApi(
       if (!name) throw new Error('项目名不能全是空格或非法字符');
       // 目录可以指定到工作区外（绝对路径），不指定就落在 <workspace>/<name>。
       const requestedDir = typeof body.dir === 'string' ? body.dir.trim() : '';
+      const projectsRoot = context.runtime.getSettings().projects.root;
+      const baseDir = projectsRoot ? resolve(projectsRoot) : resolve(context.workspaceDir);
       const projectPath = requestedDir
         ? resolve(context.workspaceDir, requestedDir)
-        : resolve(context.workspaceDir, name);
+        : resolve(baseDir, name);
       if (
         requestedDir
         && !isAbsolute(requestedDir)
