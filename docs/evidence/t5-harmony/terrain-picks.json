@@ -1,0 +1,90 @@
+{
+  "kitId": "village-cn",
+  "cellSize": 96,
+  "terrain": {
+    "ground": [
+      {
+        "file": "Tile_A2-1 (2).png",
+        "cell": [
+          2,
+          4
+        ],
+        "at": [
+          48,
+          72
+        ],
+        "radius": 16
+      }
+    ],
+    "green": [
+      {
+        "file": "Tile_A2-1 (2).png",
+        "cell": [
+          5,
+          0
+        ],
+        "at": [
+          48,
+          72
+        ],
+        "radius": 16
+      }
+    ],
+    "road": [
+      {
+        "file": "Tile_A2-2.png",
+        "cell": [
+          2,
+          2
+        ],
+        "at": [
+          48,
+          72
+        ],
+        "radius": 16
+      }
+    ],
+    "plaza": [
+      {
+        "file": "Tile_A2 (2).png",
+        "cell": [
+          2,
+          2
+        ],
+        "at": [
+          48,
+          72
+        ],
+        "radius": 16
+      }
+    ],
+    "sand": [
+      {
+        "file": "Tile_A2-1 (2).png",
+        "cell": [
+          2,
+          2
+        ],
+        "at": [
+          48,
+          72
+        ],
+        "radius": 16
+      }
+    ],
+    "wall": [
+      {
+        "file": "Auto-tile-A4-walls-2.png",
+        "cell": [
+          2,
+          5
+        ],
+        "at": [
+          48,
+          48
+        ],
+        "radius": 24
+      }
+    ]
+  }
+}

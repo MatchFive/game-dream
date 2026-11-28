@@ -1644,7 +1644,8 @@ export function createProgram(): Command {
         }
         for (const [key, pick] of chosen) {
           if (!pick) continue;
-          printLine(`${key.padEnd(7)} ← ${pick.file} [${pick.cell.join(',')}] ${pick.label} (${pick.confidence})`);
+          // harmony 是"和这套建筑搭不搭"（0..1），只在同置信度候选之间改变排名
+          printLine(`${key.padEnd(7)} ← ${pick.file} [${pick.cell.join(',')}] ${pick.label} (conf ${pick.confidence}, harmony ${pick.harmony.toFixed(2)})`);
         }
         printLine(`Picks: ${result.picksFile}`);
         for (const file of result.imported.files) printLine(`  ${file}`);

@@ -119,10 +119,89 @@ export function windowUsable(png: Png, window: { x: number; y: number; w: number
   return meanAlpha > 64 && meanLuma > 12;
 }
 
+/** 一块图的平均色（忽略透明像素）。 */
+export interface ColorProfile {
+  /** 色相 0..360 */
+  h: number;
+  /** 饱和度 0..1 */
+  s: number;
+  /** 明度 0..1 */
+  l: number;
+  /** 参与统计的不透明像素数 */
+  pixels: number;
+}
+
+function rgbToHsl(r: number, g: number, b: number): { h: number; s: number; l: number } {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return { h: 0, s: 0, l };
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h: number;
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+  else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+  else h = ((rn - gn) / d + 4) * 60;
+  return { h, s, l };
+}
+
+/**
+ * 算一块区域的平均色。
+ *
+ * 只统计不透明像素：建筑立绘四周是大片透明，算进去会把平均色拉向黑，
+ * 后面所有"色调是否协调"的判断就都失真了。
+ */
+export function colorProfile(png: Png, box?: { x: number; y: number; w: number; h: number }): ColorProfile {
+  const area = box ?? { x: 0, y: 0, w: png.width, h: png.height };
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let count = 0;
+  for (let y = area.y; y < area.y + area.h; y += 1) {
+    for (let x = area.x; x < area.x + area.w; x += 1) {
+      const o = (y * png.width + x) * 4;
+      if (png.data[o + 3] < 64) continue;
+      r += png.data[o];
+      g += png.data[o + 1];
+      b += png.data[o + 2];
+      count += 1;
+    }
+  }
+  if (count === 0) return { h: 0, s: 0, l: 0, pixels: 0 };
+  const hsl = rgbToHsl(r / count, g / count, b / count);
+  return { ...hsl, pixels: count };
+}
+
+/**
+ * 候选瓦片和这套美术"搭不搭"。
+ *
+ * 只看模型置信度是不够的：亮橙色龟裂土确实是"土地"，置信度 0.98，但摆在黛瓦木构旁边
+ * 像两个游戏。这里用候选的平均色和参考图（这套 kit 的建筑立绘）比三点：
+ *
+ * - 色相差太远 → 扣分（橙 vs 灰蓝）
+ * - 比参考图更艳 → 扣分（地面不该比房子还抓眼）
+ * - 比参考图亮太多 → 扣分（大面积地表抢视线）
+ *
+ * 不追求"同色"，追求"不打架"：土、草、石本来就该有差别，所以是软扣分，
+ * 只在模型给的置信度接近时才改变排名。
+ */
+export function harmonyScore(candidate: ColorProfile, reference: ColorProfile): number {
+  if (candidate.pixels === 0 || reference.pixels === 0) return 0.5;
+  const hueGap = Math.abs(candidate.h - reference.h);
+  const hueDistance = Math.min(hueGap, 360 - hueGap) / 180; // 0..1
+  const saturationExcess = Math.max(0, candidate.s - reference.s - 0.15);
+  const lightnessExcess = Math.max(0, candidate.l - reference.l * 1.2);
+  const penalty = hueDistance * 0.55 + saturationExcess * 0.3 + lightnessExcess * 0.35;
+  return Math.max(0, Math.min(1, 1 - penalty));
+}
+
 export interface TerrainPickResult {
   picks: TilePicks;
   /** 每种地形最后选中了哪一格（null = 这张图集里没有） */
-  chosen: Partial<Record<Terrain, { file: string; cell: [number, number]; label: string; confidence: number }>>;
+  chosen: Partial<Record<Terrain, { file: string; cell: [number, number]; label: string; confidence: number; harmony: number }>>;
   /** 模型对每张图集的原话，便于事后核对 */
   perSheet: Array<{ file: string; picks: TerrainPick[] }>;
   /** 被硬规则刷掉的候选（"看着像黑块/空白"），便于解释为什么某个地形缺失 */
@@ -236,22 +315,18 @@ export async function pickTerrain(options: PickTerrainOptions): Promise<TerrainP
   await Promise.all(Array.from({ length: Math.min(limit, options.sheets.length) }, worker));
 
   const byFile = new Map(options.sheets.map((sheet) => [sheet.file, sheet.png]));
+  // 参考图的平均色只算一次：它是"这套美术大概长什么样"的基准
+  const referenceProfile = options.reference ? colorProfile(options.reference) : null;
   const picks: TilePicks = { kitId: options.kitId, cellSize, terrain: {} };
   const chosen: TerrainPickResult['chosen'] = {};
   const rejected: TerrainPickResult['rejected'] = {};
   for (const key of wanted) {
     const list = candidates.get(key);
     if (!list || list.length === 0) continue;
-    // 置信度高的优先；同分时按图集名排序，保证同样的输入得到同样的结果
-    const ranked = [...list].sort((a, b) => {
-      const byConfidence = b.confidence - a.confidence;
-      if (Math.abs(byConfidence) > 0.001) return byConfidence;
-      return a.file < b.file ? -1 : a.file > b.file ? 1 : a.cell[0] - b.cell[0] || a.cell[1] - b.cell[1];
-    });
-    // 跳过"看着像、取出来是黑块/空白"的候选
-    const usable = ranked.find((candidate) => {
+    // 综合分：置信度为主、和参考图的色调协调为辅。这样"模型很确定但很刺眼"的候选
+    // 会被"模型也确定、又不打架"的候选挤下去；协调度只是软扣分，不会让地面全变同色。
+    const scored = list.map((candidate) => {
       const png = byFile.get(candidate.file);
-      if (!png) return false;
       const window = cellWindow(candidate.file, cellSize, tileSize);
       const box = {
         x: candidate.cell[1] * cellSize + Math.round(window.at[0] - tileSize / 2),
@@ -259,7 +334,22 @@ export async function pickTerrain(options: PickTerrainOptions): Promise<TerrainP
         w: tileSize,
         h: tileSize,
       };
-      const ok = windowUsable(png, box);
+      const harmony = png && referenceProfile
+        ? harmonyScore(colorProfile(png, box), referenceProfile)
+        : 0.5;
+      return { ...candidate, harmony, box };
+    });
+    const ranked = scored.sort((a, b) => {
+      const scoreA = a.confidence * 0.65 + a.harmony * 0.35;
+      const scoreB = b.confidence * 0.65 + b.harmony * 0.35;
+      if (Math.abs(scoreA - scoreB) > 0.005) return scoreB - scoreA;
+      return a.file < b.file ? -1 : a.file > b.file ? 1 : a.cell[0] - b.cell[0] || a.cell[1] - b.cell[1];
+    });
+    // 跳过"看着像、取出来是黑块/空白"的候选
+    const usable = ranked.find((candidate) => {
+      const png = byFile.get(candidate.file);
+      if (!png) return false;
+      const ok = windowUsable(png, candidate.box);
       if (!ok) (rejected[key] ??= []).push({ ...candidate, reason: 'too dark or transparent' });
       return ok;
     });

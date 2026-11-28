@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { PNG } from 'pngjs';
 import {
   cellWindow,
+  colorProfile,
+  harmonyScore,
   pickTerrain,
   sliceCells,
   windowUsable,
@@ -73,6 +75,48 @@ class FakeDescriber implements ImageDescriber {
   }
 }
 
+/** 纯色图，用来算色调。 */
+function solid(rgb: [number, number, number], size = 32): { width: number; height: number; data: Buffer } {
+  const png = new PNG({ width: size, height: size });
+  for (let i = 0; i < size * size; i += 1) {
+    png.data[i * 4] = rgb[0];
+    png.data[i * 4 + 1] = rgb[1];
+    png.data[i * 4 + 2] = rgb[2];
+    png.data[i * 4 + 3] = 255;
+  }
+  return { width: size, height: size, data: png.data };
+}
+
+describe('colour harmony', () => {
+  it('measures a profile and ignores transparent pixels', () => {
+    const png = solid([120, 120, 120], 8);
+    // 右半边打成全透明：不透明像素的平均色不该被拉向黑
+    for (let y = 0; y < 8; y += 1) {
+      for (let x = 4; x < 8; x += 1) png.data[(y * 8 + x) * 4 + 3] = 0;
+    }
+    const profile = colorProfile(png);
+    expect(profile.pixels).toBe(32);
+    expect(Math.round(profile.l * 255)).toBe(120);
+    expect(profile.s).toBe(0);
+  });
+
+  it('scores a grey candidate higher than a bright orange one against a grey-blue reference', () => {
+    const reference = colorProfile(solid([110, 120, 130])); // 黛瓦灰蓝
+    const grey = colorProfile(solid([128, 126, 120])); // 土灰
+    const orange = colorProfile(solid([230, 140, 40])); // 亮橙龟裂土
+    expect(harmonyScore(grey, reference)).toBeGreaterThan(harmonyScore(orange, reference));
+    // 完全相同的色相/饱和度 → 满分（这是上限，实际不会出现）
+    expect(harmonyScore(reference, reference)).toBeGreaterThan(0.95);
+  });
+
+  it('does not turn harmony into "everything must be the same colour"', () => {
+    const reference = colorProfile(solid([110, 120, 130]));
+    // 草地比灰瓦绿得多、也亮，但明度没爆表 → 仍应拿到"可用"的分数（软扣分）
+    const grass = colorProfile(solid([96, 150, 80]));
+    expect(harmonyScore(grass, reference)).toBeGreaterThan(0.55);
+  });
+});
+
 describe('pick terrain', () => {
   it('turns model picks into a pick table and drops unusable cells', async () => {
     const describer = new FakeDescriber();
@@ -116,6 +160,48 @@ describe('pick terrain', () => {
     });
     expect(result.picks.terrain?.ground?.[0].cell).toEqual([1, 0]);
     expect(result.chosen.ground?.label).toBe('泥土');
+  });
+
+  it('prefers the candidate that sits with the reference when confidence is close', async () => {
+    // 一张 2×1 的图集：左格亮橙、右格土灰；模型两格都说 ground，置信度接近
+    const png = new PNG({ width: 192, height: 96 });
+    png.data.fill(0);
+    const paint = (x0: number, rgb: [number, number, number]) => {
+      for (let y = 0; y < 96; y += 1) {
+        for (let x = x0; x < x0 + 96; x += 1) {
+          const o = (y * png.width + x) * 4;
+          png.data[o] = rgb[0];
+          png.data[o + 1] = rgb[1];
+          png.data[o + 2] = rgb[2];
+          png.data[o + 3] = 255;
+        }
+      }
+    };
+    paint(0, [232, 140, 40]);
+    paint(96, [128, 126, 120]);
+    const describer: ImageDescriber = {
+      name: 'fake:harmony',
+      async describe() {
+        return JSON.stringify({
+          terrain: [
+            { index: 0, key: 'ground', label: '橙色龟裂土', confidence: 0.9 },
+            { index: 1, key: 'ground', label: '土灰地面', confidence: 0.86 },
+          ],
+        });
+      },
+    };
+    const result = await pickTerrain({
+      sheets: [{ file: 'Tile_A2-1 (2).png', png: { width: png.width, height: png.height, data: png.data } }],
+      describer,
+      terrains: ['ground'],
+      kitId: 'village-cn',
+      // 参考图：黛瓦灰蓝建筑
+      reference: solid([110, 120, 130], 96),
+    });
+    // 置信度只差 0.04，协调度把它翻过来：选土灰而不是更"确定"的橙色
+    expect(result.chosen.ground?.label).toBe('土灰地面');
+    // 土灰也不是完美同色（色相偏黄、略亮），所以是"可用"而不是满分——软扣分才是本意
+    expect(result.chosen.ground?.harmony).toBeGreaterThan(0.4);
   });
 
   it('keeps going when one sheet comes back unparsable', async () => {
