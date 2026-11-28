@@ -183,6 +183,7 @@
 | S2.7 | 需求覆盖：`spec.unmet[]` + 提示词禁止静默替换 + 统计聚类 + Studio/CLI 展示；重跑同批 19/25 声明了做不到的需求 | Done |
 | S13 | 地形与边界表达力：`water: coast`（起伏岸线 + 沙岸）、`walls`（贴建成区成环、路口自动开门、`TownWalls` 碰撞体）、`elevation`（按 `step` 切台阶、错开 ±1 格走等高线、路穿崖处变坡道、`Cliffs` 碰撞体）；瓦片新增 `sand/rock/wall`；新闸门 `sealed-walls`。真引擎六场景 nav 全通（墙/崖碰撞体数与 layout 一致）；五条相关需求真模型重跑 5/5 过闸门，其中三条 unmet 归零 | Done |
 | Q1 | 场景导出进 CI：新增 `scene-export` job，`scripts/scene-godot-smoke.mjs` 支持"无引擎"分支（仍导出六工程 + 结构核对 + 显式 skip 与 job summary），确定有引擎时用 `--require` 跑真机加载 | Done |
+| T3 | 道具改 2×2 贴花：`renderPropAtlas`（每格 2×tileSize，素材等比 fit 底边对齐、程序图标缩到 1.5 格）+ `Props` Node2D 下逐件 `Sprite2D`（`AtlasTexture` 取格、`y_sort_enabled`）；地形图集回到两层；顺手修 `load_steps` 把一个 AtlasTexture 数成三个的 bug | Done |
 | T5 | 挑图的色调协调：`colorProfile`/`harmonyScore`（候选平均色 vs 参考图平均色，色相/饱和度/明度三项软扣分），排序改 `conf*0.65 + harmony*0.35`；只在置信度接近时翻排名，不把地表拉成同色 | Done |
 | T6 | 素材挑选交给 agent：`dream scene assets terrain`（视觉模型按地形语义挑 A 层图块，`cellWindow` 处理 A2 单元结构、`windowUsable` 丢弃黑块/透明、`kit.style` 排除违和材质；16 格一批 + 图集并发 3 绕开 reasoning 模型把 token 烧光）；删掉仓库里手写的 `kits/village-cn.tiles.json`；边界文档新增 §3.4 | Done |
 | T2c | Studio 素材库页（`/library`）：类型/语义/图集过滤 + 缩略图网格 + 详情，选中与筛选进 URL；`GET /api/library`、`/api/library/thumb/<sheet>/<n>.png`（现场裁图）、`POST /api/library/prefab` 人工改写建议并落盘；素材库路径失效显式提示 | Done |

@@ -190,12 +190,11 @@ export function renderTileAtlas(layout: SceneLayout, source: TileSource = {}): T
     start[terrain] = cursor;
     cursor += variants[terrain];
   }
-  const propStart = {} as Record<PropKind, number>;
-  for (const kind of PROP_KINDS) {
-    propStart[kind] = cursor;
-    cursor += 1;
-  }
   const total = cursor;
+  // 道具已经从地形 atlas 里分出去了：它们在引擎里是 2×2 的 Sprite2D，
+  // 不是 1 格瓦片（96px 的素材缩进 32px 格只剩 13px 宽，远看是个点）。
+  const propStart = {} as Record<PropKind, number>;
+  for (const kind of PROP_KINDS) propStart[kind] = 0;
 
   const width = total * tileSize;
   const height = tileSize;
@@ -290,32 +289,63 @@ export function renderTileAtlas(layout: SceneLayout, source: TileSource = {}): T
     }
   }
 
-  // 道具瓦片：先画在 32×32 的逻辑画布上（图标不随 tileSize 变复杂），再整块放大
-  const scale = tileSize / ICON;
+  return { png: encodePng(width, height, rgba), tileSize, start, variants, propStart, total };
+}
+
+export interface PropAtlas {
+  png: Buffer;
+  /** 单格边长（= 2 × tileSize，道具按 2×2 格画） */
+  cell: number;
+  /** 每种道具在 atlas 里的列号 */
+  start: Record<PropKind, number>;
+}
+
+/**
+ * 道具图集：每种道具一格，格子的边长是 **2×tileSize**。
+ *
+ * 为什么不做成 1 格瓦片：素材里的物件是 96×96 的自然尺寸，塞进 32×32 的格子
+ * 等比缩完只剩 13px 宽——不是"小一点"，是"看不出是什么"。给它 2×2 的框，
+ * 底边对齐格底、向上溢出，才像长在地上。
+ *
+ * 程序画的图标（没有素材时）也走同一条路：32×32 逻辑画布最近邻放大到 2 格，
+ * 所以两种来源在引擎里的尺寸与锚点完全一致。
+ */
+export function renderPropAtlas(layout: SceneLayout, source: TileSource = {}): PropAtlas {
+  const tileSize = layout.tileSize;
+  const cell = tileSize * 2;
+  const start = {} as Record<PropKind, number>;
+  PROP_KINDS.forEach((kind, index) => { start[kind] = index; });
+  const width = cell * PROP_KINDS.length;
+  const rgba = Buffer.alloc(width * cell * 4);
+
   for (const kind of PROP_KINDS) {
-    const originX = propStart[kind] * tileSize;
+    const originX = start[kind] * cell;
     const supplied = source.props?.[kind];
     if (supplied) {
-      // 道具：等比缩进一格、底边对齐（树不能悬在半空），水平居中
-      blitFit(rgba, width, originX, 0, tileSize, tileSize, supplied);
+      // 等比 fit 进 2×2、底边对齐、水平居中——和导出时的 Sprite2D 锚点一致
+      blitFit(rgba, width, originX, 0, cell, cell, supplied);
       continue;
     }
+    // 程序图标不铺满 2×2：放大两倍会让路灯这种细高物件变成一根黄柱子。
+    // 只给 1.5 格、底边对齐，视觉尺寸和不占地的感觉才和素材道具接近。
     const icon = drawPropIcon(kind, layout.palette);
-    for (let y = 0; y < tileSize; y += 1) {
-      for (let x = 0; x < tileSize; x += 1) {
-        const sx = Math.min(ICON - 1, Math.floor(x / scale));
-        const sy = Math.min(ICON - 1, Math.floor(y / scale));
-        const source = (sy * ICON + sx) * 4;
-        const target = (y * width + originX + x) * 4;
-        rgba[target] = icon[source];
-        rgba[target + 1] = icon[source + 1];
-        rgba[target + 2] = icon[source + 2];
-        rgba[target + 3] = icon[source + 3];
+    const box = Math.round(cell * 0.75);
+    const offsetX = originX + Math.floor((cell - box) / 2);
+    const offsetY = cell - box;
+    for (let y = 0; y < box; y += 1) {
+      for (let x = 0; x < box; x += 1) {
+        const sx = Math.min(ICON - 1, Math.floor(x * ICON / box));
+        const sy = Math.min(ICON - 1, Math.floor(y * ICON / box));
+        const source4 = (sy * ICON + sx) * 4;
+        const target = ((offsetY + y) * width + offsetX + x) * 4;
+        rgba[target] = icon[source4];
+        rgba[target + 1] = icon[source4 + 1];
+        rgba[target + 2] = icon[source4 + 2];
+        rgba[target + 3] = icon[source4 + 3];
       }
     }
   }
-
-  return { png: encodePng(width, height, rgba), tileSize, start, variants, propStart, total };
+  return { png: encodePng(width, cell, rgba), cell, start };
 }
 
 /**
@@ -477,7 +507,6 @@ export interface TileCell {
 export interface TileLayers {
   ground: TileCell[];
   roads: TileCell[];
-  props: TileCell[];
   counts: Record<Terrain, number>;
 }
 
@@ -591,15 +620,8 @@ export function buildTileLayers(layout: SceneLayout, atlas: TileAtlas): TileLaye
     }
   }
 
-  // 道具：每格一个，透明底叠在地形之上。坐标就是格子坐标，不用额外校准。
-  const propCells: TileCell[] = [];
-  for (const prop of layout.props) {
-    const [x, y] = prop.at;
-    if (x < 0 || y < 0 || x >= W || y >= H) continue;
-    propCells.push({ x, y, atlas: atlas.propStart[prop.type] });
-  }
-
-  return { ground, roads: roadCells, props: propCells, counts };
+  // 道具不在这两层里：它是 Props 节点下的 Sprite2D（2×2 格，见 renderPropAtlas）
+  return { ground, roads: roadCells, counts };
 }
 
 /**

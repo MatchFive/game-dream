@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Kit, SceneLayout } from '../schema.js';
 import { findBuiltinKit } from '../kits.js';
 import { instanceNodes, prefabScene, type PrefabArt, type PrefabSpec } from './prefabs.js';
-import { buildTileLayers, encodeTileMapData, renderLightTexture, renderTileAtlas, tileSetResource } from './tiles.js';
+import { buildTileLayers, encodeTileMapData, renderLightTexture, renderPropAtlas, renderTileAtlas, tileSetResource } from './tiles.js';
 import { describeTileSource, loadTileSource } from './tile-art.js';
 
 export interface GodotExportResult {
@@ -169,13 +169,13 @@ const CHECK_SCRIPT = [
   '',
   '\tvar ground := get_node_or_null("Ground") as TileMapLayer',
   '\tvar roads := get_node_or_null("Roads") as TileMapLayer',
-  '\tvar props := get_node_or_null("Props") as TileMapLayer',
+  '\tvar props := get_node_or_null("Props")',
   '\tif ground == null or roads == null:',
   '\t\tprint("GAMEDREAM_TILES_MISSING=1")',
   '\telse:',
   '\t\tprint("GAMEDREAM_TILES_GROUND=%d" % ground.get_used_cells().size())',
   '\t\tprint("GAMEDREAM_TILES_ROADS=%d" % roads.get_used_cells().size())',
-  '\t\tprint("GAMEDREAM_TILES_PROPS=%d" % (props.get_used_cells().size() if props else 0))',
+  '\t\tprint("GAMEDREAM_SCENE_PROPS=%d" % (props.get_child_count() if props else 0))',
   '\t\tprint("GAMEDREAM_TILES_ATLAS=%s" % str(ground.tile_set != null))',
   '',
   '\tvar spawn_node := get_node_or_null("Anchors/Spawn0") as Marker2D',
@@ -260,6 +260,12 @@ export function exportGodotScene(
   writeFileSync(join(sceneDir, 'tiles.png'), atlas.png);
   writeFileSync(join(sceneDir, 'tiles.tres'), tileSetResource(layout, atlas, res('tiles.png')), 'utf8');
   const layers = buildTileLayers(layout, atlas);
+
+  // 道具：单独的 2×2 图集 + Sprite2D。1 格瓦片装不下 96px 的素材（缩到 32 只剩 13px 宽）。
+  const propAtlas = renderPropAtlas(layout, tileSource);
+  const propKindsUsed = [...new Set(layout.props.map((prop) => prop.type))].sort();
+  const usesProps = layout.props.length > 0;
+  if (usesProps) writeFileSync(join(sceneDir, 'props.png'), propAtlas.png);
 
   // 2. 建筑贴图：约定 <artDir>/<kitId>/<prefab>.png
   const artDir = options.artDir ? join(options.artDir, layout.kitId) : undefined;
@@ -352,6 +358,8 @@ export function exportGodotScene(
   const extResources = [
     `[ext_resource type="Script" path="${res('scene_check.gd')}" id="1_script"]`,
     `[ext_resource type="TileSet" path="${res('tiles.tres')}" id="2_tileset"]`,
+    // 道具图集：一张 2×2 格大小的横排图，每个道具用 AtlasTexture 取一格
+    ...(usesProps ? [`[ext_resource type="Texture2D" path="${res('props.png')}" id="3_props"]`] : []),
     ...[...prefabSpecs.keys()].map(
       (id) => `[ext_resource type="PackedScene" path="${prefabPrefix}${id}.tscn" id="prefab_${id}"]`,
     ),
@@ -359,6 +367,16 @@ export function exportGodotScene(
   const subResources = shapes.map(
     (shape) => `[sub_resource type="RectangleShape2D" id="${shape.id}"]\nsize = Vector2(${shape.w}, ${shape.h})`,
   );
+  // 每种用到的道具一个 AtlasTexture：region 指向 props.png 里那一格
+  for (const kind of usesProps ? propKindsUsed : []) {
+    // 一个 sub_resource 必须是一个数组元素：load_steps 数的是资源个数，
+    // 拆成三行 push 会让它多数两个，Godot 打开时报 Unexpected end of file。
+    subResources.push([
+      `[sub_resource type="AtlasTexture" id="prop_${kind}"]`,
+      'atlas = ExtResource("3_props")',
+      `region = Rect2(${propAtlas.start[kind] * propAtlas.cell}, 0, ${propAtlas.cell}, ${propAtlas.cell})`,
+    ].join('\n'));
+  }
   if (navResource) subResources.push(navResource);
 
   const lines: string[] = [];
@@ -384,11 +402,10 @@ export function exportGodotScene(
   lines.push(`tile_map_data = ${encodeTileMapData(layers.roads)}`);
   lines.push('tile_set = ExtResource("2_tileset")');
   lines.push('');
-  // 道具层放在地形与道路之后：TileMapLayer 按节点顺序叠，树/灯/井要压在地面上
-  if (layers.props.length > 0) {
-    lines.push('[node name="Props" type="TileMapLayer" parent="."]');
-    lines.push(`tile_map_data = ${encodeTileMapData(layers.props)}`);
-    lines.push('tile_set = ExtResource("2_tileset")');
+  // 道具：Props 节点下每件一个 Sprite2D，开 y_sort（树要能挡住它后面/前面的东西）
+  if (usesProps) {
+    lines.push('[node name="Props" type="Node2D" parent="."]');
+    lines.push('y_sort_enabled = true');
     lines.push('');
   }
 
@@ -417,6 +434,21 @@ export function exportGodotScene(
     lines.push('[node name="Interactions" type="Node2D" parent="."]');
     lines.push('');
   }
+  // 道具实例：底边对齐格底、水平居中；2×2 的图自然向上溢出
+  if (usesProps) {
+    layout.props.forEach((prop, index) => {
+      const [x, y] = prop.at;
+      const centreX = x * size + size / 2;
+      const bottomY = (y + 1) * size;
+      lines.push(`[node name="${prop.id}" type="Sprite2D" parent="Props"]`);
+      lines.push(`position = Vector2(${centreX - propAtlas.cell / 2}, ${bottomY - propAtlas.cell})`);
+      lines.push('centered = false');
+      lines.push(`texture = SubResource("prop_${prop.type}")`);
+      lines.push('');
+      void index;
+    });
+  }
+
   lines.push('[node name="Buildings" type="Node2D" parent="."]');
   lines.push('');
   lines.push('[node name="Anchors" type="Node2D" parent="."]');
@@ -540,6 +572,7 @@ export function exportGodotScene(
       ...prefabFiles,
       ...[...artTextures.keys()].map((id) => `${flat ? '' : 'scene/'}art/${id}.png`),
       ...(lightTexture ? [`${flat ? '' : 'scene/'}light.png`] : []),
+      ...(usesProps ? [`${flat ? '' : 'scene/'}props.png`] : []),
     ],
     summary: {
       buildings: layout.buildings.length,
@@ -571,7 +604,7 @@ export function exportGodotScene(
         art: describeTileSource(tileSource),
         cells: layers.ground.length,
         roadCells: layers.roads.length,
-        propCells: layers.props.length,
+        propCells: layout.props.length,
         byTerrain: layers.counts,
       },
       tileAtlas: `${atlas.total} tiles @ ${atlas.tileSize}px`,

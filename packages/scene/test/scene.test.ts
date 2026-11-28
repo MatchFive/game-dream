@@ -196,10 +196,10 @@ describe('godot export', () => {
     const result = exportGodotScene(layout, dir);
     const tscn = readFileSync(join(dir, 'scene/scene.tscn'), 'utf8');
 
-    // 地形 / 道路 / 道具三层
-    expect((tscn.match(/type="TileMapLayer"/g) ?? []).length).toBe(3);
+    // 地形 / 道路两层（道具是 Props 下的 Sprite2D，不是瓦片层）
+    expect((tscn.match(/type="TileMapLayer"/g) ?? []).length).toBe(2);
     expect(tscn).toContain('tile_set = ExtResource("2_tileset")');
-    expect((tscn.match(/tile_map_data = PackedByteArray\(/g) ?? []).length).toBe(3);
+    expect((tscn.match(/tile_map_data = PackedByteArray\(/g) ?? []).length).toBe(2);
 
     // 地形层必须铺满整张图：漏一格就会露出引擎底色
     const cells = layout.bounds.width * layout.bounds.height;
@@ -251,18 +251,30 @@ describe('godot export', () => {
     expect(result.summary.prefabs).toBe(new Set(layout.buildings.map((b) => b.prefab)).size);
   });
 
-  it('puts props into the engine as a transparent tile layer', () => {
-    // 道具以前只画在预览 SVG 里，导出的城是空的——院子、广场、街边什么都没有
+  it('exports props as 2x2 sprites, not one-tile cells', () => {
+    // 1 格瓦片装不下 96px 的素材：等比缩完只剩 13px 宽，远看是个点
     const { layout } = buildSceneWithTrace(baseSpec, kit);
     expect(layout.props.length).toBeGreaterThan(10);
     const dir = mkdtempSync(join(tmpdir(), 'gamedream props '));
     const result = exportGodotScene(layout, dir);
     const tscn = readFileSync(join(dir, 'scene/scene.tscn'), 'utf8');
-    expect(tscn).toContain('node name="Props" type="TileMapLayer"');
+
+    expect(tscn).toContain('node name="Props" type="Node2D"');
+    expect(tscn).toContain('y_sort_enabled = true');
+    // 每件道具一个 Sprite2D，共用一个 2×2 的图集（AtlasTexture 取格）
+    expect((tscn.match(/type="Sprite2D" parent="Props"/g) ?? []).length).toBe(layout.props.length);
+    expect(tscn).toContain('ExtResource("3_props")');
+    expect(existsSync(join(dir, 'scene/props.png'))).toBe(true);
+
+    // 2×2 的格子：props.png 每格 64px，横向排开（含全部 7 种，不只用到的那几种）
+    const kinds = new Set(layout.props.map((prop) => prop.type));
+    const png = readFileSync(join(dir, 'scene/props.png'));
+    const width = png.readUInt32BE(16);
+    expect(width % 64).toBe(0);
+    expect(width / 64).toBeGreaterThanOrEqual(kinds.size);
+
     const tiles = result.summary.tiles as { propCells: number };
     expect(tiles.propCells).toBe(layout.props.length);
-    // 道具层必须排在地形和道路之后，否则会被地面盖住
-    expect(tscn.indexOf('node name="Props"')).toBeGreaterThan(tscn.indexOf('node name="Roads"'));
     // 一格只放一个道具：叠在一起引擎里只会画出一个，计数也会对不上
     const unique = new Set(layout.props.map((prop) => `${prop.at[0]},${prop.at[1]}`));
     expect(unique.size).toBe(layout.props.length);
@@ -364,8 +376,9 @@ describe('billboard artwork', () => {
     expect(tiled.summary.textures).toBe(billboard.summary.textures);
 
     const scene = readFileSync(join(dir, 'billboard', 'scene/scene.tscn'), 'utf8');
-    // 等宽 + 底边对齐：每栋实例都覆盖 centered 与 offset
-    expect((scene.match(/centered = false/g) ?? []).length).toBe(layout.buildings.length);
+    // 等宽 + 底边对齐：每栋建筑实例都覆盖 centered 与 offset
+    // （道具 Sprite2D 也写 centered=false，所以只数 Buildings 下的）
+    expect((scene.match(/\[node name="Art" parent="Buildings\//g) ?? []).length).toBe(layout.buildings.length);
     expect(scene).toMatch(/offset = Vector2\(-[\d.]+, -[\d.]+\)/);
     // tile 模式不写负偏移：贴图直接铺满 footprint
     const tiledScene = readFileSync(join(dir, 'tile', 'scene/scene.tscn'), 'utf8');

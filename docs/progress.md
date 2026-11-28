@@ -86,9 +86,10 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
   `walls`（贴建成区成环、路口自动开门、导出 `TownWalls` 碰撞体与 `Gates` 标记）、
   `elevation`（按 `step` 切台阶、崖线错开走等高线、路穿崖处变坡道、导出 `Cliffs` 碰撞体）；
   城墙外留一圈田野。证据 `docs/evidence/s13-terrain/`
-- **道具进引擎**：树/井/灯/箱/牌/码头/花做成透明底瓦片，导出成 `Props` TileMapLayer
-  （排在地形与道路之后）。之前它们只存在于预览 SVG，导出的城里全是空地。
-  证据 `docs/evidence/s15-props/`
+- **道具进引擎（2×2 贴花）**：`Props` 节点下每件一个 `Sprite2D`，共用一张
+  `props.png`（每格 2×tileSize，底边对齐、向上溢出）；素材道具等比 fit，程序图标缩到 1.5 格
+  （铺满 2×2 会把路灯放大成黄柱子）。地形图集回到两层。
+  证据 `docs/evidence/t3-props-2x2/`（`s15-props/` 是 1 格瓦片时代的样子）
 - **场景属于项目**：场景库在 `<project>/game/scenes/<id>/`（`scene.json` + 预览 + 引擎文件），
   `index.json` 给游戏侧发现；导出走 `res://game/scenes/<id>/scene.tscn`，真实 `dream create`
   工程里 0 条 ERROR 加载、nav 22/22。证据 `docs/evidence/s16-scenes-in-project/`
@@ -158,7 +159,7 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 | S8 | 世界地图与区域连接 | 只能造单点聚落；RPG 需要"多场景 + 连接" | `WorldSpec`（聚落 + 道路 + 地形带）→ 世界布局；每个聚落可单独展开；导出含区域跳转标记 | S3 或 S2 | L |
 | U1 | Studio 场景编辑（拖拽/微调） | agent 出的布局总要人修两笔；不能改就只能重生成 | 画布拖动建筑、改门朝向，保存回 layout 并写 `origin=human-edit` 的 trace | — | L |
 | T2b | 跑全量素材索引（216 张） | 现在只索引了 1 张；剩下 215 张要 ~1300 次模型调用，没有断点续跑 | `--limit` 分批跑 + 已索引图集跳过；索引合并且不重花 token | T2 | S |
-| T3 | 道具做成 2×2 贴花 | 96px 自然尺寸的道具缩到 1 格只剩 13px 宽，远看是小点 | props 支持多格占位（导出改 Sprite2D 或 2×2 tile），引擎内道具数不变 | T1 | M |
+| T7 | 道具的占地与遮挡 | 视觉上是 2×2，逻辑上只占 1 格：两棵树贴一起树冠重叠、紧邻房屋时 y_sort 偶尔错位一帧 | `layout.props` 记占地格数与遮挡基准；求解器按 2 格避让 | T3 | S |
 | T4 | 地形过渡（autotile） | 草地/水岸/路面都是硬边方块，拼起来像贴图集而不是地表 | 草↔土、路↔土、水岸三类过渡瓦片；引擎内查接缝 | T1 | M |
 | R5 | 导出工程版本迁移 | Godot 小版本升级后 `.tscn`/TileSet 格式可能漂移 | 固定 `format=3` 校验 + 目标版本声明；升级时有回归用例 | — | S |
 

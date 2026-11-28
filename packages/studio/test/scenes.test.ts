@@ -100,8 +100,9 @@ describe('studio scene store', () => {
     };
     expect(index.scenes.map((entry) => entry.id)).toContain(outcome.scene.id);
     expect(index.scenes[0].resPath).toBe(`res://game/scenes/${outcome.scene.id}/scene.tscn`);
-    // 地形 / 道路 / 道具三层：道具层是后加的，别让它在导出路径上被漏掉
-    expect((tscn.match(/type="TileMapLayer"/g) ?? []).length).toBe(3);
+    // 地形 / 道路两层；道具是 Props 下的 Sprite2D（2×2 格），别在导出路径上漏掉
+    expect((tscn.match(/type="TileMapLayer"/g) ?? []).length).toBe(2);
+    expect(tscn).toContain('node name="Props" type="Node2D"');
     expect((tscn.match(/instance=ExtResource\("prefab_/g) ?? []).length)
       .toBe(outcome.scene.layout.buildings.length);
     expect(result.summary.buildings).toBe(outcome.scene.layout.buildings.length);

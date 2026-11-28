@@ -53,12 +53,15 @@ for (const scene of cases) {
   for (const file of ['project.godot', 'scene/scene.tscn', 'scene/tiles.png', 'scene/tiles.tres', 'scene/layout.json']) {
     if (!existsSync(join(dir, file))) problems.push(`missing ${file}`);
   }
+  // 地形 / 道路两层；道具是 Props 节点下的 Sprite2D，不再是第三层瓦片
   const layers = (tscn.match(/type="TileMapLayer"/g) ?? []).length;
-  const expectedLayers = tiles.propCells > 0 ? 3 : 2;
-  if (layers !== expectedLayers) problems.push(`tile layers ${layers} != ${expectedLayers}`);
+  if (layers !== 2) problems.push(`tile layers ${layers} != 2`);
+  const propSprites = (tscn.match(/type="Sprite2D" parent="Props"/g) ?? []).length;
+  if (propSprites !== layout.props.length) problems.push(`prop sprites ${propSprites} != ${layout.props.length}`);
   if (tiles.cells !== layout.bounds.width * layout.bounds.height) problems.push('ground cells != bounds');
   if (tiles.roadCells <= 0) problems.push('road tiles missing');
-  if (tiles.propCells !== layout.props.length) problems.push(`prop cells ${tiles.propCells} != ${layout.props.length}`);
+  if (tiles.propCells !== layout.props.length) problems.push(`prop count ${tiles.propCells} != ${layout.props.length}`);
+  if (layout.props.length > 0 && !existsSync(join(dir, 'scene/props.png'))) problems.push('missing scene/props.png');
   if ((tscn.match(/parent="TownWalls"/g) ?? []).length !== layout.walls.length) problems.push('wall bodies != layout.walls');
   if ((tscn.match(/parent="Cliffs"/g) ?? []).length !== layout.cliffs.length) problems.push('cliff bodies != layout.cliffs');
   if ((tscn.match(/instance=ExtResource\("prefab_/g) ?? []).length !== layout.buildings.length) {
@@ -82,7 +85,8 @@ for (const scene of cases) {
     const anchors = read('GAMEDREAM_SCENE_ANCHORS');
     const tilesGround = read('GAMEDREAM_TILES_GROUND');
     const tilesRoads = read('GAMEDREAM_TILES_ROADS');
-    const tilesProps = read('GAMEDREAM_TILES_PROPS');
+    // 道具现在是 Props 下的 Sprite2D（2×2 格），不再是瓦片格
+    const props = read('GAMEDREAM_SCENE_PROPS');
     const navTotal = read('GAMEDREAM_NAV_TOTAL');
     const navReached = read('GAMEDREAM_NAV_REACHED');
     const townWalls = read('GAMEDREAM_SCENE_WALLS');
@@ -106,7 +110,7 @@ for (const scene of cases) {
     const cells = layout.bounds.width * layout.bounds.height;
     if (tilesGround !== cells) problems.push(`ground tiles ${tilesGround} != ${cells}`);
     if (tilesRoads <= 0) problems.push('road tiles missing (engine)');
-    if (tilesProps !== layout.props.length) problems.push(`prop tiles ${tilesProps} != ${layout.props.length}`);
+    if (props !== layout.props.length) problems.push(`props ${props} != ${layout.props.length}`);
     // 楼层以节点元数据进场景：引擎侧能读到，说明"高度"不是只存在于 layout.json
     const floors = read('GAMEDREAM_SCENE_FLOORS');
     const floorsExpected = layout.buildings.reduce((sum, b) => sum + b.floors, 0);
@@ -131,7 +135,7 @@ for (const scene of cases) {
     if (!output.includes('GAMEDREAM_TILES_ATLAS=true')) problems.push('tile atlas missing');
 
     engineLine = `buildings=${buildings} entrances=${entrances} nav=${navReached}/${navTotal}`
-      + ` anchors=${anchors} tiles=${tilesGround}/${tilesRoads}/${tilesProps}`
+      + ` anchors=${anchors} tiles=${tilesGround}/${tilesRoads} props=${props}`
       + ` walls=${townWalls} cliffs=${cliffs} floors=${read('GAMEDREAM_SCENE_FLOORS')}`
       + ` lights=${lights} zones=${zones} markers=${markers} interactions=${interactions}[${kinds}]`
       + ` spawn=${(output.match(/GAMEDREAM_SCENE_SPAWN=([\d,]+)/) ?? [])[1] ?? 'n/a'}`;
