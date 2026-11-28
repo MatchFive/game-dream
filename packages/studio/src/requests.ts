@@ -46,6 +46,10 @@ export interface RequestRecord {
   scenes: RequestSceneRef[];
   batches: RequestBatchRef[];
   exports: RequestExportRef[];
+  /** 验收标准：每条都要可观察（标记、截图、闸门）。对齐 core 的 GameRequest。 */
+  acceptance: string[];
+  /** 硬约束：不许改什么、必须用什么 */
+  constraints: string[];
   notes?: string;
 }
 
@@ -75,7 +79,7 @@ export function listRequests(root: string): RequestRecord[] {
     if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
     try {
       const parsed = JSON.parse(readFileSync(join(directory, entry.name), 'utf8')) as RequestRecord;
-      if (parsed?.schema === 1 && typeof parsed.id === 'string') records.push(parsed);
+      if (parsed?.schema === 1 && typeof parsed.id === 'string') records.push(normalize(parsed));
     } catch {
       // 坏文件跳过，别让一条脏记录挡住整张列表
     }
@@ -87,10 +91,22 @@ export function loadRequest(root: string, id: string): RequestRecord | undefined
   const file = requestFile(root, id);
   if (!existsSync(file)) return undefined;
   try {
-    return JSON.parse(readFileSync(file, 'utf8')) as RequestRecord;
+    return normalize(JSON.parse(readFileSync(file, 'utf8')) as RequestRecord);
   } catch {
     return undefined;
   }
+}
+
+/** 早期记录没有 acceptance/constraints，读的时候补齐，别让页面因为缺字段崩。 */
+function normalize(record: RequestRecord): RequestRecord {
+  return {
+    ...record,
+    scenes: record.scenes ?? [],
+    batches: record.batches ?? [],
+    exports: record.exports ?? [],
+    acceptance: record.acceptance ?? [],
+    constraints: record.constraints ?? [],
+  };
 }
 
 export function saveRequest(root: string, record: RequestRecord): RequestRecord {
@@ -134,6 +150,8 @@ export function createRequest(root: string, input: CreateRequestInput): RequestR
     scenes: [],
     batches: [],
     exports: [],
+    acceptance: [],
+    constraints: [],
   };
   return saveRequest(root, record);
 }
@@ -199,4 +217,34 @@ export function requestStats(record: RequestRecord): {
     batches: record.batches.length,
     exports: record.exports.length,
   };
+}
+
+export interface UpdateRequestInput {
+  title?: string;
+  prompt?: string;
+  acceptance?: string[];
+  constraints?: string[];
+  notes?: string;
+}
+
+/** 只改"人写的那几栏"。状态有独立入口（setRequestStatus），链接由产物挂。 */
+export function updateRequest(
+  root: string,
+  id: string,
+  patch: UpdateRequestInput,
+): RequestRecord {
+  const record = loadRequest(root, id);
+  if (!record) throw new Error(`unknown request: ${id}`);
+  const prompt = patch.prompt?.trim();
+  if (prompt !== undefined && prompt.length < 4) throw new Error('需求至少写一句话');
+  const clean = (values: string[] | undefined): string[] | undefined =>
+    values?.map((value) => value.trim()).filter(Boolean);
+  return saveRequest(root, {
+    ...record,
+    title: patch.title?.trim() || record.title,
+    prompt: prompt ?? record.prompt,
+    acceptance: clean(patch.acceptance) ?? record.acceptance,
+    constraints: clean(patch.constraints) ?? record.constraints,
+    notes: patch.notes ?? record.notes,
+  });
 }

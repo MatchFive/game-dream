@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader, PageTabs } from '../components/PageHeader';
@@ -24,14 +25,25 @@ export function ScenesPage() {
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState<{ dir: string; files: number }>();
 
-  const scenes = useQuery({ queryKey: ['scenes'], queryFn: api.scenes });
+  // 需求是场景的一个维度：从工作台点过来时带 ?request=<id>，只看这条需求产出的场景
+  const [params, setParams] = useSearchParams();
+  const requestId = params.get('request') ?? '';
+  const requests = useQuery({ queryKey: ['studio', 'requests'], queryFn: api.requests });
+  const activeRequest = requestId
+    ? requests.data?.requests.find((item) => item.id === requestId)
+    : undefined;
+
+  const scenes = useQuery({ queryKey: ['studio', 'scenes'], queryFn: api.scenes });
   const scene = useQuery({
-    queryKey: ['scene', selectedId],
+    queryKey: ['studio', 'scene', selectedId],
     queryFn: () => api.scene(selectedId as string),
     enabled: Boolean(selectedId),
   });
 
-  const items = scenes.data?.scenes ?? [];
+  const allItems = scenes.data?.scenes ?? [];
+  const items = activeRequest
+    ? allItems.filter((item) => activeRequest.scenes.some((ref) => ref.sceneId === item.id))
+    : allItems;
   const active = scene.data?.scene;
 
   // 打开页面先选中最新一个，省得每次都点一下
@@ -49,8 +61,11 @@ export function ScenesPage() {
     }
     setBuilding(true);
     try {
-      const result = await api.buildScene({ prompt: prompt.trim() });
-      await queryClient.invalidateQueries({ queryKey: ['scenes'] });
+      const result = await api.buildScene({
+        prompt: prompt.trim(),
+        requestId: activeRequest?.id,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['studio', 'scenes'] });
       setSelectedId(result.scene.id);
       toast.push(
         result.finished ? t('scenes.built') : t('scenes.builtWithIssues', { issues: result.failure ?? '' }),
@@ -81,8 +96,8 @@ export function ScenesPage() {
     if (!active) return;
     try {
       await api.reviewScene(active.id, { verdict, notes: notes.trim() || undefined });
-      await queryClient.invalidateQueries({ queryKey: ['scenes'] });
-      await queryClient.invalidateQueries({ queryKey: ['scene', active.id] });
+      await queryClient.invalidateQueries({ queryKey: ['studio', 'scenes'] });
+      await queryClient.invalidateQueries({ queryKey: ['studio', 'scene', active.id] });
       toast.push(t('scenes.reviewed'));
     } catch (error) {
       toast.push((error as Error).message, 'error');
@@ -109,6 +124,22 @@ export function ScenesPage() {
     <>
       <PageHeader
         title={t('studio.scenes')}
+        meta={activeRequest ? (
+          <span className="scene-filter">
+            {t('studio.filterByRequest')} · {activeRequest.title}
+            <button
+              className="scene-filter-clear"
+              type="button"
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.delete('request');
+                setParams(next);
+              }}
+            >
+              ×
+            </button>
+          </span>
+        ) : undefined}
         actions={actions}
         tabs={(
           <PageTabs

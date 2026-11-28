@@ -306,6 +306,8 @@ export interface RequestRecord {
   scenes: RequestSceneRef[];
   batches: Array<{ batchId: string; at: string }>;
   exports: Array<{ at: string; dir: string; files?: number }>;
+  acceptance: string[];
+  constraints: string[];
   notes?: string;
 }
 

@@ -12,6 +12,7 @@ import {
   loadRequest,
   requestSlug,
   setRequestStatus,
+  updateRequest,
 } from '../src/requests.js';
 
 function workspace(): string {
@@ -66,5 +67,25 @@ describe('request records', () => {
     expect(done.status).toBe('done');
     expect(done.scenes).toHaveLength(1);
     expect(() => setRequestStatus(root, 'missing', 'done')).toThrow(/unknown request/);
+  });
+
+  it('edits the human-authored fields and trims blank lines', () => {
+    const root = workspace();
+    const created = createRequest(root, { prompt: 'a market street' });
+    const updated = updateRequest(root, created.id, {
+      title: '市场街',
+      prompt: 'a narrow market street with stalls',
+      acceptance: ['闸门通过', '  ', '截图不空白'],
+      constraints: ['不许改 CLI'],
+    });
+    expect(updated.title).toBe('市场街');
+    expect(updated.prompt).toBe('a narrow market street with stalls');
+    expect(updated.acceptance).toEqual(['闸门通过', '截图不空白']);
+    expect(updated.constraints).toEqual(['不许改 CLI']);
+    // 只改一栏，其余保持
+    const partial = updateRequest(root, created.id, { notes: '先这样' });
+    expect(partial.acceptance).toEqual(['闸门通过', '截图不空白']);
+    expect(partial.notes).toBe('先这样');
+    expect(() => updateRequest(root, created.id, { prompt: 'x' })).toThrow(/至少写一句话/);
   });
 });

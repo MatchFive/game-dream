@@ -130,6 +130,13 @@ export const api = {
     ),
   setRequestStatus: (id: string, status: RequestRecord['status'], notes?: string) =>
     post<{ request: RequestRecord }>(`/api/requests/${id}/status`, { status, notes }),
+  updateRequest: (id: string, body: {
+    title?: string;
+    prompt?: string;
+    acceptance?: string[];
+    constraints?: string[];
+    notes?: string;
+  }) => post<{ request: RequestRecord; stats: RequestStats }>(`/api/requests/${id}`, body),
 
   scenes: () => request<{ scenes: SceneSummary[] }>('/api/scenes'),
   sceneInsights: () => request<{ insights: SceneInsights }>('/api/scenes/insights'),

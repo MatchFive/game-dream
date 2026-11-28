@@ -120,6 +120,8 @@ export function MissionPage() {
   const [selectedBuilding, setSelectedBuilding] = useState<string>();
   const [playUrl, setPlayUrl] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState({ title: '', prompt: '', acceptance: '', constraints: '' });
   const canvasRef = useRef<HTMLDivElement>(null);
 
   const build = snapshot.data?.build;
@@ -217,6 +219,51 @@ export function MissionPage() {
         setSceneId(result.scene.id);
       }
       toast.push(t('studio.requestSceneBuilt'));
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEditing() {
+    if (!activeRequest) return;
+    setForm({
+      title: activeRequest.title,
+      prompt: activeRequest.prompt,
+      acceptance: activeRequest.acceptance.join('\n'),
+      constraints: activeRequest.constraints.join('\n'),
+    });
+    setEditing(true);
+  }
+
+  async function saveRequest() {
+    if (!activeRequest) return;
+    setBusy(true);
+    try {
+      await api.updateRequest(activeRequest.id, {
+        title: form.title,
+        prompt: form.prompt,
+        acceptance: form.acceptance.split('\n'),
+        constraints: form.constraints.split('\n'),
+      });
+      setEditing(false);
+      await queryClient.invalidateQueries({ queryKey: ['studio', 'requests'] });
+      toast.push(t('studio.requestSaved'));
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportCurrentScene() {
+    if (!scene) return;
+    setBusy(true);
+    try {
+      const result = await api.exportScene(scene.id);
+      await queryClient.invalidateQueries({ queryKey: ['studio'] });
+      toast.push(t('studio.exported', { files: result.files }));
     } catch (error) {
       toast.push((error as Error).message, 'error');
     } finally {
@@ -436,36 +483,104 @@ export function MissionPage() {
                 <span>{t('studio.requests')}</span>
                 <span>{t(`studio.requestStatus.${activeRequest.status}`)}</span>
               </div>
-              <div className="inspector-title">
-                <strong>{activeRequest.title}</strong>
-                <small>{formatDate(activeRequest.updatedAt, locale)}</small>
-              </div>
-              <p className="request-prompt">{activeRequest.prompt}</p>
-              <div className="request-stats">
-                <span>
-                  {t('studio.requestScenes')} {activeRequest.stats.scenes}
-                </span>
-                <span>
-                  {t('common.pass')} {activeRequest.stats.passed}
-                </span>
-                <span>
-                  {t('studio.requestExports')} {activeRequest.stats.exports}
-                </span>
-              </div>
-              <button className="button primary inspector-verify" type="button" disabled={busy} onClick={() => void runRequest()}>
-                <Icon name="play" /> {t('studio.runRequest')}
-              </button>
-              <button className="button secondary inspector-verify" type="button" disabled={busy} onClick={() => void buildFromRequest()}>
-                <Icon name="layers" /> {t('studio.buildSceneFromRequest')}
-              </button>
-              <div className="request-decide">
-                <button className="button secondary" type="button" onClick={() => void markRequest('done')}>
-                  {t('studio.markDone')}
-                </button>
-                <button className="button secondary" type="button" onClick={() => void markRequest('rejected')}>
-                  {t('studio.markRejected')}
-                </button>
-              </div>
+
+              {editing ? (
+                <div className="request-edit">
+                  <input
+                    value={form.title}
+                    placeholder={t('studio.requestTitle')}
+                    onChange={(event) => setForm({ ...form, title: event.target.value })}
+                  />
+                  <textarea
+                    rows={3}
+                    value={form.prompt}
+                    onChange={(event) => setForm({ ...form, prompt: event.target.value })}
+                  />
+                  <textarea
+                    rows={3}
+                    value={form.acceptance}
+                    placeholder={t('studio.acceptanceHint')}
+                    onChange={(event) => setForm({ ...form, acceptance: event.target.value })}
+                  />
+                  <textarea
+                    rows={2}
+                    value={form.constraints}
+                    placeholder={t('studio.constraintsHint')}
+                    onChange={(event) => setForm({ ...form, constraints: event.target.value })}
+                  />
+                  <div className="request-decide">
+                    <button className="button primary" type="button" disabled={busy} onClick={() => void saveRequest()}>
+                      {t('studio.save')}
+                    </button>
+                    <button className="button secondary" type="button" onClick={() => setEditing(false)}>
+                      {t('studio.cancel')}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="inspector-title">
+                    <strong>{activeRequest.title}</strong>
+                    <button className="button secondary request-edit-btn" type="button" onClick={startEditing}>
+                      {t('studio.editRequest')}
+                    </button>
+                  </div>
+                  <p className="request-prompt">{activeRequest.prompt}</p>
+                  {activeRequest.acceptance.length > 0 ? (
+                    <ul className="request-items">
+                      {activeRequest.acceptance.slice(0, 4).map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <div className="request-stats">
+                    <span>
+                      {t('studio.requestScenes')} {activeRequest.stats.scenes}
+                    </span>
+                    <span>
+                      {t('common.pass')} {activeRequest.stats.passed}
+                    </span>
+                    <span>
+                      {t('studio.requestExports')} {activeRequest.stats.exports}
+                    </span>
+                  </div>
+                  <button
+                    className="button primary inspector-verify"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runRequest()}
+                  >
+                    <Icon name="play" /> {t('studio.runRequest')}
+                  </button>
+                  <button
+                    className="button secondary inspector-verify"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void buildFromRequest()}
+                  >
+                    <Icon name="layers" /> {t('studio.buildSceneFromRequest')}
+                  </button>
+                  <button
+                    className="button secondary inspector-verify"
+                    type="button"
+                    disabled={busy || !scene}
+                    onClick={() => void exportCurrentScene()}
+                  >
+                    <Icon name="download" /> {t('studio.exportScene')}
+                  </button>
+                  <a className="button secondary inspector-verify" href={`/scenes?request=${activeRequest.id}`}>
+                    <Icon name="grid" /> {t('studio.openInScenes')}
+                  </a>
+                  <div className="request-decide">
+                    <button className="button secondary" type="button" onClick={() => void markRequest('done')}>
+                      {t('studio.markDone')}
+                    </button>
+                    <button className="button secondary" type="button" onClick={() => void markRequest('rejected')}>
+                      {t('studio.markRejected')}
+                    </button>
+                  </div>
+                </>
+              )}
             </section>
           ) : null}
 

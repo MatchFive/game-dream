@@ -176,7 +176,9 @@ Settings are stored under the workspace at
   "status": "open | running | done | rejected",
   "scenes":  [{ "sceneId": "harbor-town", "at": "…", "pass": true, "buildings": 44 }],
   "batches": [{ "batchId": "…", "at": "…" }],
-  "exports": [{ "dir": "game/scenes/harbor-town", "files": 12, "at": "…" }]
+  "exports": [{ "dir": "game/scenes/harbor-town", "files": 12, "at": "…" }],
+  "acceptance": ["闸门 3/3 通过", "截图不空白"],
+  "constraints": ["不许改 CLI"]
 }
 ```
 
@@ -191,10 +193,24 @@ Settings are stored under the workspace at
 | `POST /api/scenes` 带 `requestId` | `scenes`（含 pass / 建筑数） |
 | `POST /api/scenes/:id/export` | 反查所属需求，写 `exports` |
 
-接口：`GET /api/requests`、`POST /api/requests`、`GET /api/requests/:id`（带场景摘要）、
-`POST /api/requests/:id/status`。工作台顶部那条「需求条」就是它的列表：
-选中一条，舞台只显示它产出的场景，检查器显示它的状态/场景数/导出数，并提供
-「让 agent 执行」「用这句建场景」「标记完成 / 拒绝」。
+接口：
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/requests` | 列表（带 stats） |
+| POST | `/api/requests` | 建一条（`{title?, prompt, engine?}`） |
+| GET | `/api/requests/:id` | 详情 + 场景摘要 |
+| POST | `/api/requests/:id` | 改人写的那几栏（title/prompt/acceptance/constraints/notes） |
+| POST | `/api/requests/:id/status` | 只改状态 |
+
+空白行会被丢掉（`acceptance: ["闸门通过", "  "]` → 一条），因为验收标准是要人一条条看的。
+
+**工作台**顶部那条「需求条」就是它的列表：选中一条，舞台只显示它产出的场景，
+检查器显示状态 / 场景数 / 通过数 / 导出数，并提供「让 agent 执行」「用这句建场景」
+「导出当前场景」「在场景页打开」「标记完成 / 拒绝」，以及「编辑」。
+
+**场景页**接受 `?request=<id>`：只看这条需求产出的场景，页头显示筛选来源并可一键清除；
+在筛选状态下建场景会自动挂回这条需求，不会丢上下文。
 
 字段名与 `packages/core/src/request.ts` 的 `GameRequest` 对齐：那边是仓库级、
 提交进 git、给 `dream develop` 用；这边是项目级、跟随场景、Studio 读写。

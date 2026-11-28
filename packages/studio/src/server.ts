@@ -24,6 +24,7 @@ import {
   linkScene,
   listRequests,
   loadRequest,
+  updateRequest,
   requestStats,
   saveRequest,
   setRequestStatus,
@@ -1784,6 +1785,7 @@ async function handleApi(
     return;
   }
 
+  const requestMatchUpdate = pathname.match(/^\/api\/requests\/([^/]+)$/);
   const requestStatusMatch = pathname.match(/^\/api\/requests\/([^/]+)\/status$/);
   if (method === 'POST' && requestStatusMatch) {
     try {
@@ -1798,6 +1800,31 @@ async function handleApi(
         saveRequest(root, { ...updated, notes: body.notes });
       }
       json(response, 200, { request: loadRequest(root, requestStatusMatch[1]) });
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+    }
+    return;
+  }
+
+  if (method === 'POST' && requestMatchUpdate) {
+    try {
+      const body = (await readJson(request)) as {
+        title?: unknown;
+        prompt?: unknown;
+        acceptance?: unknown;
+        constraints?: unknown;
+        notes?: unknown;
+      };
+      const strings = (value: unknown): string[] | undefined =>
+        Array.isArray(value) ? value.map(String) : undefined;
+      const updated = updateRequest(root, requestMatchUpdate[1], {
+        title: typeof body.title === 'string' ? body.title : undefined,
+        prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
+        acceptance: strings(body.acceptance),
+        constraints: strings(body.constraints),
+        notes: typeof body.notes === 'string' ? body.notes : undefined,
+      });
+      json(response, 200, { request: updated, stats: requestStats(updated) });
     } catch (error) {
       json(response, 400, { error: (error as Error).message });
     }
