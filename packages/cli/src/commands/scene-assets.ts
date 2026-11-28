@@ -1,8 +1,13 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import {
   buildArtIndex,
   createOpenAIDescriber,
+  decodePngImage,
+  importTiles,
+  pickTerrain,
+  type TilePicks,
+  type Terrain,
   findSprites,
   indexStats,
   pickPrefabArt,
@@ -90,6 +95,121 @@ export async function sceneAssetsIndexCommand(
   return { index, file, stats: indexStats(index) };
 }
 
+/**
+ * 找一张"够代表这套美术"的参考图。
+ *
+ * 取面积最大的那张 prefab 立绘：它通常是最复杂的建筑，色调也最有代表性。
+ * 没有就返回 undefined——宁可只靠文字风格，也不要拿一张占位色块当参考。
+ */
+function largestPrefabArt(artDir: string, kitId: string) {
+  const dir = join(artDir, kitId);
+  if (!existsSync(dir)) return undefined;
+  let best: { file: string; area: number } | undefined;
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith('.png')) continue;
+    const png = decodePngImage(readFileSync(join(dir, file)));
+    const area = png.width * png.height;
+    if (!best || area > best.area) best = { file, area };
+  }
+  return best ? decodePngImage(readFileSync(join(dir, best.file))) : undefined;
+}
+
+export interface SceneAssetsTerrainOptions {
+  /** A 层图块目录（规整网格的图集） */
+  source: string;
+  /** 素材落点 `<project>/.gamedream/studio/art` */
+  artDir: string;
+  kitId: string;
+  /** 只挑这几种地形 */
+  terrains?: Terrain[];
+  cellSize?: number;
+  tileSize?: number;
+  /** 只处理这几张图集 */
+  only?: string[];
+  limit?: number;
+  workspace?: string;
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+  model?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  concurrency?: number;
+  onProgress?: (event: { file: string; done: number; total: number; picks: number }) => void;
+}
+
+export interface SceneAssetsTerrainResult {
+  /** agent 挑出来的选取表（已落盘，可复现） */
+  picksFile: string;
+  picks: TilePicks;
+  chosen: Awaited<ReturnType<typeof pickTerrain>>['chosen'];
+  imported: ReturnType<typeof importTiles>;
+}
+
+/**
+ * 地形瓦片也交给 agent 挑，而不是写死坐标。
+ *
+ * A 层图集是 8×6 的网格，一格里可能是草地、下一格是同色的墙纸；写死 `cell: [4,1]`
+ * 等于把"哪一格是青砖铺地"写进代码——那是素材划分的决策，属于项目 agent。
+ * 这里让视觉模型按地形语义挑，我们只保留"格子 → 可平铺 32×32 窗口"的格式知识。
+ */
+export async function sceneAssetsTerrainCommand(
+  options: SceneAssetsTerrainOptions,
+): Promise<SceneAssetsTerrainResult> {
+  const env = await withStudioEnv(options.workspace, options.env ?? process.env);
+  const apiKey = options.apiKey ?? env.OPENAI_API_KEY;
+  const baseUrl = options.baseUrl ?? env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
+  const model = options.model ?? env.GAMEDREAM_VISION_MODEL ?? env.GAMEDREAM_MODEL;
+  if (!apiKey || !model) {
+    throw new Error('vision model not configured: set OPENAI_API_KEY and GAMEDREAM_VISION_MODEL (or --workspace <project>)');
+  }
+  const root = resolve(options.source);
+  if (!existsSync(root)) throw new Error(`tileset dir not found: ${root}`);
+  const files = (options.only && options.only.length > 0
+    ? options.only
+    : readdirSync(root).filter((file) => file.endsWith('.png')).sort()
+  ).slice(0, options.limit ?? 99);
+
+  const kit = findBuiltinKit(options.kitId);
+  if (!kit) throw new Error(`unknown kit: ${options.kitId}`);
+  // 参考图：这套 kit 已导入的最大一张建筑立绘（没有就只靠文本描述）
+  const reference = largestPrefabArt(resolve(options.artDir), options.kitId);
+  const sheets = files.map((file) => ({
+    file,
+    png: decodePngImage(readFileSync(join(root, file))),
+  }));
+  const picked = await pickTerrain({
+    sheets,
+    describer: createOpenAIDescriber({ apiKey, baseUrl, model, fetchImpl: options.fetchImpl }),
+    terrains: options.terrains,
+    cellSize: options.cellSize,
+    tileSize: options.tileSize,
+    kitId: options.kitId,
+    // 风格来自 kit：古镇套件不该挑到现代柏油路
+    style: kit.style,
+    reference,
+    concurrency: options.concurrency,
+    onProgress: (event) => options.onProgress?.({
+      file: event.file,
+      done: event.done,
+      total: event.total,
+      picks: event.picks.length,
+    }),
+  });
+
+  // 选取表落盘：它是"agent 这一次的决定"，要能复现、能 diff
+  const picksFile = join(dirname(resolve(options.artDir)), 'terrain-picks.json');
+  mkdirSync(dirname(picksFile), { recursive: true });
+  writeFileSync(picksFile, `${JSON.stringify(picked.picks, null, 2)}\n`, 'utf8');
+
+  const imported = importTiles({
+    source: root,
+    artDir: resolve(options.artDir),
+    picks: picked.picks,
+    tileSize: options.tileSize,
+  });
+  return { picksFile, picks: picked.picks, chosen: picked.chosen, imported };
+}
+
 export interface SceneAssetsFindOptions {
   indexPath: string;
   query: ArtQuery;
@@ -127,6 +247,8 @@ export function sceneAssetsApplyCommand(options: SceneAssetsApplyOptions): {
   const index = readIndex(indexPath);
   const kit = findBuiltinKit(options.kitId);
   if (!kit) throw new Error(`unknown kit: ${options.kitId}`);
+  // 参考图：这套 kit 已导入的最大一张建筑立绘（没有就只靠文本描述）
+  const reference = largestPrefabArt(resolve(options.artDir), options.kitId);
   const prefabs = kit.prefabs.map((prefab) => ({
     id: prefab.id,
     // 期望的宽高比：footprint 区间的中值。素材是 96×96 的方正小楼，

@@ -47,6 +47,7 @@ export {
 export { SCENE_SYSTEM_PROMPT, runSceneAgent, extractJsonObject, type SceneAgentOptions, type SceneAgentResult, type SceneAttempt } from './agent.js';
 export { exportGodotScene, type GodotExportOptions, type GodotExportResult } from './export/godot.js';
 export { loadTileSource, describeTileSource } from './export/tile-art.js';
+export type { Terrain, PropKind, TileImage, TileSource } from './export/tiles.js';
 export {
   sliceSheet,
   cropSprite,
@@ -71,6 +72,18 @@ export {
   type SheetIndex,
   type PrefabArtPick,
 } from './art/index-db.js';
+export {
+  pickTerrain,
+  sliceCells,
+  cellWindow,
+  TERRAIN_BRIEFS,
+  TERRAIN_SYSTEM_PROMPT,
+  terrainPickSchema,
+  type TerrainCell,
+  type TerrainPick,
+  type TerrainPickResult,
+  type PickTerrainOptions,
+} from './art/terrain-pick.js';
 export {
   createOpenAIDescriber,
   LABEL_SYSTEM_PROMPT,

@@ -117,7 +117,8 @@ export const villageEuroKit: Kit = {
  * 中式古镇套件。
  *
  * 几何（footprint / 权重 / 临街要求）与欧式完全一致：建筑还是酒馆、集市、教堂这些角色，
- * 换的是画风与配色。素材来自外部素材库（`kits/village-cn.tiles.json` 是选取表），
+ * 换的是画风与配色。素材来自外部素材库，**由项目 agent 用视觉模型挑**
+ * （`dream scene assets terrain` / `assets apply`），仓库里不存任何写死的图集坐标。
  * 所以这个套件在**没有导入素材时也能跑**——只是退回程序生成的色块。
  */
 export const villageCnKit: Kit = {

@@ -93,6 +93,26 @@ dream request run boss-room --out dist/demo --provider auto
 `dream request set boss-room --status done --run boss-room`。
 "agent 说做完了"不等于做完。
 
+### 3.4 场景、素材、美术生成（都属于游戏实现）
+
+这三件事看着像"工具用法"，实际都是游戏实现的决策，**只能由项目 agent 做**：
+
+| 能力 | agent 的入口 | 为什么不是外部 agent 的活 |
+| --- | --- | --- |
+| 场景建模 | `dream scene build --project <root>` / `dream request new` | 布局、闸门、可走性要有人对结果负责 |
+| 素材划分 | `dream scene assets index`（切片 + 逐块分类） | "哪一块是酒馆"是内容判断，不是代码 |
+| 素材使用 | `dream scene assets terrain` / `assets find` / `assets apply` | 挑哪块地形配哪套建筑，决定画面成立与否 |
+| 素材生成 | `dream scene art`（ComfyUI 出图） | 出什么风格、够不够用，要按验收看 |
+
+判定标准很简单：**如果产物是"某一块具体的图 / 某一个具体的坐标"，那就是 agent 的活。**
+外部 agent 写的是"让模型去挑"的代码（`packages/scene/src/art/*`），不是挑选结果本身。
+
+曾经越线的例子（真实发生过，已清理）：
+
+- 在仓库里留一张手写选取表 `kits/village-cn.tiles.json`（`cell: [4,1]` 写死"这一格是土"）
+- 用临时脚本 `MAP = { 'house-small': 8 }` 把切图编号硬绑到 prefab
+- 手工跑 `assets apply` 之后，把生成的美术当作交付提交
+
 ## 4. 违规定义
 
 以下任一情况即违规（不区分动机）：

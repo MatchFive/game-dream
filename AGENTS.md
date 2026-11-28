@@ -41,6 +41,21 @@
 > 写**生成器**（比如导出器里拼 `.tscn` 的代码）是合法的——那是工具；
 > 写**产物**（手搓一个 `.tscn` 塞进仓库）不合法。
 
+## 场景 / 素材 / 美术：都归项目 agent
+
+下面这些看着像"工具用法"，其实是内容决策，外部 agent **不要自己跑**、更不要把结果提交：
+
+| 能力 | agent 入口 | 外部 agent 能做的是 |
+| --- | --- | --- |
+| 场景建模 | `dream scene build --project` | 改求解器 / 导出器 |
+| 素材划分（切片、逐块分类） | `dream scene assets index` | 改切图与索引代码 |
+| 素材使用（挑地形、配 prefab 立绘） | `dream scene assets terrain/apply` | 改挑选逻辑与硬规则 |
+| 素材生成 | `dream scene art` | 改 ComfyUI 适配 |
+
+判据：**产物是"某一块图 / 某一个坐标"就属于 agent；写"让模型去挑"的代码才是你的活。**
+反例：在 `packages/scene/kits/*.tiles.json` 里写死 `cell: [4,1]`，
+或用临时脚本把切图编号硬绑到 prefab。
+
 ## 判定与检查
 
 - 规则全文、目录对照、误判说明：`docs/boundaries.md`

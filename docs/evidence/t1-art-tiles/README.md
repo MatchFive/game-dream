@@ -33,21 +33,15 @@
 ### 2. 素材接入是产品能力，不是一次性脚本
 
 ```bash
+# 地形由 agent 挑（下面 T3 那条命令），这一步只负责把选取表变成瓦片
 dream scene tiles import \
-  --source "F:/美术资产/整理输出" \
-  --picks packages/scene/kits/village-cn.tiles.json \
+  --source "F:/美术资产/整理输出/01_通用图块" \
+  --picks <agent 产出的 terrain-picks.json> \
   --out ./my-game/.gamedream/studio/art
 ```
 
-`--picks` 是一张**选取表**（哪张图的哪一格当哪种地形），纯数据：
-
-```json
-{ "kitId": "village-cn", "cellSize": 96,
-  "terrain": { "ground": [{ "file": "01_通用图块/Tile_A2-1 (2).png", "cell": [4,1], "at": [24,72], "radius": 14 }] } }
-```
-
-`at` 是"以单元内这个点为中心找最可平铺的 32×32"。不给就自己挑最平最无缝的一块——
-但 A2 单元上下是两种材质，所以必须给锚点（这条踩了三次坑，见下）。
+`--picks` 是一张**选取表**（哪张图的哪一格当哪种地形），纯数据。
+**它由项目 agent 生成，不由人写**——写成 `cell: [4,1]` 就等于把"这一格是土"写进仓库。
 
 ### 3. 中式套件 `village-cn`
 
@@ -92,8 +86,8 @@ dream scene tiles import \
 
 ```bash
 pnpm -w build
-dream scene tiles import --source "F:/美术资产/整理输出" \
-  --picks packages/scene/kits/village-cn.tiles.json --out <project>/.gamedream/studio/art
+dream scene assets terrain --source "F:/美术资产/整理输出/01_通用图块" \
+  --out <project>/.gamedream/studio/art --kit village-cn
 dream scene build --prompt "长安街市，酒馆、集市、庙宇" --kit village-cn \
   --project <project> --id changan-lane --replace
 ```

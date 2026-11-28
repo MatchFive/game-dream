@@ -46,7 +46,7 @@
 
 ```
 pnpm typecheck / build              9 包通过
-pnpm test                           479 passed / 15 skipped / 0 failed
+pnpm test                           485 passed / 15 skipped / 0 failed
 scene 三示例（河湾村/石十字镇/湖畔小村）  闸门全 PASS，入口可达率 1.0
 真实 Godot 4.4.1 导出（六场景）      nav 32/32、65/65、15/15、33/33、60/60、72/72
 CI scene-export job                 有引擎跑真机加载；无引擎仍导出六工程做结构核对并写明 skip
@@ -92,6 +92,10 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 - **场景属于项目**：场景库在 `<project>/game/scenes/<id>/`（`scene.json` + 预览 + 引擎文件），
   `index.json` 给游戏侧发现；导出走 `res://game/scenes/<id>/scene.tscn`，真实 `dream create`
   工程里 0 条 ERROR 加载、nav 22/22。证据 `docs/evidence/s16-scenes-in-project/`
+- **素材挑选也是 agent 能力**：`dream scene assets terrain` 让视觉模型从 A 层图块里按语义挑地形
+  （16 格一批、图集并发 3、`kit.style` 写进提示词），自己生成 `terrain-picks.json` 并导入；
+  仓库里不再有任何写死的图集坐标。三条硬规则兜住模型的两类错：A2 单元只取下半、
+  黑块/透明窗口直接丢弃、风格不符的材质排除。证据 `docs/evidence/t3-agent-picks/`
 - **素材库页面**（Studio `/library`）：缩略图网格 + 类型/语义/图集过滤 + 详情；
   选中写进 URL；**prefab 建议可人工改**并写回索引（模型会把十几块都建议成同一个，
   必须能纠）。缩略图现场裁、素材库路径失效会显式提示。证据 `docs/evidence/t2c-library/`
@@ -149,6 +153,7 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 | S10 | 场景片段/模块复用 | 逐栋生成不可控；真实关卡是"广场围合、码头区、市场街"这类模块拼的 | `segments/` 定义 + 拼装规则；trace 记录用了哪些片段 | S7 | L |
 | S8 | 世界地图与区域连接 | 只能造单点聚落；RPG 需要"多场景 + 连接" | `WorldSpec`（聚落 + 道路 + 地形带）→ 世界布局；每个聚落可单独展开；导出含区域跳转标记 | S3 或 S2 | L |
 | U1 | Studio 场景编辑（拖拽/微调） | agent 出的布局总要人修两笔；不能改就只能重生成 | 画布拖动建筑、改门朝向，保存回 layout 并写 `origin=human-edit` 的 trace | — | L |
+| T5 | 挑图的色调一致性 | 自动挑的地形色调整体不如手挑协调（橙土 + 黛瓦）；参考图给了模型也没被说服 | 参考图 + 按 kit palette 的色调距离做二次排序；同一主题三套 kit 对比图和画面评分 | T6 | M |
 | T2b | 跑全量素材索引（216 张） | 现在只索引了 1 张；剩下 215 张要 ~1300 次模型调用，没有断点续跑 | `--limit` 分批跑 + 已索引图集跳过；索引合并且不重花 token | T2 | S |
 | T3 | 道具做成 2×2 贴花 | 96px 自然尺寸的道具缩到 1 格只剩 13px 宽，远看是小点 | props 支持多格占位（导出改 Sprite2D 或 2×2 tile），引擎内道具数不变 | T1 | M |
 | T4 | 地形过渡（autotile） | 草地/水岸/路面都是硬边方块，拼起来像贴图集而不是地表 | 草↔土、路↔土、水岸三类过渡瓦片；引擎内查接缝 | T1 | M |

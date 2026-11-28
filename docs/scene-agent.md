@@ -154,11 +154,11 @@ dream scene build --spec my-spec.json --project ./my-game
 **素材**：地表与道具可以直接用外部素材库，不用程序画色块。
 
 ```bash
-# 选取表 → 切瓦片 → 落进项目美术目录（导出器随后自动用）
-dream scene tiles import \
-  --source "F:/美术资产/整理输出" \
-  --picks packages/scene/kits/village-cn.tiles.json \
-  --out ./my-game/.gamedream/studio/art
+# 地形：让视觉模型从 A 层图块里挑（不用人手写格坐标）
+dream scene assets terrain \
+  --source "F:/美术资产/整理输出/01_通用图块" \
+  --out ./my-game/.gamedream/studio/art --kit village-cn
+# 它自己生成 .gamedream/studio/terrain-picks.json 并导入瓦片；导出器随后自动用
 
 # 中式套件：几何与欧式一致，换画风配色；没有素材时会退回色块
 dream scene build --prompt "长安街市，酒馆、集市、庙宇" --kit village-cn --project ./my-game

@@ -15,6 +15,7 @@ import {
   sceneAssetsApplyCommand,
   sceneAssetsFindCommand,
   sceneAssetsIndexCommand,
+  sceneAssetsTerrainCommand,
   summarizeIndex,
 } from './commands/scene-assets.js';
 import { sceneArtCommand } from './commands/scene-art.js';
@@ -1574,6 +1575,79 @@ export function createProgram(): Command {
         }
         printLine(summarizeIndex(result.index));
         printLine(`Index: ${result.file}`);
+      } catch (error) {
+        const formatted = formatCliError(error);
+        printLine(formatted.message);
+        process.exitCode = formatted.exitCode;
+      }
+    });
+
+  assetsCommand
+    .command('terrain')
+    .description('Pick terrain tiles by meaning and import them (no hand-written cell coordinates)')
+    .requiredOption('--source <dir>', 'A-layer tileset dir (regular grid sheets)')
+    .requiredOption('--out <dir>', 'art dir, usually <project>/.gamedream/studio/art')
+    .requiredOption('--kit <id>', 'kit whose terrain palette should be filled')
+    .option('--only <name...>', 'only these sheet file names')
+    .option('--limit <n>', 'only the first N sheets', (value) => Number(value))
+    .option('--key <terrain...>', 'only these terrain keys (ground/road/plaza/green/water/sand/rock/wall)')
+    .option('--cell-size <n>', 'sheet cell size in px', (value) => Number(value), 96)
+    .option('--tile-size <n>', 'engine tile size in px', (value) => Number(value), 32)
+    .option('--concurrency <n>', 'sheets in flight at once', (value) => Number(value), 3)
+    .option('--workspace <dir>', 'read model settings from this project')
+    .option('--model <name>', 'override the vision model')
+    .option('--json', 'print JSON')
+    .action(async (options: {
+      source: string;
+      out: string;
+      kit: string;
+      only?: string[];
+      limit?: number;
+      key?: string[];
+      cellSize: number;
+      tileSize: number;
+      concurrency: number;
+      workspace?: string;
+      model?: string;
+      json?: boolean;
+    }) => {
+      try {
+        const result = await sceneAssetsTerrainCommand({
+          source: options.source,
+          artDir: options.out,
+          kitId: options.kit,
+          only: options.only,
+          limit: options.limit,
+          terrains: options.key as never,
+          cellSize: options.cellSize,
+          tileSize: options.tileSize,
+          concurrency: options.concurrency,
+          workspace: options.workspace,
+          model: options.model,
+          onProgress: (event) => {
+            if (options.json) return;
+            printLine(`${event.file} (${event.done}/${event.total}) → ${event.picks} candidate cells`);
+          },
+        });
+        if (options.json) {
+          printJson({
+            picksFile: result.picksFile,
+            picks: result.picks,
+            chosen: result.chosen,
+            files: result.imported.files,
+          });
+          return;
+        }
+        const chosen = Object.entries(result.chosen);
+        if (chosen.length === 0) {
+          printLine('no terrain cells picked — the model found nothing usable in these sheets');
+        }
+        for (const [key, pick] of chosen) {
+          if (!pick) continue;
+          printLine(`${key.padEnd(7)} ← ${pick.file} [${pick.cell.join(',')}] ${pick.label} (${pick.confidence})`);
+        }
+        printLine(`Picks: ${result.picksFile}`);
+        for (const file of result.imported.files) printLine(`  ${file}`);
       } catch (error) {
         const formatted = formatCliError(error);
         printLine(formatted.message);

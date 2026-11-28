@@ -36,8 +36,17 @@ export const labelBatchSchema = z.object({
 
 export interface ImageDescriber {
   readonly name: string;
-  /** 传入 base64（不带 data: 前缀），返回模型原文 */
-  describe(request: { imageBase64: string; system: string; user: string; maxTokens?: number }): Promise<string>;
+  /**
+   * 传入 base64（不带 data: 前缀），返回模型原文。
+   * `reference` 是风格参考图：让模型除了"这是什么"还能判断"和这套美术搭不搭"。
+   */
+  describe(request: {
+    imageBase64: string;
+    reference?: string;
+    system: string;
+    user: string;
+    maxTokens?: number;
+  }): Promise<string>;
 }
 
 /** OpenAI 兼容的多模态接口（MiniMax / OpenAI / 本地网关都是这套）。 */
@@ -64,6 +73,9 @@ export function createOpenAIDescriber(options: {
               content: [
                 { type: 'text', text: request.user },
                 { type: 'image_url', image_url: { url: `data:image/png;base64,${request.imageBase64}` } },
+                ...(request.reference
+                  ? [{ type: 'image_url', image_url: { url: `data:image/png;base64,${request.reference}` } }]
+                  : []),
               ],
             },
           ],
