@@ -598,6 +598,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
       }
       const SPA_ROUTES = new Set([
         '/', '/assets', '/assets/', '/library', '/library/',
+        '/projects', '/projects/',
         '/scenes', '/scenes/', '/scenes/insights', '/scenes/insights/',
         '/settings', '/settings/', '/studio',
       ]);

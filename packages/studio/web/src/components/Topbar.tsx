@@ -22,6 +22,7 @@ export function Topbar({ crumb, actions }: TopbarProps) {
       </a>
       <div className="crumb">{crumb}</div>
       <nav className="studio-nav" aria-label="Studio sections">
+        <NavLink to="/projects">{t('studio.projects')}</NavLink>
         <NavLink to="/" end>
           {t('studio.mission')}
         </NavLink>

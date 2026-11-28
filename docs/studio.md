@@ -128,6 +128,9 @@ Settings are stored under the workspace at
 
 ### 项目：新建与导入
 
+这些在 **`/projects`**（顶部导航「项目」），不在设置页——新建/导入是每天开工的第一个动作，
+不该埋在参数表里。设置页只留模型、ComfyUI、引擎路径、技能与 MCP。
+
 列表 = 工作区下一层的项目 + 当前项目 + `projects.json` 里记着的导入项目，
 判据只有一个：`detectEngine()` 认得出引擎。
 

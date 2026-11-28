@@ -32,7 +32,7 @@ describe('studio top bar navigation', () => {
 
   it('keeps the locale toggle on every page', () => {
     expect(read('components/Topbar.tsx')).toContain('onClick={toggle}');
-    for (const page of ['pages/MissionPage.tsx', 'pages/AssetsPage.tsx', 'pages/SettingsPage.tsx']) {
+    for (const page of ['pages/MissionPage.tsx', 'pages/AssetsPage.tsx', 'pages/SettingsPage.tsx', 'pages/ProjectsPage.tsx']) {
       expect(read(page)).toContain('<Topbar');
     }
   });
@@ -40,7 +40,7 @@ describe('studio top bar navigation', () => {
   it('serves the SPA shell for every studio route', () => {
     const server = readFileSync(join(root, 'packages/studio/src/server.ts'), 'utf8');
     expect(server).toContain('app/index.html');
-    for (const route of ["'/'", "'/assets'", "'/settings'"]) {
+    for (const route of ["'/'", "'/assets'", "'/settings'", "'/projects'"]) {
       expect(server).toContain(route);
     }
     expect(existsSync(join(root, 'packages/studio/web/index.html'))).toBe(true);
