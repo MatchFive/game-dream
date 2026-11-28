@@ -17,6 +17,20 @@ import { AssetAgentManager } from './asset-agent.js';
 import { isLoopbackAddress, pickPath, type DialogRequest } from './dialog.js';
 import { createAnimationAtlas } from './animation-atlas.js';
 import {
+  createRequest,
+  findRequestForScene,
+  linkBatch,
+  linkExport,
+  linkScene,
+  listRequests,
+  loadRequest,
+  requestStats,
+  saveRequest,
+  setRequestStatus,
+  REQUEST_STATUSES,
+  type RequestStatus,
+} from './requests.js';
+import {
   initializeProjectLocation,
   listProjects,
   projectNameForDirectory,
@@ -1444,7 +1458,9 @@ async function handleApi(
         candidates?: unknown;
         resume?: unknown;
         approvalTools?: unknown;
+        requestId?: unknown;
       };
+      const requestId = typeof body.requestId === 'string' ? body.requestId : '';
       const batch = await agent.start({
         prompt: typeof body.prompt === 'string' ? body.prompt : '',
         provider: body.provider === 'fake' ? 'fake' : 'auto',
@@ -1461,6 +1477,7 @@ async function handleApi(
           ? body.approvalTools.map(String)
           : undefined,
       });
+      if (requestId) linkBatch(root, requestId, batch.id);
       json(response, 202, { batch });
     } catch (error) {
       json(response, 400, { error: (error as Error).message });
@@ -1667,6 +1684,8 @@ async function handleApi(
       const outcome = exportScene(root, sceneExportMatch[1], {
         artStyle: body.artStyle === 'tile' ? 'tile' : 'billboard',
       });
+      const owner = findRequestForScene(root, sceneExportMatch[1]);
+      if (owner) linkExport(root, owner.id, { dir: outcome.dir, files: outcome.files });
       json(response, 200, outcome);
     } catch (error) {
       json(response, 400, { error: (error as Error).message });
@@ -1716,7 +1735,9 @@ async function handleApi(
         kitId?: unknown;
         seed?: unknown;
         attempts?: unknown;
+        requestId?: unknown;
       };
+      const requestId = typeof body.requestId === 'string' ? body.requestId : '';
       const outcome = await buildScene(root, {
         spec: body.spec,
         prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
@@ -1725,10 +1746,77 @@ async function handleApi(
         attempts: typeof body.attempts === 'number' ? body.attempts : undefined,
         env: studioEnvironment,
       });
+      if (requestId) {
+        linkScene(root, requestId, {
+          id: outcome.scene.id,
+          pass: outcome.scene.validation.pass,
+          buildings: outcome.scene.layout.buildings.length,
+        });
+      }
       json(response, 201, { scene: outcome.scene, finished: outcome.finished, failure: outcome.failure });
     } catch (error) {
       json(response, 400, { error: (error as Error).message });
     }
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/requests') {
+    const requests = listRequests(root).map((record) => ({
+      ...record,
+      stats: requestStats(record),
+    }));
+    json(response, 200, { requests });
+    return;
+  }
+
+  if (method === 'POST' && pathname === '/api/requests') {
+    try {
+      const body = (await readJson(request)) as { title?: unknown; prompt?: unknown; engine?: unknown };
+      const created = createRequest(root, {
+        title: typeof body.title === 'string' ? body.title : undefined,
+        prompt: typeof body.prompt === 'string' ? body.prompt : '',
+        engine: typeof body.engine === 'string' ? body.engine : undefined,
+      });
+      json(response, 201, { request: created, stats: requestStats(created) });
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+    }
+    return;
+  }
+
+  const requestStatusMatch = pathname.match(/^\/api\/requests\/([^/]+)\/status$/);
+  if (method === 'POST' && requestStatusMatch) {
+    try {
+      const body = (await readJson(request)) as { status?: unknown; notes?: unknown };
+      const status = body.status;
+      if (typeof status !== 'string' || !REQUEST_STATUSES.includes(status as RequestStatus)) {
+        json(response, 400, { error: `status must be one of ${REQUEST_STATUSES.join(', ')}` });
+        return;
+      }
+      const updated = setRequestStatus(root, requestStatusMatch[1], status as RequestStatus);
+      if (typeof body.notes === 'string') {
+        saveRequest(root, { ...updated, notes: body.notes });
+      }
+      json(response, 200, { request: loadRequest(root, requestStatusMatch[1]) });
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+    }
+    return;
+  }
+
+  const requestMatch = pathname.match(/^\/api\/requests\/([^/]+)$/);
+  if (method === 'GET' && requestMatch) {
+    const record = loadRequest(root, requestMatch[1]);
+    if (!record) {
+      json(response, 404, { error: 'request not found' });
+      return;
+    }
+    // 需求详情把它的场景解析成摘要，前端不用再拉一遍全量场景
+    const all = listScenes(root);
+    const scenes = record.scenes
+      .map((ref) => all.find((scene) => scene.id === ref.sceneId))
+      .filter((scene): scene is NonNullable<typeof scene> => Boolean(scene));
+    json(response, 200, { request: record, stats: requestStats(record), scenes });
     return;
   }
 

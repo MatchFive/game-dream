@@ -95,3 +95,23 @@ export type {
   StudioProject,
   StudioState,
 } from './types.js';
+export {
+  createRequest,
+  findRequestForScene,
+  linkBatch,
+  linkExport,
+  linkScene,
+  listRequests,
+  loadRequest,
+  requestSlug,
+  requestStats,
+  requestsDir,
+  saveRequest,
+  setRequestStatus,
+  REQUEST_STATUSES,
+  type RequestBatchRef,
+  type RequestExportRef,
+  type RequestRecord,
+  type RequestSceneRef,
+  type RequestStatus,
+} from './requests.js';

@@ -159,6 +159,47 @@ Settings are stored under the workspace at
 所以工作区外的项目下次还在列表里。打开仍然是在同一个进程里起子实例（ephemeral 端口），
 当前项目不受影响。
 
+## 需求（request）
+
+在 Studio 里，**一条需求是把产物串起来的那个 id**。之前 prompt 在 agent 批次里、
+场景在 `game/scenes`、闸门在 runs、导出只剩一个目录名，四者互不相识，
+所以页面只能按"产物类型"切。
+
+记录存在 `<project>/game/requests/<id>.json`（`packages/studio/src/requests.ts`）：
+
+```json
+{
+  "schema": 1,
+  "id": "harbor-town",
+  "title": "带城墙的港口镇",
+  "prompt": "……",
+  "status": "open | running | done | rejected",
+  "scenes":  [{ "sceneId": "harbor-town", "at": "…", "pass": true, "buildings": 44 }],
+  "batches": [{ "batchId": "…", "at": "…" }],
+  "exports": [{ "dir": "game/scenes/harbor-town", "files": 12, "at": "…" }]
+}
+```
+
+链接是**追加**语义，重跑不覆盖历史；有批次之后 `open` 自动变 `running`，
+但 `done` 只能人来标——闸门通过不等于需求验收通过。
+
+挂接点（都在服务端，前端不用记）：
+
+| 动作 | 挂到哪 |
+| --- | --- |
+| `POST /api/agent/start` 带 `requestId` | `batches` |
+| `POST /api/scenes` 带 `requestId` | `scenes`（含 pass / 建筑数） |
+| `POST /api/scenes/:id/export` | 反查所属需求，写 `exports` |
+
+接口：`GET /api/requests`、`POST /api/requests`、`GET /api/requests/:id`（带场景摘要）、
+`POST /api/requests/:id/status`。工作台顶部那条「需求条」就是它的列表：
+选中一条，舞台只显示它产出的场景，检查器显示它的状态/场景数/导出数，并提供
+「让 agent 执行」「用这句建场景」「标记完成 / 拒绝」。
+
+字段名与 `packages/core/src/request.ts` 的 `GameRequest` 对齐：那边是仓库级、
+提交进 git、给 `dream develop` 用；这边是项目级、跟随场景、Studio 读写。
+将来合并时不用改语义。
+
 ## Build bindings
 
 Staging an asset writes `game/build-assets/bindings.json` alongside the

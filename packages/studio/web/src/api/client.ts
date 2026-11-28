@@ -13,6 +13,9 @@ import type {
   PolicyRule,
   ProjectSnapshot,
   ProjectsPayload,
+  RequestRecord,
+  RequestStats,
+  RequestSummary,
   SettingsPayload,
   StudioState,
   VerifyRun,
@@ -86,6 +89,7 @@ export const api = {
     maxTokens?: number;
     maxCostUsd?: number;
     resume?: boolean;
+    requestId?: string;
   }) => post<{ batch: AgentBatch }>('/api/agent/start', body),
   cancelBatch: (batchId: string) => post<unknown>(`/api/agent/batches/${batchId}/cancel`),
   retryBatch: (batchId: string) => post<{ batch: AgentBatch }>(`/api/agent/batches/${batchId}/retry`),
@@ -117,6 +121,16 @@ export const api = {
     request<{ workflows: WorkflowInfo[]; defaultImage?: string; defaultAudio?: string }>(
       '/api/workflows',
     ),
+  requests: () => request<{ requests: RequestSummary[] }>('/api/requests'),
+  createRequest: (body: { title?: string; prompt: string; engine?: string }) =>
+    post<{ request: RequestRecord; stats: RequestStats }>('/api/requests', body),
+  request: (id: string) =>
+    request<{ request: RequestRecord; stats: RequestStats; scenes: SceneSummary[] }>(
+      `/api/requests/${id}`,
+    ),
+  setRequestStatus: (id: string, status: RequestRecord['status'], notes?: string) =>
+    post<{ request: RequestRecord }>(`/api/requests/${id}/status`, { status, notes }),
+
   scenes: () => request<{ scenes: SceneSummary[] }>('/api/scenes'),
   sceneInsights: () => request<{ insights: SceneInsights }>('/api/scenes/insights'),
   library: (query: { kind?: string; text?: string; prefab?: string; sheet?: string; tileable?: boolean; limit?: number } = {}) => {
@@ -133,7 +147,7 @@ export const api = {
   exportBadcase: (body: { kind: 'issue' | 'unmet'; key: string }) =>
     post<{ export: BadcaseExport }>('/api/scenes/insights/export', body),
   scene: (id: string) => request<{ scene: StoredScene }>(`/api/scenes/${id}`),
-  buildScene: (body: { prompt?: string; spec?: unknown; kitId?: string; seed?: number; attempts?: number }) =>
+  buildScene: (body: { prompt?: string; spec?: unknown; kitId?: string; seed?: number; attempts?: number; requestId?: string }) =>
     post<{ scene: StoredScene; finished: boolean; failure?: string }>('/api/scenes', body),
   reviewScene: (id: string, body: { verdict: 'good' | 'acceptable' | 'bad'; score?: number; notes?: string }) =>
     post<{ scene: StoredScene }>(`/api/scenes/${id}/review`, body),

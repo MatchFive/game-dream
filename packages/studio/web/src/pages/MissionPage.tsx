@@ -7,7 +7,7 @@ import { gateStatusClass, gateStatusKey } from '../lib/gates';
 import { Icon } from '../components/Sprite';
 import { useToast } from '../components/Toast';
 import { formatDate, useI18n } from '../i18n';
-import type { GateSnapshot, StoredScene } from '../api/types';
+import type { GateSnapshot, RequestSummary, StoredScene } from '../api/types';
 
 /** 舞台在看什么：当前场景，还是上一次构建的截图 */
 type StageSource = 'scene' | 'build';
@@ -128,8 +128,20 @@ export function MissionPage() {
   const passed = gates.filter(([, gate]) => gate.status === 'pass').length;
   const screenshot = build?.screenshot?.url;
 
+  const requestsQuery = useQuery({ queryKey: ['studio', 'requests'], queryFn: api.requests });
+  const requests = requestsQuery.data?.requests ?? [];
+  const [requestId, setRequestId] = useState<string>();
+  const [draft, setDraft] = useState('');
+  const [composing, setComposing] = useState(false);
+  const activeRequest: RequestSummary | undefined =
+    requests.find((item) => item.id === requestId) ?? requests[0];
+
   const scenesQuery = useQuery({ queryKey: ['studio', 'scenes'], queryFn: api.scenes });
-  const scenes = scenesQuery.data?.scenes ?? [];
+  const allScenes = scenesQuery.data?.scenes ?? [];
+  // 选中需求时只看它产出的场景；没选就退回全部
+  const scenes = activeRequest
+    ? allScenes.filter((item) => activeRequest.scenes.some((ref) => ref.sceneId === item.id))
+    : allScenes;
   const activeSceneId = sceneId ?? scenes[0]?.id;
   const sceneQuery = useQuery({
     queryKey: ['studio', 'scene', activeSceneId],
@@ -162,6 +174,66 @@ export function MissionPage() {
     }
   }
 
+  async function createRequest() {
+    const prompt = draft.trim();
+    if (!prompt) return;
+    try {
+      const created = await api.createRequest({ prompt });
+      setDraft('');
+      setComposing(false);
+      setRequestId(created.request.id);
+      await queryClient.invalidateQueries({ queryKey: ['studio', 'requests'] });
+      toast.push(t('studio.requestCreated'));
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    }
+  }
+
+  async function runRequest() {
+    if (!activeRequest) return;
+    setBusy(true);
+    try {
+      await api.startAgent({ prompt: activeRequest.prompt, requestId: activeRequest.id });
+      await queryClient.invalidateQueries({ queryKey: ['studio'] });
+      toast.push(t('studio.requestStarted'));
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function buildFromRequest() {
+    if (!activeRequest) return;
+    setBusy(true);
+    try {
+      const result = await api.buildScene({
+        prompt: activeRequest.prompt,
+        requestId: activeRequest.id,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['studio'] });
+      if (result?.scene?.id) {
+        setSource('scene');
+        setSceneId(result.scene.id);
+      }
+      toast.push(t('studio.requestSceneBuilt'));
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function markRequest(status: RequestSummary['status']) {
+    if (!activeRequest) return;
+    try {
+      await api.setRequestStatus(activeRequest.id, status);
+      await queryClient.invalidateQueries({ queryKey: ['studio', 'requests'] });
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    }
+  }
+
   const bounds = scene?.layout.bounds ?? { width: 1, height: 1 };
   const box = useContainBox(canvasRef, bounds.width / bounds.height);
   const stageName = showScene && scene
@@ -173,6 +245,60 @@ export function MissionPage() {
 
   return (
     <>
+      <div className="request-strip">
+        <div className="request-list" role="tablist" aria-label={t('studio.requests')}>
+          {requests.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={item.id === activeRequest?.id}
+              className={`request-chip ${item.id === activeRequest?.id ? 'is-active' : ''}`}
+              title={item.prompt}
+              onClick={() => {
+                setRequestId(item.id);
+                setSelectedBuilding(undefined);
+                setSource('scene');
+              }}
+            >
+              <span className={`request-dot ${item.status}`} />
+              <span className="request-chip-title">{item.title}</span>
+              <span className="request-chip-meta">
+                {item.stats.passed}/{item.stats.scenes}
+              </span>
+            </button>
+          ))}
+          {requests.length === 0 && <span className="context-path">{t('studio.requestNone')}</span>}
+        </div>
+        {composing ? (
+          <form
+            className="request-compose"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void createRequest();
+            }}
+          >
+            <input
+              autoFocus
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder={t('studio.requestPromptPlaceholder')}
+              aria-label={t('studio.newRequest')}
+            />
+            <button className="button primary" type="submit">
+              {t('settings.create')}
+            </button>
+            <button className="button secondary" type="button" onClick={() => setComposing(false)}>
+              {t('studio.cancel')}
+            </button>
+          </form>
+        ) : (
+          <button className="button secondary request-new" type="button" onClick={() => setComposing(true)}>
+            <Icon name="plus" /> {t('studio.newRequest')}
+          </button>
+        )}
+      </div>
+
       <main className="mission-grid">
         <aside className="mission-col mission-col-task" aria-label={t('studio.agent')}>
           <AgentPanel
@@ -304,6 +430,45 @@ export function MissionPage() {
         </section>
 
         <aside className="mission-col mission-col-inspector" aria-label={t('studio.inspector')}>
+          {activeRequest ? (
+            <section className="inspector-block">
+              <div className="inspector-head">
+                <span>{t('studio.requests')}</span>
+                <span>{t(`studio.requestStatus.${activeRequest.status}`)}</span>
+              </div>
+              <div className="inspector-title">
+                <strong>{activeRequest.title}</strong>
+                <small>{formatDate(activeRequest.updatedAt, locale)}</small>
+              </div>
+              <p className="request-prompt">{activeRequest.prompt}</p>
+              <div className="request-stats">
+                <span>
+                  {t('studio.requestScenes')} {activeRequest.stats.scenes}
+                </span>
+                <span>
+                  {t('common.pass')} {activeRequest.stats.passed}
+                </span>
+                <span>
+                  {t('studio.requestExports')} {activeRequest.stats.exports}
+                </span>
+              </div>
+              <button className="button primary inspector-verify" type="button" disabled={busy} onClick={() => void runRequest()}>
+                <Icon name="play" /> {t('studio.runRequest')}
+              </button>
+              <button className="button secondary inspector-verify" type="button" disabled={busy} onClick={() => void buildFromRequest()}>
+                <Icon name="layers" /> {t('studio.buildSceneFromRequest')}
+              </button>
+              <div className="request-decide">
+                <button className="button secondary" type="button" onClick={() => void markRequest('done')}>
+                  {t('studio.markDone')}
+                </button>
+                <button className="button secondary" type="button" onClick={() => void markRequest('rejected')}>
+                  {t('studio.markRejected')}
+                </button>
+              </div>
+            </section>
+          ) : null}
+
           {selectedBuilding && scene ? (
             <BuildingInspector
               scene={scene}

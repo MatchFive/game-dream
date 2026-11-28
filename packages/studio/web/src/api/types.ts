@@ -279,3 +279,36 @@ export interface LibraryResponse {
   library: LibraryState;
   sprites: LibrarySprite[];
 }
+
+export interface RequestSceneRef {
+  sceneId: string;
+  at: string;
+  pass?: boolean;
+  buildings?: number;
+}
+
+export interface RequestStats {
+  scenes: number;
+  passed: number;
+  batches: number;
+  exports: number;
+}
+
+export interface RequestRecord {
+  schema: 1;
+  id: string;
+  title: string;
+  prompt: string;
+  engine?: string;
+  createdAt: string;
+  updatedAt: string;
+  status: 'open' | 'running' | 'done' | 'rejected';
+  scenes: RequestSceneRef[];
+  batches: Array<{ batchId: string; at: string }>;
+  exports: Array<{ at: string; dir: string; files?: number }>;
+  notes?: string;
+}
+
+export interface RequestSummary extends RequestRecord {
+  stats: RequestStats;
+}
