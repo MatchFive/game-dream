@@ -27,6 +27,10 @@ export interface PlanController<TContext> {
   render: () => string;
 }
 
+const DONE_NUDGE =
+  'Every plan step is marked done. If verify passes and the acceptance items are met, call finish now. '
+  + 'If something is still missing, add it as a new step in todo_write and continue.';
+
 const PROGRESS_NUDGE =
   'You have landed several edits on this step. If it is actually implemented, mark it done in todo_write '
   + 'and set the next step active before continuing; do not leave a finished step hanging as active.';
@@ -90,6 +94,7 @@ export function createPlanPlugin<TContext>(
   // 当前 active 步已经改了几次文件；勾掉或换步就清零
   let editsOnActive = 0;
   let nudgedForActive = '';
+  let completedNudged = false;
 
   const tool: HarnessTool<TContext> = {
     name: 'todo_write',
@@ -131,9 +136,14 @@ export function createPlanPlugin<TContext>(
       if (changedActive) editsOnActive = 0;
       options.save?.(items);
       const active = items.find((item) => item.status === 'active');
+      // 清单全勾上却没人喊收工，是实测里最常见的一次空转（整轮 finish=false）。
+      // 收工提醒放在 onToolResult：那里才有 session 可以插话。
+      const nowComplete = items.every((item) => item.status === 'done');
       return {
         ok: true,
-        output: `${renderPlan(items)}${active ? `\nNext: ${active.title}` : ''}`,
+        output: `${renderPlan(items)}${active ? `\nNext: ${active.title}` : ''}${
+          nowComplete ? '\nAll steps done - verify, then finish.' : ''
+        }`,
       };
     },
   };
@@ -147,6 +157,16 @@ export function createPlanPlugin<TContext>(
       session.appendUser(PLAN_NUDGE);
     },
     onToolResult({ session, tool }) {
+      // 工具结果回填之后，如果清单刚好全勾上，催一次收工
+      if (tool === 'todo_write' && items.length > 0 && items.every((item) => item.status === 'done')) {
+        editsOnActive = 0;
+        nudgedForActive = '';
+        if (!completedNudged) {
+          completedNudged = true;
+          session.appendUser(DONE_NUDGE);
+        }
+        return;
+      }
       if (tool === 'todo_write') {
         editsOnActive = 0;
         nudgedForActive = '';

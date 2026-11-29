@@ -88,6 +88,25 @@ describe('plan plugin', () => {
     expect(nudges()).toHaveLength(2);
   });
 
+  it('tells the model to finish once every step is ticked', async () => {
+    const plan = createPlanPlugin<Record<string, never>>();
+    const tool = plan.plugin.tools![0];
+    const session = new AgentSession();
+    const done = { ok: true, output: 'done' };
+    await tool.execute({ items: [{ title: 'a', status: 'done' }, { title: 'b', status: 'active' }] }, {});
+    await plan.plugin.onToolResult?.({ session, step: 1, context: {}, tool: 'todo_write', result: done });
+    const nudges = () =>
+      session.messages.filter((message) => (message.content ?? '').includes('call finish now'));
+    expect(nudges()).toHaveLength(0);
+
+    await tool.execute({ items: [{ title: 'a', status: 'done' }, { title: 'b', status: 'done' }] }, {});
+    await plan.plugin.onToolResult?.({ session, step: 2, context: {}, tool: 'todo_write', result: done });
+    expect(nudges()).toHaveLength(1);
+    // 再勾一次不重复催
+    await plan.plugin.onToolResult?.({ session, step: 3, context: {}, tool: 'todo_write', result: done });
+    expect(nudges()).toHaveLength(1);
+  });
+
   it('resumes a stored plan and rejects empty writes', async () => {
     const plan = createPlanPlugin<Record<string, never>>({
       load: () => [{ title: 'left over', status: 'active' }],
