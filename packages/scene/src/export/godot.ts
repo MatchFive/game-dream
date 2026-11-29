@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Kit, SceneLayout } from '../schema.js';
 import { findBuiltinKit } from '../kits.js';
 import { instanceNodes, prefabScene, type PrefabArt, type PrefabSpec } from './prefabs.js';
-import { buildTileLayers, encodeTileMapData, renderLightTexture, renderPropAtlas, renderTileAtlas, tileSetResource, type TileSource } from './tiles.js';
+import { buildTileLayers, droppedTiles, encodeTileMapData, renderLightTexture, renderPropAtlas, renderTileAtlas, tileSetResource, type TileSource } from './tiles.js';
 import { describeTileSource, loadTileSource } from './tile-art.js';
 
 export interface GodotExportResult {
@@ -267,8 +267,9 @@ function handoffReport(input: {
   groundCells: number;
   prefabFiles: string[];
   tileSource?: TileSource;
+  dropped?: Array<{ terrain: string; reason: string }>;
 }): HandoffCheck[] {
-  const { layout, tscn, tileSet, groundCells, prefabFiles, tileSource } = input;
+  const { layout, tscn, tileSet, groundCells, prefabFiles, tileSource, dropped = [] } = input;
   const checks: HandoffCheck[] = [];
   const total = layout.bounds.width * layout.bounds.height;
 
@@ -314,6 +315,17 @@ function handoffReport(input: {
       : mismatched.length === 0
         ? `${usedTerrains.length} 种地形，都是 ${layout.tileSize}px`
         : `${mismatched.join(', ')} 不是 ${layout.tileSize}px`,
+  });
+
+  // 素材挑错不会让任何一步失败（图能加载、引擎能跑），但会毁掉整张图：
+  // 举例，视觉模型把一张阴影图当成了"石墙"，铺满地图就是一条黑杠。
+  checks.push({
+    id: 'tiles-usable',
+    label: '素材瓦片能看（不是纯黑/纯白/透明）',
+    pass: dropped.length === 0,
+    detail: dropped.length === 0
+      ? '全部合格'
+      : `${dropped.map((item) => `${item.terrain} ${item.reason}`).join('；')} — 已退回色块`,
   });
 
   checks.push({
@@ -840,6 +852,7 @@ export function exportGodotScene(
     groundCells: layers.ground.length,
     prefabFiles,
     tileSource,
+    dropped: droppedTiles(tileSource ?? {}),
   });
 
   return {

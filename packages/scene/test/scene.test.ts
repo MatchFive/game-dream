@@ -1189,6 +1189,7 @@ describe('handoff checks', () => {
       'tiles-complete',
       'tileset-unique',
       'tiles-native',
+      'tiles-usable',
       'entrances-free',
       'names-readable',
       'prefabs-present',
@@ -1316,5 +1317,49 @@ describe('terrain edges', () => {
     expect(masks).toContain(0);
     expect(masks.some((mask) => mask !== 0)).toBe(true);
     expect(masks.filter((mask) => mask === 15).length).toBeLessThan(masks.length / 2);
+  });
+});
+
+describe('tile usability', () => {
+  const solid = (rgb: [number, number, number], alpha = 255, size = 32) => {
+    const data = new Uint8Array(size * size * 4);
+    for (let i = 0; i < size * size; i += 1) {
+      data[i * 4] = rgb[0];
+      data[i * 4 + 1] = rgb[1];
+      data[i * 4 + 2] = rgb[2];
+      data[i * 4 + 3] = alpha;
+    }
+    return { width: size, height: size, data };
+  };
+
+  it('rejects the shadow tile that looks like a stone wall', async () => {
+    const { inspectTile } = await import('../src/export/tiles.js');
+    // 视觉模型把阴影当石墙挑进来的那种：几乎纯黑
+    expect(inspectTile(solid([4, 4, 6])).ok).toBe(false);
+    expect(inspectTile(solid([4, 4, 6])).reason).toContain('太暗');
+    expect(inspectTile(solid([252, 252, 250])).reason).toContain('太亮');
+    expect(inspectTile(solid([120, 120, 120], 8)).reason).toContain('透');
+    // 正常夯土要过
+    expect(inspectTile(solid([168, 133, 92])).ok).toBe(true);
+  });
+
+  it('falls back to the palette and says so', async () => {
+    const { layout } = buildSceneWithTrace({ ...baseSpec, tileSize: 32 }, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream tile usable '));
+    const artDir = join(dir, 'art');
+    mkdirSync(join(artDir, layout.kitId, 'tiles'), { recursive: true });
+    const black = new PNG({ width: 32, height: 32 });
+    black.data.fill(4);
+    writeFileSync(join(artDir, layout.kitId, 'tiles', 'wall.png'), PNG.sync.write(black));
+
+    const result = exportGodotScene(layout, join(dir, 'scene'), { flat: true, artDir });
+    const check = result.handoff.find((item) => item.id === 'tiles-usable');
+    expect(check?.pass).toBe(false);
+    expect(check?.detail).toContain('wall');
+    // 退回色块：这个地形回到单张（16 掩码 × 1）
+    const atlas = renderTileAtlas(layout, {
+      terrain: { wall: [{ width: 32, height: 32, data: new Uint8Array(black.data) }] },
+    });
+    expect(atlas.variants.wall).toBe(16);
   });
 });

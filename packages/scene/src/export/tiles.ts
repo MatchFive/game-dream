@@ -45,6 +45,45 @@ export interface TileSource {
 
 /** 最近邻缩放贴图到 atlas 的 (dx, dy, dw, dh)；stretch=false 时保持等比。 */
 /**
+ * 一张素材瓦片能不能用。
+ *
+ * 视觉模型挑瓦片会挑到"看着像石墙"其实是阴影的图——铺满地图就是一条黑杠。
+ * 这类错不会让任何一步失败：图能加载、图集能生成、引擎能跑。
+ * 所以在这里做一次硬检查，不合格的直接退回程序画的色块。
+ */
+export function inspectTile(image: TileImage): { ok: boolean; reason?: string } {
+  const total = image.width * image.height;
+  if (total <= 0) return { ok: false, reason: '空图' };
+  let opaque = 0;
+  let luma = 0;
+  for (let i = 0; i < total; i += 1) {
+    const offset = i * 4;
+    const alpha = image.data[offset + 3];
+    if (alpha < 16) continue;
+    opaque += 1;
+    luma += 0.299 * image.data[offset] + 0.587 * image.data[offset + 1] + 0.114 * image.data[offset + 2];
+  }
+  const coverage = opaque / total;
+  if (coverage < 0.6) return { ok: false, reason: `透出底了（不透明 ${Math.round(coverage * 100)}%）` };
+  const mean = luma / Math.max(1, opaque);
+  if (mean < 26) return { ok: false, reason: `太暗（亮度 ${Math.round(mean)}）` };
+  if (mean > 242) return { ok: false, reason: `太亮（亮度 ${Math.round(mean)}）` };
+  return { ok: true };
+}
+
+/** 过一遍素材，挑出不能用的（导出时退回色块，并写进交接检查）。 */
+export function droppedTiles(source: TileSource): Array<{ terrain: Terrain; reason: string }> {
+  const dropped: Array<{ terrain: Terrain; reason: string }> = [];
+  for (const terrain of TERRAINS) {
+    for (const image of source.terrain?.[terrain] ?? []) {
+      const verdict = inspectTile(image);
+      if (!verdict.ok) dropped.push({ terrain, reason: verdict.reason ?? '不可用' });
+    }
+  }
+  return dropped;
+}
+
+/**
  * 四邻接边缘掩码：哪几条边挨着别的地形。
  *
  * 位序是 N=1 E=2 S=4 W=8。有了它，两块地形的交界处不会是一刀切——
@@ -254,7 +293,7 @@ export function renderTileAtlas(layout: SceneLayout, source: TileSource = {}): T
    */
   const variants = {} as Record<Terrain, number>;
   for (const terrain of TERRAINS) {
-    const supplied = source.terrain?.[terrain]?.length ?? 0;
+    const supplied = (source.terrain?.[terrain] ?? []).filter((image) => inspectTile(image).ok).length;
     // 每个地形按"四邻接边缘掩码 × 每掩码几张"排版：
     // 掩码 16 种（哪几条边挨着别的地形），每掩码 2 张（原图 + 左右镜像）才有变化。
     const perMask = supplied > 1 ? Math.min(supplied, 4) : supplied === 1 ? 2 : 1;
@@ -288,7 +327,8 @@ export function renderTileAtlas(layout: SceneLayout, source: TileSource = {}): T
 
   for (const terrain of TERRAINS) {
     const base = hexToRgb(palette[terrain]);
-    const supplied = source.terrain?.[terrain] ?? [];
+    // 不可用的素材在这里就被挡掉：宁可退回色块，也不要一条黑杠铺满地图
+    const supplied = (source.terrain?.[terrain] ?? []).filter((image) => inspectTile(image).ok);
     const perMask = variants[terrain] / EDGE_MASKS;
     for (let variant = 0; variant < variants[terrain]; variant += 1) {
       const mask = Math.floor(variant / perMask);
