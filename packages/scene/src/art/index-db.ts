@@ -17,6 +17,7 @@ import {
   type ImageDescriber,
   type SpriteLabel,
 } from './describe.js';
+import { PROP_KINDS, type PropKind } from '../export/tiles.js';
 
 export interface IndexedSprite extends Sprite, SpriteLabel {
   /** `<sheet>#<index>`：索引里的稳定主键，也是别人引用这块素材的方式 */
@@ -267,6 +268,97 @@ export function writePrefabArt(options: {
     const cropped = cropSprite(sheet, pick.sprite);
     const file = join(dir, `${pick.prefab}.png`);
     writeFileSync(file, encodePngImage(cropped));
+    written.push(file);
+  }
+  return written;
+}
+
+export interface PropArtPick {
+  kind: PropKind;
+  sprite: IndexedSprite;
+}
+
+/**
+ * 每种道具的关键词。
+ *
+ * 素材库的标签是中文自由描述（"十八般兵器架"、"青瓦开放式观武厅"），没有受控词表，
+ * 所以只能按词配。配错的代价比建筑小（道具是个 2×2 的小件），但也不能瞎配：
+ * 一个词都对不上就留空，让程序画的色块顶着。
+ */
+const PROP_KEYWORDS: Record<PropKind, string[]> = {
+  tree: ['tree', 'bamboo', 'pine', 'willow', '竹', '树', '松', '柳', '树林', '灌木'],
+  well: ['well', '水井', '井'],
+  lamp: ['lamp', 'lantern', 'brazier', 'torch', 'candle', '灯', '灯笼', '石灯', '火盆', '烛'],
+  crate: ['crate', 'barrel', 'chest', 'basket', '箱', '桶', '筐', '篓', '柜'],
+  sign: ['sign', 'flag', 'banner', 'stele', '幡', '旗', '牌', '匾', '碑', '招牌'],
+  dock: ['dock', 'pier', 'boat', 'raft', '码头', '船', '桥', '木筏'],
+  flower: ['flower', 'plant', 'bush', 'shrub', 'grass', 'pot', '花', '草', '盆栽', '盆景'],
+};
+
+/**
+ * 从索引里给每种道具挑一个精灵。
+ *
+ * 只认小件（prop / tree / decoration）；建筑和墙段即使名字里带"架"也不该铺在院子里。
+ * 打分看关键词命中，label 权重高（模型写的一句话最准），tags 次之；
+ * 同分取面积大的——细节多，缩到格子里还能看出是什么。
+ */
+export function pickPropArt(
+  index: ArtIndex,
+  kinds: readonly PropKind[] = PROP_KINDS,
+): PropArtPick[] {
+  const sprites = index.sheets.flatMap((sheet) => sheet.sprites);
+  const candidates = sprites.filter((sprite) =>
+    (sprite.kind === 'prop' || sprite.kind === 'tree' || sprite.kind === 'decoration')
+    && sprite.w >= 12 && sprite.h >= 12 && sprite.w <= 160 && sprite.h <= 160);
+  const picks: PropArtPick[] = [];
+  for (const kind of kinds) {
+    const words = PROP_KEYWORDS[kind];
+    const scored = candidates
+      .map((sprite) => {
+        const label = sprite.label?.toLowerCase() ?? '';
+        const tags = sprite.tags.join(' ').toLowerCase();
+        let score = 0;
+        for (const word of words) {
+          const needle = word.toLowerCase();
+          if (label.includes(needle)) score += 3;
+          if (tags.includes(needle)) score += 1;
+        }
+        // 模型自己把这块归成 tree 的，树就优先用它
+        if (kind === 'tree' && sprite.kind === 'tree') score += 2;
+        return { sprite, score };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        const area = b.sprite.w * b.sprite.h - a.sprite.w * a.sprite.h;
+        if (area !== 0) return area;
+        return a.sprite.id < b.sprite.id ? -1 : 1;
+      });
+    if (scored.length === 0) continue;
+    picks.push({ kind, sprite: scored[0].sprite });
+  }
+  return picks;
+}
+
+/** 写进 `<artDir>/<kitId>/props/<kind>.png`——导出器按这个名字读。 */
+export function writePropArt(options: {
+  index: ArtIndex;
+  source: string;
+  artDir: string;
+  kitId: string;
+  picks: PropArtPick[];
+}): string[] {
+  const dir = join(options.artDir, options.kitId, 'props');
+  mkdirSync(dir, { recursive: true });
+  const cache = new Map<string, Png>();
+  const written: string[] = [];
+  for (const pick of options.picks) {
+    if (!cache.has(pick.sprite.sheet)) {
+      cache.set(pick.sprite.sheet, decodePngImage(readFileSync(join(options.source, pick.sprite.sheet))));
+    }
+    const sheet = cache.get(pick.sprite.sheet) as Png;
+    const file = join(dir, `${pick.kind}.png`);
+    writeFileSync(file, encodePngImage(cropSprite(sheet, pick.sprite)));
     written.push(file);
   }
   return written;

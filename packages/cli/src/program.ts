@@ -13,6 +13,7 @@ import { doctorCommand } from './commands/doctor.js';
 import { sceneBuildCommand, sceneDatasetCommand, sceneTilesImportCommand } from './commands/scene.js';
 import {
   sceneAssetsApplyCommand,
+  sceneAssetsPropsCommand,
   sceneAssetsFindCommand,
   sceneAssetsIndexCommand,
   sceneAssetsTerrainCommand,
@@ -1773,6 +1774,45 @@ export function createProgram(): Command {
         }
         if (result.missing.length > 0) {
           // 宁可空着也不拿"最像的"凑：缺美术一眼能看出来，配错要浪费一整轮
+          printLine(`no artwork for: ${result.missing.join(', ')}`);
+        }
+        for (const file of result.files) printLine(`  ${file}`);
+      } catch (error) {
+        const formatted = formatCliError(error);
+        printLine(formatted.message);
+        process.exitCode = formatted.exitCode;
+      }
+    });
+
+  assetsCommand
+    .command('props')
+    .description('Pick prop sprites (tree/lamp/crate…) from the index into the kit art dir')
+    .requiredOption('--index <file>', 'index JSON written by `scene assets index`')
+    .requiredOption('--source <dir>', 'art library root (to re-read the original sheets)')
+    .requiredOption('--out <dir>', 'art dir, usually <project>/.gamedream/studio/art')
+    .requiredOption('--kit <id>', 'kit whose props should get artwork')
+    .option('--json', 'print JSON')
+    .action((options: { index: string; source: string; out: string; kit: string; json?: boolean }) => {
+      try {
+        const result = sceneAssetsPropsCommand({
+          indexPath: options.index,
+          source: options.source,
+          artDir: options.out,
+          kitId: options.kit,
+        });
+        if (options.json) {
+          printJson({
+            missing: result.missing,
+            picks: result.picks.map((pick) => ({ kind: pick.kind, sprite: pick.sprite.id, label: pick.sprite.label })),
+            files: result.files,
+          });
+          return;
+        }
+        for (const pick of result.picks) {
+          printLine(`${pick.kind.padEnd(8)} ← ${pick.sprite.id} — ${pick.sprite.label}`);
+        }
+        if (result.missing.length > 0) {
+          // 挑不到就留空：色块顶着比配错强，也更容易发现
           printLine(`no artwork for: ${result.missing.join(', ')}`);
         }
         for (const file of result.files) printLine(`  ${file}`);

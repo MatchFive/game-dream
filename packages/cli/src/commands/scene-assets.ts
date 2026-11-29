@@ -11,14 +11,16 @@ import {
   findSprites,
   indexStats,
   pickPrefabArt,
+  pickPropArt,
   readIndex,
   writeIndex,
   writePrefabArt,
+  writePropArt,
   type ArtIndex,
   type ArtQuery,
   type IndexedSprite,
 } from '@gamedream/scene';
-import { findBuiltinKit } from '@gamedream/scene';
+import { findBuiltinKit, PROP_KINDS } from '@gamedream/scene';
 
 /** 有 workspace 时把 Studio 设置里的模型配置合进 env（设置优先）。 */
 async function withStudioEnv(
@@ -271,6 +273,42 @@ export function sceneAssetsApplyCommand(options: SceneAssetsApplyOptions): {
 }
 
 /** 索引的文本摘要：CLI 打印用，也可直接贴进 issue。 */
+export interface SceneAssetsPropsOptions {
+  indexPath: string;
+  source: string;
+  artDir: string;
+  kitId: string;
+}
+
+/**
+ * 把索引里的"小件"挑成 7 种道具贴图，写进 `<artDir>/<kitId>/props/<kind>.png`。
+ *
+ * 场景里的道具一直是程序画的色块（树是个绿点）。导出器 `loadTileSource` 早就支持
+ * 读 props 目录，缺的只是"从素材库挑出哪一种进哪个坑"这一步。
+ * 挑不到就留空——色块顶着比配错强。
+ */
+export function sceneAssetsPropsCommand(options: SceneAssetsPropsOptions): {
+  picks: ReturnType<typeof pickPropArt>;
+  files: string[];
+  missing: string[];
+} {
+  const indexPath = resolve(options.indexPath);
+  if (!existsSync(indexPath)) throw new Error(`art index not found: ${indexPath}`);
+  if (!findBuiltinKit(options.kitId)) throw new Error(`unknown kit: ${options.kitId}`);
+  const index = readIndex(indexPath);
+  const picks = pickPropArt(index);
+  const files = writePropArt({
+    index,
+    source: resolve(options.source),
+    artDir: resolve(options.artDir),
+    kitId: options.kitId,
+    picks,
+  });
+  const picked = new Set(picks.map((pick) => pick.kind));
+  const missing = PROP_KINDS.filter((kind) => !picked.has(kind));
+  return { picks, files, missing };
+}
+
 export function summarizeIndex(index: ArtIndex): string {
   const stats = indexStats(index);
   const kinds = Object.entries(stats.byKind)

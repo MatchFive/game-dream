@@ -60,6 +60,7 @@ export {
   type HandoffCheck,
 } from './export/godot.js';
 export { loadTileSource, describeTileSource } from './export/tile-art.js';
+export { PROP_KINDS } from './export/tiles.js';
 export type { Terrain, PropKind, TileImage, TileSource } from './export/tiles.js';
 export {
   sliceSheet,
@@ -76,7 +77,9 @@ export {
   findSprites,
   indexStats,
   pickPrefabArt,
+  pickPropArt,
   writePrefabArt,
+  writePropArt,
   writeIndex,
   readIndex,
   type ArtIndex,
@@ -84,6 +87,7 @@ export {
   type IndexedSprite,
   type SheetIndex,
   type PrefabArtPick,
+  type PropArtPick,
 } from './art/index-db.js';
 export {
   pickTerrain,

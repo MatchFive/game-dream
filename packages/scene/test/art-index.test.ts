@@ -8,7 +8,9 @@ import {
   findSprites,
   indexStats,
   pickPrefabArt,
+  pickPropArt,
   readIndex,
+  writePropArt,
   writeIndex,
   type ArtIndex,
 } from '../src/art/index-db.js';
@@ -159,5 +161,55 @@ describe('art index', () => {
     const round = decodePngImage(encodePngImage(decodePngImage(PNG.sync.write(png))));
     expect(round.width).toBe(200);
     expect(round.data.length).toBe(200 * 100 * 4);
+  });
+});
+
+describe('prop art', () => {
+  const index: ArtIndex = {
+    version: 1,
+    createdAt: '2026-11-30T00:00:00.000Z',
+    model: 'test',
+    source: 'lib',
+    sheets: [{
+      file: 'sheet.png',
+      width: 768,
+      height: 768,
+      sprites: [
+        { id: 'sheet.png#1', sheet: 'sheet.png', x: 0, y: 0, w: 90, h: 90, area: 8100, index: 1, kind: 'prop', label: '石灯笼', tags: ['lantern', '灯'], prefab: null, tileable: false },
+        { id: 'sheet.png#2', sheet: 'sheet.png', x: 0, y: 0, w: 90, h: 90, area: 9000, index: 2, kind: 'prop', label: '木箱堆', tags: ['crate'], prefab: null, tileable: false },
+        { id: 'sheet.png#3', sheet: 'sheet.png', x: 0, y: 0, w: 90, h: 90, area: 8000, index: 3, kind: 'decoration', label: '门派旗杆', tags: ['flag'], prefab: null, tileable: false },
+        { id: 'sheet.png#4', sheet: 'sheet.png', x: 0, y: 0, w: 90, h: 90, area: 12000, index: 4, kind: 'building', label: '演武厅', tags: [], prefab: 'viewing-hall', tileable: false },
+        { id: 'sheet.png#5', sheet: 'sheet.png', x: 0, y: 0, w: 90, h: 90, area: 7000, index: 5, kind: 'prop', label: '不知名物件', tags: [], prefab: null, tileable: false },
+      ],
+    }],
+  };
+
+  it('maps labels to the seven prop kinds and skips what it cannot name', () => {
+    const picks = pickPropArt(index);
+    const byKind = new Map(picks.map((pick) => [pick.kind, pick.sprite.label]));
+    expect(byKind.get('lamp')).toBe('石灯笼');
+    expect(byKind.get('crate')).toBe('木箱堆');
+    expect(byKind.get('sign')).toBe('门派旗杆');
+    // 认不出来的不能硬凑：色块顶着比配错强
+    expect(byKind.has('well')).toBe(false);
+    expect(byKind.has('dock')).toBe(false);
+    // 建筑即使面积最大也不能当道具（不然院子里会摆一栋楼）
+    expect(picks.some((pick) => pick.sprite.label === '演武厅')).toBe(false);
+  });
+
+  it('writes one png per picked kind into props/', () => {
+    const source = mkdtempSync(join(tmpdir(), 'gamedream prop art src '));
+    const art = mkdtempSync(join(tmpdir(), 'gamedream prop art out '));
+    const sheet = new PNG({ width: 96, height: 96 });
+    sheet.data.fill(180);
+    writeFileSync(join(source, 'sheet.png'), PNG.sync.write(sheet));
+    const single: ArtIndex = {
+      ...index,
+      sheets: [{ ...index.sheets[0], width: 96, height: 96, sprites: [{ ...index.sheets[0].sprites[0], w: 96, h: 96 }] }],
+    };
+    const picks = pickPropArt(single);
+    const files = writePropArt({ index: single, source, artDir: art, kitId: 'sect-arena', picks });
+    expect(files).toHaveLength(1);
+    expect(files[0].endsWith(join('sect-arena', 'props', 'lamp.png'))).toBe(true);
   });
 });
