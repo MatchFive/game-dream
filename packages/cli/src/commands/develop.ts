@@ -99,6 +99,8 @@ export interface DevelopOptions {
   acceptance?: string[];
   /** 美术素材库根目录；list_art/import_art 只在这个目录里活动 */
   artDir?: string;
+  /** 素材索引 JSON（默认 <outDir>/.gamedream/art-index.json） */
+  artIndex?: string;
 }
 
 const ENGINE_MISSING_ERROR =
@@ -618,6 +620,54 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'find_art',
+    description:
+      'Search the art index by meaning: {"kind":"terrain|tree|prop|building-part|decoration","text":"草地","limit":10}. '
+      + 'Returns sheet name + sprite rect + label for each match. Use this instead of reading the whole index JSON '
+      + '(it is hundreds of KB and read_file truncates it).',
+    async run(args, context) {
+      const indexFile = context.artIndex ?? join(context.outDir, '.gamedream', 'art-index.json');
+      if (!existsSync(indexFile)) {
+        return {
+          ok: false,
+          output: `no art index at ${indexFile}; run: dream scene assets index --source <library> --out ${indexFile}`,
+        };
+      }
+      let parsed: { sheets?: Array<{ file?: string; sprites?: Array<Record<string, unknown>> }> };
+      try {
+        parsed = JSON.parse(readFileSync(indexFile, 'utf8')) as typeof parsed;
+      } catch (error) {
+        return { ok: false, output: `index is not valid JSON: ${(error as Error).message}` };
+      }
+      const kind = String(args.kind ?? '').toLowerCase();
+      const text = String(args.text ?? '').toLowerCase();
+      const limit = Math.min(60, Math.max(1, Number(args.limit ?? 12) || 12));
+      const hits: string[] = [];
+      for (const sheet of parsed.sheets ?? []) {
+        for (const sprite of sheet.sprites ?? []) {
+          const label = String(sprite.label ?? '');
+          const tags = Array.isArray(sprite.tags) ? sprite.tags.map(String) : [];
+          const entryKind = String(sprite.kind ?? '').toLowerCase();
+          if (kind && entryKind !== kind) continue;
+          if (text) {
+            const haystack = `${label} ${tags.join(' ')} ${entryKind}`.toLowerCase();
+            if (!haystack.includes(text)) continue;
+          }
+          hits.push(
+            `${sheet.file} rect=${sprite.x},${sprite.y},${sprite.w},${sprite.h} | ${entryKind} | ${label}`
+            + (tags.length ? ` [${tags.slice(0, 4).join(',')}]` : ''),
+          );
+          if (hits.length >= limit) break;
+        }
+        if (hits.length >= limit) break;
+      }
+      if (hits.length === 0) {
+        return { ok: true, output: `no match for kind=${kind || '*'} text=${text || '*'}` };
+      }
+      return { ok: true, output: hits.join('\n') };
+    },
+  },
+  {
     name: 'import_art',
     description:
       'Copy one file from the art library into the project: {"from":"<absolute path in the library>","to":"assets/xxx.png"}. '
@@ -1037,6 +1087,7 @@ function systemPrompt(
     'finish takes {"summary","acceptance":[{"item","evidence"}]}: one entry per acceptance item, evidence names the file/marker/gate that proves it. It is rejected otherwise.',
     'Prove runtime acceptance with run_game (it returns the printed GAMEDREAM_* markers). Do not read log files to guess what the game printed.',
     'Before finish, call review_diff and read what you actually changed; finish is rejected while the diff is unreviewed.',
+    'Pick art with find_art (kind/text -> rect + label). Do not read the whole art index JSON: it is truncated and you will loop.',
     '',
     'Selected skill:',
     skillText,
@@ -1388,7 +1439,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     plan.items().map((item) => `${item.status}:${item.title}`).join('|');
   // run_game 是只读的诊断：跑一次游戏读 stdout，不改文件，重规划闸不该拦它
   const READ_ONLY_TOOLS = new Set([
-    'read_file', 'list_files', 'read_skill', 'verify', 'check_script', 'run_game', 'list_art', 'todo_write',
+    'read_file', 'list_files', 'read_skill', 'verify', 'check_script', 'run_game', 'list_art', 'find_art', 'todo_write',
   ]);
   const replanDenied = (tool: string): HarnessToolResult | null => {
     if (!repair.needReplan || READ_ONLY_TOOLS.has(tool)) return null;

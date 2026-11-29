@@ -37,7 +37,7 @@ const READ_LIMIT_MESSAGE =
   + 'Do not read more. Use write_file or patch on the file named in the request, then verify.';
 
 /** 哪些工具算"只看不改" */
-const READ_ONLY = new Set(['read_file', 'list_files', 'read_skill', 'search', 'grep']);
+const READ_ONLY = new Set(['read_file', 'list_files', 'read_skill', 'search', 'grep', 'list_art', 'find_art']);
 
 const FINISH_NUDGE =
   'Verification is clean. Check every acceptance item in the request: if they are all met, call finish; '

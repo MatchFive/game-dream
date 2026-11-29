@@ -516,6 +516,70 @@ describe('development case', () => {
     expect(imported?.ok).toBe(true);
   }, 30_000);
 
+  it('searches the art index by meaning instead of reading it whole', async () => {
+    const root = makeTempDir('gamedream find-art ');
+    const outDir = join(root, 'game');
+    mkdirSync(join(outDir, '.gamedream'), { recursive: true });
+    writeFileSync(
+      join(outDir, '.gamedream', 'art-index.json'),
+      JSON.stringify({
+        sheets: [{
+          file: 'Meadow_01.png',
+          sprites: [
+            { x: 12, y: 4, w: 673, h: 385, kind: 'terrain', label: '野花花园地块', tags: ['meadow', '草地'] },
+            { x: 300, y: 20, w: 88, h: 93, kind: 'tree', label: '紫黑枯树', tags: ['tree'] },
+          ],
+        }],
+      }),
+      'utf8',
+    );
+    const found: string[] = [];
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'find-art-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        const steps = [
+          { name: 'todo_write', args: { items: [{ title: '找地面', status: 'active' }] } },
+          { name: 'find_art', args: { kind: 'terrain', text: '草地' } },
+          { name: 'write_file', args: { path: 'notes.txt', content: 'x' } },
+          { name: 'review_diff', args: {} },
+          { name: 'finish', args: { summary: 'ok', acceptance: [] } },
+        ];
+        const step = steps[Math.min(turn, steps.length - 1)]!;
+        turn += 1;
+        return {
+          content: '',
+          toolCalls: [{ id: `call_${turn}`, name: step.name, arguments: JSON.stringify(step.args) }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    await developCommand({
+      prompt: '找一块草地',
+      outDir,
+      skillsDir: join('skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: {},
+      maxSteps: 5,
+      allowMissingEngine: true,
+    });
+    const events = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; tool?: string; content?: string });
+    const hit = events.find((event) => event.type === 'tool/result' && event.tool === 'find_art');
+    found.push(hit?.content ?? '');
+    expect(found[0]).toContain('rect=12,4,673,385');
+    expect(found[0]).toContain('野花花园地块');
+    // kind=terrain 时不该出现树
+    expect(found[0]).not.toContain('紫黑枯树');
+  }, 30_000);
+
   it('stops a development run when the token budget is exceeded', async () => {
     const developmentCase = loadDevelopmentCase(
       join(root, 'cases/development/survivor-demo.json'),
