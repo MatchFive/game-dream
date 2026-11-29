@@ -585,10 +585,22 @@ export interface EngineSceneSummary {
 
 /** 引擎场景的叠加层：地面是瓦片，建筑/道具/锚点只在 layout.json 里。 */
 export interface EngineOverlay {
-  buildings: Array<{ x: number; y: number; w: number; h: number; prefab: string; color: string; floors: number }>;
+  buildings: Array<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    prefab: string;
+    color: string;
+    floors: number;
+    /** 导出时写进 art/<prefab>.png 的立绘地址；没有就是 null（页面退回色块） */
+    artUrl?: string | null;
+  }>;
   props: Array<{ x: number; y: number; type: string }>;
   anchors: Array<{ x: number; y: number; kind: string }>;
   gates: Array<{ x: number; y: number; width: number; facing: number }>;
+  /** 道具图集地址（2×2 格一张）；没有就是 null */
+  propsUrl?: string | null;
 }
 
 /**

@@ -8,9 +8,12 @@ import type { EngineOverlay, EngineTilemap } from '../api/types';
  * `TileMapLayer.tile_map_data`。所以这里画出来的地面就是引擎里跑的那块，
  * 不是照布局再画一张示意图（那种图永远比引擎里好看，等于骗自己）。
  *
- * 建筑和道具不在瓦片层里（它们是 prefab 实例和 Sprite），所以要叠一层
- * `layout.json`：否则一眼看去场地是空的，等于告诉人"没摆东西"。
+ * 建筑和道具不在瓦片层里：建筑是 prefab 实例（导出时把立绘拷进 art/），
+ * 道具是 Sprite（props.png 图集）。所以这两层按导出器的锚点重画一遍——
+ * Billboard 底边对齐、道具 2×2 格底边对齐——看到的就是引擎里的位置。
  */
+const PROP_ORDER = ['tree', 'well', 'lamp', 'crate', 'sign', 'dock', 'flower'] as const;
+
 export function SceneTilemap({
   grid,
   overlay,
@@ -37,14 +40,37 @@ export function SceneTilemap({
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     let cancelled = false;
-    const image = new Image();
-    image.onload = () => {
+    const load = (src: string): Promise<HTMLImageElement | null> =>
+      new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => resolve(null);
+        image.src = src;
+      });
+
+    void (async () => {
+      const artUrls = [...new Set((overlay?.buildings ?? []).map((b) => b.artUrl).filter(Boolean))] as string[];
+      const [atlas, props, ...arts] = await Promise.all([
+        load(atlasUrl),
+        overlay?.propsUrl ? load(overlay.propsUrl) : Promise.resolve(null),
+        ...artUrls.map(load),
+      ]);
       if (cancelled) return;
+      if (!atlas) {
+        setFailed(true);
+        return;
+      }
       setFailed(false);
+      const artByUrl = new Map<string, HTMLImageElement>();
+      artUrls.forEach((url, index) => {
+        const image = arts[index];
+        if (image) artByUrl.set(url, image);
+      });
+
       for (const layer of layers) {
         for (const cell of layer.cells) {
           ctx.drawImage(
-            image,
+            atlas,
             cell.atlas * tileSize,
             0,
             tileSize,
@@ -56,12 +82,14 @@ export function SceneTilemap({
           );
         }
       }
-      if (overlay) drawOverlay(ctx, overlay, tileSize);
-    };
-    image.onerror = () => {
-      if (!cancelled) setFailed(true);
-    };
-    image.src = atlasUrl;
+
+      if (!overlay) return;
+      drawBuildings(ctx, overlay, tileSize, artByUrl);
+      drawProps(ctx, overlay, tileSize, props);
+      drawGates(ctx, overlay, tileSize);
+      drawAnchors(ctx, overlay, tileSize);
+    })();
+
     return () => {
       cancelled = true;
     };
@@ -75,42 +103,78 @@ export function SceneTilemap({
   );
 }
 
-/**
- * 叠加建筑 / 道具 / 锚点。
- *
- * 只用矩形和点，不画贴图：这一层的用途是"东西摆在哪儿"，不是最终外观——
- * 真外观在 Godot 里看（这里画得再漂亮也不能证明引擎里对）。
- */
-function drawOverlay(ctx: CanvasRenderingContext2D, overlay: EngineOverlay, tileSize: number): void {
+/** 建筑：有立绘按 billboard 画（等宽、底边贴格底、向上溢出），没有就退回色块。 */
+function drawBuildings(
+  ctx: CanvasRenderingContext2D,
+  overlay: EngineOverlay,
+  tileSize: number,
+  artByUrl: Map<string, HTMLImageElement>,
+): void {
   const px = (cells: number): number => cells * tileSize;
-
-  // 建筑：填色取自 kit 的 prefab 颜色，半透明；楼层多的描粗一点，能看出高低
-  for (const building of overlay.buildings) {
+  // 靠下的盖住靠上的：和导出器按底边排序同一个规则
+  const ordered = [...overlay.buildings].sort((a, b) => (a.y + a.h) - (b.y + b.h));
+  for (const building of ordered) {
+    const footprintW = px(building.w);
+    const footprintH = px(building.h);
+    const image = building.artUrl ? artByUrl.get(building.artUrl) : undefined;
+    if (image && image.width > 0) {
+      const scale = footprintW / image.width;
+      const drawH = image.height * scale;
+      // 底边落在 footprint 的底边，水平居中——和 prefabs.ts 的 billboard 分支一致
+      ctx.drawImage(
+        image,
+        px(building.x),
+        px(building.y) + footprintH - drawH,
+        footprintW,
+        drawH,
+      );
+      continue;
+    }
     ctx.save();
     ctx.globalAlpha = 0.72;
     ctx.fillStyle = building.color;
-    ctx.fillRect(px(building.x) + 1, px(building.y) + 1, px(building.w) - 2, px(building.h) - 2);
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = 'rgba(20, 18, 14, 0.55)';
-    ctx.lineWidth = Math.min(2, Math.max(1, tileSize / 12)) + Math.min(1, building.floors - 1);
-    ctx.strokeRect(px(building.x) + 1, px(building.y) + 1, px(building.w) - 2, px(building.h) - 2);
+    ctx.fillRect(px(building.x) + 1, px(building.y) + 1, footprintW - 2, footprintH - 2);
     ctx.restore();
+    ctx.strokeStyle = 'rgba(20, 18, 14, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px(building.x) + 1, px(building.y) + 1, footprintW - 2, footprintH - 2);
   }
+}
 
-  // 道具：小点，按种类稍微区分大小（树比花显眼）
+/** 道具：props.png 里每种道具一格（2×2 格），底边对齐格底。 */
+function drawProps(
+  ctx: CanvasRenderingContext2D,
+  overlay: EngineOverlay,
+  tileSize: number,
+  props: HTMLImageElement | null,
+): void {
+  const cell = tileSize * 2;
   for (const prop of overlay.props) {
-    const size = prop.type === 'tree' ? tileSize * 0.7 : prop.type === 'flower' ? tileSize * 0.3 : tileSize * 0.5;
-    ctx.fillStyle = prop.type === 'tree'
-      ? 'rgba(58, 96, 44, 0.85)'
-      : prop.type === 'lamp'
-        ? 'rgba(240, 190, 90, 0.9)'
-        : 'rgba(90, 78, 62, 0.75)';
+    const column = PROP_ORDER.indexOf(prop.type as (typeof PROP_ORDER)[number]);
+    if (props && column >= 0) {
+      ctx.drawImage(
+        props,
+        column * cell,
+        0,
+        cell,
+        cell,
+        prop.x * tileSize + tileSize / 2 - cell / 2,
+        (prop.y + 1) * tileSize - cell,
+        cell,
+        cell,
+      );
+      continue;
+    }
+    // 没有图集就用小点：位置对得上，只是不好看
+    ctx.fillStyle = prop.type === 'tree' ? 'rgba(58, 96, 44, 0.85)' : 'rgba(90, 78, 62, 0.75)';
     ctx.beginPath();
-    ctx.arc(px(prop.x) + tileSize / 2, px(prop.y) + tileSize / 2, size / 2, 0, Math.PI * 2);
+    ctx.arc(prop.x * tileSize + tileSize / 2, prop.y * tileSize + tileSize / 2, tileSize * 0.3, 0, Math.PI * 2);
     ctx.fill();
   }
+}
 
-  // 门洞：横跨甬道的一小段亮线，能看出"墙在这里开口"
+/** 门洞：横跨甬道的一小段亮线，能看出"墙在这里开口"。 */
+function drawGates(ctx: CanvasRenderingContext2D, overlay: EngineOverlay, tileSize: number): void {
   ctx.strokeStyle = 'rgba(120, 200, 240, 0.9)';
   ctx.lineWidth = Math.max(2, tileSize / 4);
   for (const gate of overlay.gates) {
@@ -118,19 +182,21 @@ function drawOverlay(ctx: CanvasRenderingContext2D, overlay: EngineOverlay, tile
     const half = gate.width / 2;
     ctx.beginPath();
     if (horizontal) {
-      ctx.moveTo(px(gate.x - half), px(gate.y) + tileSize / 2);
-      ctx.lineTo(px(gate.x + half), px(gate.y) + tileSize / 2);
+      ctx.moveTo((gate.x - half) * tileSize, gate.y * tileSize + tileSize / 2);
+      ctx.lineTo((gate.x + half) * tileSize, gate.y * tileSize + tileSize / 2);
     } else {
-      ctx.moveTo(px(gate.x) + tileSize / 2, px(gate.y - half));
-      ctx.lineTo(px(gate.x) + tileSize / 2, px(gate.y + half));
+      ctx.moveTo(gate.x * tileSize + tileSize / 2, (gate.y - half) * tileSize);
+      ctx.lineTo(gate.x * tileSize + tileSize / 2, (gate.y + half) * tileSize);
     }
     ctx.stroke();
   }
+}
 
-  // 锚点：出生点实心、出口空心、其余是小方块
+/** 锚点：出生点实心、出口空心、其余空心小圈。 */
+function drawAnchors(ctx: CanvasRenderingContext2D, overlay: EngineOverlay, tileSize: number): void {
   for (const anchor of overlay.anchors) {
-    const cx = px(anchor.x) + tileSize / 2;
-    const cy = px(anchor.y) + tileSize / 2;
+    const cx = anchor.x * tileSize + tileSize / 2;
+    const cy = anchor.y * tileSize + tileSize / 2;
     const radius = Math.max(3, tileSize * 0.35);
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);

@@ -126,10 +126,21 @@ export interface EngineTilemap {
 
 /** 叠加层：建筑/道具/锚点只在 layout.json 里，瓦片层没有它们 */
 export interface EngineOverlay {
-  buildings: Array<{ x: number; y: number; w: number; h: number; prefab: string; color: string; floors: number }>;
+  buildings: Array<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    prefab: string;
+    color: string;
+    floors: number;
+    /** 导出时写进 art/<prefab>.png 的立绘；没有就退回色块 */
+    artUrl?: string | null;
+  }>;
   props: Array<{ x: number; y: number; type: string }>;
   anchors: Array<{ x: number; y: number; kind: string }>;
   gates: Array<{ x: number; y: number; width: number; facing: number }>;
+  propsUrl?: string | null;
 }
 
 export interface EngineSceneGrid {

@@ -1809,7 +1809,9 @@ async function handleApi(
 
   // 引擎场景的格子：导出时写的 tilemap.json，Godot 的 TileMapLayer 和这一页读的是同一份，
   // 所以页面上看到的就是引擎里跑的那块战场，不是另画一张示意图。
-  if (method === 'GET' && (pathname === '/api/scenes/engine' || pathname === '/api/scenes/engine/atlas')) {
+  if (method === 'GET' && (pathname === '/api/scenes/engine'
+    || pathname === '/api/scenes/engine/atlas'
+    || pathname === '/api/scenes/engine/file')) {
     const target = new URL(request.url ?? '/', 'http://local').searchParams.get('path') ?? '';
     if (!target || !safeProjectFile(root, target)) {
       json(response, 400, { error: 'path is required' });
@@ -1824,12 +1826,36 @@ async function handleApi(
       serveFile(request, response, grid.atlas, true);
       return;
     }
+    // 场景目录里的单个文件（art/<prefab>.png、props.png）。
+    // 只允许读**这个场景目录内部**的文件——页面不该有读全盘的能力。
+    if (pathname === '/api/scenes/engine/file') {
+      const file = new URL(request.url ?? '/', 'http://local').searchParams.get('file') ?? '';
+      const base = resolve(root, grid.dir);
+      const full = resolve(base, file);
+      if (!file || !(full === base || full.startsWith(`${base}${requireSeparator()}`))) {
+        json(response, 400, { error: 'file must stay inside the scene dir' });
+        return;
+      }
+      serveFile(request, response, full, true);
+      return;
+    }
+    const overlay = readEngineOverlay(root, target);
+    if (overlay) {
+      const sceneDir = resolve(root, grid.dir);
+      const url = (file: string): string =>
+        `/api/scenes/engine/file?path=${encodeURIComponent(target)}&file=${encodeURIComponent(file)}`;
+      for (const building of overlay.buildings) {
+        const art = join(sceneDir, 'art', `${building.prefab}.png`);
+        building.artUrl = existsSync(art) ? url(`art/${building.prefab}.png`) : null;
+      }
+      overlay.propsUrl = existsSync(join(sceneDir, 'props.png')) ? url('props.png') : null;
+    }
     json(response, 200, {
       path: target,
       dir: grid.dir,
       tilemap: grid.tilemap,
       // 建筑/道具不在瓦片层里：只画格子会让人以为场地是空的
-      overlay: readEngineOverlay(root, target),
+      overlay,
       atlasUrl: `/api/scenes/engine/atlas?path=${encodeURIComponent(target)}`,
     });
     return;
