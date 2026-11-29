@@ -229,3 +229,29 @@ describe('pick terrain', () => {
     expect(result.picks.terrain?.green?.[0].file).toBe('Tile_A2-1 (2).png');
   });
 });
+
+describe('resilience', () => {
+  it('skips a batch that keeps failing instead of aborting the run', async () => {
+    // 现场：`--key wall` 连着三次超时——某批响应超过 120s，异常抛穿整个流程，
+    // 前面挑好的 7 张表一个都没落盘。现在失败批次跳过并计数。
+    const png = new PNG({ width: 96, height: 96 });
+    png.data.fill(130);
+    let calls = 0;
+    const describer: ImageDescriber = {
+      name: 'always-throws',
+      async describe() {
+        calls += 1;
+        throw new Error('vision provider timed out after 120000ms');
+      },
+    };
+    const result = await pickTerrain({
+      sheets: [{ file: 'a.png', png }],
+      describer,
+      kitId: 'k',
+    });
+    expect(result.failedBatches).toBeGreaterThan(0);
+    expect(result.picks.terrain).toEqual({});
+    // 每批重试一次再放弃：不重试的话一次抖动就白跑
+    expect(calls).toBeGreaterThanOrEqual(2);
+  });
+});

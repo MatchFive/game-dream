@@ -138,7 +138,8 @@ describe('partial tile import', () => {
     // 而 `--key plaza` 只写回 plaza.png。表现是"换了个地板，墙没了"，且没有任何报错。
     const source = mkdtempSync(join(tmpdir(), 'gamedream partial src '));
     const art = mkdtempSync(join(tmpdir(), 'gamedream partial art '));
-    const sheet = new PNG({ width: 96, height: 96 });
+    // cell 是 [行, 列]：两个地形并排各占一格，所以图集要两格宽（192）
+    const sheet = new PNG({ width: 192, height: 96 });
     sheet.data.fill(150);
     writeFileSync(join(source, 'sheet.png'), PNG.sync.write(sheet));
 
@@ -147,7 +148,7 @@ describe('partial tile import', () => {
       kitId: 'sect-arena',
       terrain: {
         ground: [{ file: 'sheet.png', cell: [0, 0] as [number, number] }],
-        wall: [{ file: 'sheet.png', cell: [1, 0] as [number, number] }],
+        wall: [{ file: 'sheet.png', cell: [0, 1] as [number, number] }],
       },
     };
     importTiles({ source, artDir: art, picks: both, tileSize: 48 });
@@ -177,5 +178,31 @@ describe('picks merge', () => {
     // 换套件就整份换：不同 kit 的选取不能混在一起
     const swapped = mergePicks(base, { kitId: 'village-cn', cellSize: 96, terrain: { plaza: [plaza] } });
     expect(Object.keys(swapped.terrain ?? {})).toEqual(['plaza']);
+  });
+});
+
+describe('import guard', () => {
+  it('refuses to write a tile cropped from a shadow', () => {
+    // 现场：模型指着一块"大块石砖墙"，bestWindow 滑到阴影上，切出来亮度 4。
+    // 导入阶段就该拦住——不写文件，导出时退回色块。
+    const source = mkdtempSync(join(tmpdir(), 'gamedream import guard src '));
+    const art = mkdtempSync(join(tmpdir(), 'gamedream import guard art '));
+    const black = new PNG({ width: 96, height: 96 });
+    black.data.fill(4);
+    writeFileSync(join(source, 'black.png'), PNG.sync.write(black));
+
+    const result = importTiles({
+      source,
+      artDir: art,
+      picks: {
+        cellSize: 96,
+        kitId: 'sect-arena',
+        terrain: { wall: [{ file: 'black.png', cell: [0, 0] }] },
+      },
+      tileSize: 48,
+    });
+    expect(result.files).toHaveLength(0);
+    expect(result.skipped.map((item) => item.terrain)).toContain('wall');
+    expect(existsSync(join(art, 'sect-arena', 'tiles', 'wall.png'))).toBe(false);
   });
 });

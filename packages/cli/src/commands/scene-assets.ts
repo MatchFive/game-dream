@@ -147,6 +147,8 @@ export interface SceneAssetsTerrainResult {
   picks: TilePicks;
   chosen: Awaited<ReturnType<typeof pickTerrain>>['chosen'];
   imported: ReturnType<typeof importTiles>;
+  /** 模型批次失败数（重试后仍失败），>0 说明这次挑得不全 */
+  failedBatches: number;
 }
 
 /**
@@ -221,7 +223,14 @@ export async function sceneAssetsTerrainCommand(
     picks: picked.picks,
     tileSize: options.tileSize,
   });
-  return { picksFile, picks: picked.picks, chosen: picked.chosen, imported };
+  // 有批次失败就说出来：少了某个地形却不吭声，会被当成"这套素材本来就没有"
+  return {
+    picksFile,
+    picks: picked.picks,
+    chosen: picked.chosen,
+    imported,
+    failedBatches: picked.failedBatches,
+  };
 }
 
 export interface SceneAssetsFindOptions {

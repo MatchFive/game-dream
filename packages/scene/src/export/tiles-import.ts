@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { PROP_KINDS, TERRAINS, type Terrain, type PropKind } from './tiles.js';
+import { PROP_KINDS, TERRAINS, inspectTile, type Terrain, type PropKind } from './tiles.js';
 
 // ESM 里没有 require；pngjs 也没有类型，这里只用到同步读写
 const require = createRequire(import.meta.url);
@@ -53,6 +53,12 @@ export interface TileImportResult {
   files: string[];
   terrains: Terrain[];
   props: PropKind[];
+  /**
+   * 因为"裁出来不能用"而没写的候选（太暗 / 太透）。
+   * 不写文件是有意的：导出时这个地形会退回程序画的色块，
+   * 比塞一张黑图诚实，也比让人以为"这就是石墙"好。
+   */
+  skipped: Array<{ terrain: Terrain; file: string; reason: string }>;
 }
 
 const boxOf = (pick: TilePick, cellSize: number) => {
@@ -238,6 +244,7 @@ export function importTiles(options: {
   };
 
   const files: string[] = [];
+  const skipped: TileImportResult['skipped'] = [];
   const write = (sub: string, name: string, image: Png): void => {
     const dir = join(kitDir, sub);
     mkdirSync(dir, { recursive: true });
@@ -254,10 +261,18 @@ export function importTiles(options: {
     picks.forEach((pick, index) => {
       const png = load(pick.file);
       const cell = boxOf(pick, cellSize);
-      const box = pick.auto === false
-        ? cell
-        : bestWindow(png, cell, tileSize, pick.at ? { at: pick.at, radius: pick.radius } : undefined);
-      write('tiles', index === 0 ? `${terrain}.png` : `${terrain}-${index}.png`, resample(png, box, tileSize));
+      const options = pick.auto === false
+        ? [cell]
+        : [bestWindow(png, cell, tileSize, pick.at ? { at: pick.at, radius: pick.radius } : undefined), cell];
+      // 选完窗口要**验一下取出来的图**：bestWindow 找的是"接缝最不明显"的窗口，
+      // 它可能滑到一块阴影上——模型说是石墙，切出来亮度 4。验不过就换候选窗口，
+      // 全都不行就不写文件（导出时退回色块，比塞一张黑图诚实）。
+      const usable = options.find((box) => inspectTile(resample(png, box, tileSize)).ok);
+      if (!usable) {
+        skipped.push({ terrain, file: pick.file, reason: '裁出来的窗口不可用（太暗/太透）' });
+        return;
+      }
+      write('tiles', index === 0 ? `${terrain}.png` : `${terrain}-${index}.png`, resample(png, usable, tileSize));
     });
   }
 
@@ -269,5 +284,5 @@ export function importTiles(options: {
     write('props', `${kind}.png`, crop(load(pick.file), boxOf(pick, cellSize)));
   }
 
-  return { kitDir, files, terrains, props };
+  return { kitDir, files, terrains, props, skipped };
 }

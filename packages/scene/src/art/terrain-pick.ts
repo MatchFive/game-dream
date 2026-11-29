@@ -206,6 +206,12 @@ export interface TerrainPickResult {
   perSheet: Array<{ file: string; picks: TerrainPick[] }>;
   /** 被硬规则刷掉的候选（"看着像黑块/空白"），便于解释为什么某个地形缺失 */
   rejected: Partial<Record<Terrain, Array<{ file: string; cell: [number, number]; label: string; reason: string }>>>;
+  /**
+   * 重试后仍失败的批次（模型超时 / 返回非 JSON）。
+   * 以前一次超时会把整次导入打断——`--key wall` 反复卡在这里；
+   * 现在失败的批次跳过并计数，能挑到的照常落盘。
+   */
+  failedBatches: number;
 }
 
 /** 一次看多少个格子：48 格一口气判断会让模型把预算全花在思考上（正文为空）。 */
@@ -241,11 +247,31 @@ export interface PickTerrainOptions {
  * 逐格问人不可行、让人写死坐标又不可复现。所以交给模型按语义挑，
  * 我们只负责把"格子"换成"能平铺的 32×32 窗口"（格式知识，见 `cellWindow`）。
  */
+/**
+ * 一次模型调用失败不该毁掉整次挑图。
+ *
+ * 现场：`--key wall` 连着三次跑到超时——某一张表的某一批响应超过 120s，
+ * AgentError 直接抛穿整个流程，前面 7 张表挑好的东西一个都没落盘。
+ * 现在每批重试一次，仍失败就跳过并计数，交给调用方一并报出来。
+ */
+async function describeWithRetry<T>(run: () => Promise<T>, attempts = 2): Promise<T | null> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await run();
+    } catch {
+      // 超时 / 5xx / 空响应都在这里吞掉，重试或放弃
+    }
+  }
+  return null;
+}
+
 export async function pickTerrain(options: PickTerrainOptions): Promise<TerrainPickResult> {
   const cellSize = options.cellSize ?? 96;
   const tileSize = options.tileSize ?? 32;
   const wanted = options.terrains ?? TERRAINS;
   const perSheet: TerrainPickResult['perSheet'] = [];
+  /** 重试后仍失败的批次数：不再打断整次导入，但要能报出来 */
+  let failedBatches = 0;
   const candidates = new Map<Terrain, Array<{ file: string; cell: [number, number]; label: string; confidence: number }>>();
 
   const processSheet = async (sheet: { file: string; png: Png }): Promise<{ file: string; picks: TerrainPick[] }> => {
@@ -255,7 +281,7 @@ export async function pickTerrain(options: PickTerrainOptions): Promise<TerrainP
       const chunk = cells.slice(start, start + CELL_BATCH);
       // 拼版只画这一批，但编号沿用整张表的 index——模型看到几号就是几号
       const sheetPng = contactSheet(sheet.png, chunk, { cols: 8, cell: 132 });
-      const response = await options.describer.describe({
+      const response = await describeWithRetry(() => options.describer.describe({
         imageBase64: encodePngImage(sheetPng).toString('base64'),
         reference: options.reference ? encodePngImage(options.reference).toString('base64') : undefined,
         system: TERRAIN_SYSTEM_PROMPT,
@@ -271,7 +297,11 @@ export async function pickTerrain(options: PickTerrainOptions): Promise<TerrainP
             : '',
         ].filter(Boolean).join('\n'),
         maxTokens: 8000,
-      });
+      }));
+      if (response === null) {
+        failedBatches += 1;
+        continue;
+      }
       try {
         const open = response.indexOf('{');
         const close = response.lastIndexOf('}');
@@ -358,5 +388,5 @@ export async function pickTerrain(options: PickTerrainOptions): Promise<TerrainP
     picks.terrain![key] = [{ file: usable.file, cell: usable.cell, at: window.at, radius: window.radius }];
     chosen[key] = usable;
   }
-  return { picks, chosen, perSheet, rejected };
+  return { picks, chosen, perSheet, rejected, failedBatches };
 }
