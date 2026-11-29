@@ -667,6 +667,9 @@ expose it on a public interface.
   4. **finish 要逐条给验收证据**：需求里的每条验收标准都要在
      `finish {acceptance:[{item,evidence}]}` 里对上，缺项或证据为空直接拒绝。
 
+  5. **finish 前必须看过自己的 diff**：每次写文件前留快照，`review_diff` 给出
+     逐文件的 `+加 -删` 与改动样例；最后一次改动之后没有 `review_diff` 就拒绝收工。
+
 运行时的验收只认 `run_game`：它 `--headless --quit-after N` 跑一次，返回 exit code、
 去重排序后的 `GAMEDREAM_*` 标记和 stdout 尾部。以前的 agent 拿不到运行时输出，
 只能反复读日志猜"标记到底打没打出来"。

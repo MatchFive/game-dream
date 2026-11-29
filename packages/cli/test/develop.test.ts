@@ -41,11 +41,11 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 6,
+      maxSteps: 7,
     });
     expect(report.finished).toBe(true);
     // 剧本也走"先拆计划再动手"：todo_write → scaffold → verify → 勾掉 → finish
-    expect(report.actions).toEqual(['todo_write', 'scaffold', 'verify', 'todo_write', 'finish']);
+    expect(report.actions).toEqual(['todo_write', 'scaffold', 'verify', 'todo_write', 'review_diff', 'finish']);
     expect(report.plan.every((item) => item.status === 'done')).toBe(true);
     expect(report.verify.gates.G1.status).toBe('pass');
     expect(report.verify.gates.G2.status).toBe('pass');
@@ -67,7 +67,7 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 6,
+      maxSteps: 7,
       candidates: 2,
     });
     expect(report.candidates).toHaveLength(2);
@@ -91,7 +91,7 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 6,
+      maxSteps: 7,
       eventsFile,
       approvalDir,
       runId: 'events-test',
@@ -367,6 +367,56 @@ describe('development case', () => {
     expect(output).toContain('GAMEDREAM_SURVIVOR_SPAWN');
   }, 30_000);
 
+  it('will not finish with an unreviewed diff', async () => {
+    const outDir = join(makeTempDir('gamedream review '), 'survivor-demo');
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'review-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        const steps = [
+          { name: 'todo_write', args: { items: [{ title: '写一行', status: 'active' }] } },
+          { name: 'write_file', args: { path: 'notes.txt', content: 'hello\nworld\n' } },
+          { name: 'finish', args: { summary: 'done', acceptance: [] } },
+          { name: 'review_diff', args: {} },
+          { name: 'finish', args: { summary: 'done', acceptance: [] } },
+        ];
+        const step = steps[Math.min(turn, steps.length - 1)]!;
+        turn += 1;
+        return {
+          content: '',
+          toolCalls: [{ id: `call_${turn}`, name: step.name, arguments: JSON.stringify(step.args) }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    await developCommand({
+      prompt: '写一行东西',
+      outDir,
+      skillsDir: join(root, 'skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: {},
+      maxSteps: 5,
+      allowMissingEngine: true,
+    });
+    const results = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; tool?: string; ok?: boolean; content?: string })
+      .filter((event) => event.type === 'tool/result');
+    const finishes = results.filter((event) => event.tool === 'finish');
+    expect(finishes[0]?.ok).toBe(false);
+    expect(finishes[0]?.content ?? '').toContain('not been reviewed');
+    const review = results.find((event) => event.tool === 'review_diff');
+    expect(review?.ok).toBe(true);
+    expect(review?.content ?? '').toContain('notes.txt');
+    expect(finishes[1]?.ok).toBe(true);
+  }, 30_000);
+
   it('stops a development run when the token budget is exceeded', async () => {
     const developmentCase = loadDevelopmentCase(
       join(root, 'cases/development/survivor-demo.json'),
@@ -395,7 +445,7 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 6,
+      maxSteps: 7,
       maxTokens: 1,
       eventsFile,
     });
@@ -440,7 +490,7 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 6,
+      maxSteps: 7,
       maxCostUsd: 0.01,
       pricing: {
         known: true,

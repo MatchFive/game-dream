@@ -184,6 +184,7 @@ const SCRIPTED_ACTIONS = [
       ],
     },
   }),
+  JSON.stringify({ tool: 'review_diff', args: {} }),
   JSON.stringify({ tool: 'finish', args: { summary: 'demo generated and verified' } }),
 ];
 
@@ -254,6 +255,51 @@ function inside(root: string, relative: string): string {
     throw new Error(`path escapes project: ${relative}`);
   }
   return target;
+}
+
+interface EditSnapshot {
+  path: string;
+  before: string;
+  after: string;
+}
+
+/**
+ * 自评用的 diff：按行做多重集合差，给出"加了哪几行、删了哪几行"的预览。
+ *
+ * 不做真正的 LCS：一个 1900 行的脚本做 O(n*m) 会把 runner 卡住，而自评要的是
+ * "你是不是真的看过自己改了什么"，不是可提交的 patch。
+ */
+function renderSelfReview(
+  entries: EditSnapshot[],
+  bulk: Array<{ tool: string; count: number }>,
+): string {
+  const lines: string[] = [];
+  for (const entry of entries) {
+    const beforeLines = entry.before ? entry.before.split('\n') : [];
+    const afterLines = entry.after ? entry.after.split('\n') : [];
+    const beforeCount = new Map<string, number>();
+    for (const line of beforeLines) beforeCount.set(line, (beforeCount.get(line) ?? 0) + 1);
+    const afterCount = new Map<string, number>();
+    for (const line of afterLines) afterCount.set(line, (afterCount.get(line) ?? 0) + 1);
+    const added: string[] = [];
+    for (const line of afterLines) {
+      const left = beforeCount.get(line) ?? 0;
+      if (left > 0) beforeCount.set(line, left - 1);
+      else added.push(line);
+    }
+    const removed: string[] = [];
+    for (const line of beforeLines) {
+      const left = afterCount.get(line) ?? 0;
+      if (left > 0) afterCount.set(line, left - 1);
+      else removed.push(line);
+    }
+    lines.push(`${entry.path}  +${added.length} -${removed.length}`);
+    for (const line of removed.slice(0, 4)) lines.push(`  - ${line.trim().slice(0, 120)}`);
+    for (const line of added.slice(0, 10)) lines.push(`  + ${line.trim().slice(0, 120)}`);
+    if (added.length > 10 || removed.length > 4) lines.push('  … (truncated)');
+  }
+  for (const item of bulk) lines.push(`${item.tool}  ${item.count} 次（批量生成，未逐行比对）`);
+  return lines.slice(0, 120).join('\n');
 }
 
 async function checkGdScript(
@@ -753,6 +799,16 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'review_diff',
+    description:
+      'Show what this run actually changed: per file, added/removed line counts and a sample of the changed lines, '
+      + 'plus bulk steps (scaffold/compose). Call it after your last edit and before finish — you cannot finish '
+      + 'with an unreviewed diff.',
+    async run() {
+      return { ok: true, output: 'review_diff is handled by the runtime' };
+    },
+  },
+  {
     name: 'run_game',
     description:
       'Run the project headless for N frames and return what it printed: exit code, every GAMEDREAM_* marker, '
@@ -892,6 +948,7 @@ function systemPrompt(
     'Call finish only when verification passes AND every acceptance item in the request is met.',
     'finish takes {"summary","acceptance":[{"item","evidence"}]}: one entry per acceptance item, evidence names the file/marker/gate that proves it. It is rejected otherwise.',
     'Prove runtime acceptance with run_game (it returns the printed GAMEDREAM_* markers). Do not read log files to guess what the game printed.',
+    'Before finish, call review_diff and read what you actually changed; finish is rejected while the diff is unreviewed.',
     '',
     'Selected skill:',
     skillText,
@@ -1230,6 +1287,13 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
    * 才是真的换动作，反复重试只是把预算烧在同一个错误上。
    */
   const repair = { failures: new Map<string, number>(), needReplan: false };
+  // 自评：记录这次运行改了哪些文件（改之前的快照 + 改之后的内容），finish 前必须 review 一次
+  const edits = new Map<string, EditSnapshot>();
+  const bulkSteps = new Map<string, number>();
+  let callSeq = 0;
+  let lastMutationSeq = -1;
+  let lastReviewSeq = -1;
+  let lastMutationTool = '';
   // todo_write 是插件提供的工具，不经过下面那层包装，所以用"计划签名变化"判断它是否被改过
   let planSignature = '';
   const currentPlanSignature = (): string =>
@@ -1272,6 +1336,23 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
         repair.failures.clear();
       }
       emitEvent({ type: 'tool/start', tool: tool.name, args });
+      callSeq += 1;
+      const seq = callSeq;
+      if (tool.name === 'review_diff') {
+        const output = renderSelfReview(
+          [...edits.values()],
+          [...bulkSteps.entries()].map(([name, count]) => ({ tool: name, count })),
+        ) || '(no file changes tracked in this run)';
+        lastReviewSeq = seq;
+        emitEvent({
+          type: 'tool/end',
+          tool: tool.name,
+          ok: true,
+          output,
+          durationMs: Date.now() - started,
+        });
+        return { ok: true, output };
+      }
       const denied = readOnlyDenied(toolContext, tool.name)
         ?? planFirstDenied(tool.name)
         ?? replanDenied(tool.name);
@@ -1298,6 +1379,19 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
         return { ok: false, output };
       }
       if (tool.name === 'finish') {
+        if (lastMutationSeq >= 0 && lastReviewSeq < lastMutationSeq) {
+          const output =
+            `finish rejected: the diff has not been reviewed since your last change (${lastMutationTool}). `
+            + 'Call review_diff, read what you actually changed, then finish.';
+          emitEvent({
+            type: 'tool/end',
+            tool: tool.name,
+            ok: false,
+            output,
+            durationMs: Date.now() - started,
+          });
+          return { ok: false, output };
+        }
         const problem = checkFinishAcceptance(args, options.acceptance);
         if (problem) {
           emitEvent({
@@ -1310,8 +1404,42 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
           return { ok: false, output: problem };
         }
       }
+      // 改之前先留快照，review_diff 才能算出加了/删了哪些行
+      let snapshotPath = '';
+      if (MUTATING_TOOLS.has(tool.name) && typeof args.path === 'string') {
+        try {
+          const abs = inside(toolContext.outDir, args.path);
+          snapshotPath = abs;
+          if (!edits.has(abs)) {
+            const current = existsSync(abs) ? readFileSync(abs, 'utf8') : '';
+            edits.set(abs, {
+              path: relative(toolContext.outDir, abs).split(sep).join('/'),
+              before: current,
+              after: current,
+            });
+          }
+        } catch {
+          // 路径非法/越界交给工具自己报错
+        }
+      }
       try {
         const result = await tool.run(args, toolContext);
+        if (result.ok && MUTATING_TOOLS.has(tool.name)) {
+          lastMutationSeq = seq;
+          lastMutationTool = tool.name;
+          if (tool.name === 'scaffold' || tool.name === 'compose') {
+            bulkSteps.set(tool.name, (bulkSteps.get(tool.name) ?? 0) + 1);
+          } else if (snapshotPath) {
+            const entry = edits.get(snapshotPath);
+            if (entry) {
+              try {
+                entry.after = readFileSync(snapshotPath, 'utf8');
+              } catch {
+                // 文件被删了就保留旧内容，review 里会显示为删除
+              }
+            }
+          }
+        }
         // 连续失败两次就不再让它原样重试；todo_write 成功即视为"换过做法"，闸门复位。
         if (tool.name === 'todo_write' && result.ok) {
           repair.needReplan = false;
