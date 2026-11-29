@@ -338,3 +338,9 @@ export interface ProjectActivity {
   run?: ActivityRun;
   markers: string[];
 }
+
+export interface GameShotMeta {
+  available: boolean;
+  at?: string;
+  bytes?: number;
+}

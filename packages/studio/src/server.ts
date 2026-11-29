@@ -52,6 +52,7 @@ import { findAsset, loadCanvas, loadProject, mimeForFile, renameAsset, saveCanva
 import { ComfyAudioRunner, ComfyWorkflowRunner } from './comfyui.js';
 import { WorkflowRegistry } from './workflows.js';
 import { generateSfx } from './sfx.js';
+import { runScreenshot } from '@gamedream/godot';
 import { detectEngine, writeEngineMarker } from './project.js';
 import { artDir, buildScene, ensureArtwork, exportScene, listScenes, loadScene, reviewScene, resolveKit } from './scenes.js';
 import { exportBadcase, sceneInsights } from './insights.js';
@@ -1227,6 +1228,71 @@ async function handleApi(
   const audioRunner = runtime.getAudioRunner();
   const comfyui = runtime.getComfyui();
   const studioEnvironment = runtime.getEnv();
+
+  if (method === 'POST' && pathname === '/api/game/shot') {
+    // 产物看得见：跑一次游戏并截一帧，落到 <root>/game/screenshots/screenshot.png。
+    // 这是产品本来就有的截图能力（verify 的 G6 用它），只是 Studio 之前没露出来。
+    const godot = detectGodotPlaytest(studioEnvironment);
+    if (!godot.available) {
+      json(response, 503, { error: 'Godot 4.4+ not found. Set GODOT_BIN in settings.' });
+      return;
+    }
+    const version = String(godot.version ?? '4.0').split('.');
+    const installation = {
+      bin: godot.bin,
+      version: String(godot.version ?? '4.0'),
+      major: Number(version[0]) || 4,
+      minor: Number(version[1]) || 0,
+    };
+    const outPath = join(root, 'game', 'screenshots', 'screenshot.png');
+    try {
+      const shot = await runScreenshot(root, installation, { outPath });
+      if (!shot.imagePath) {
+        json(response, 200, {
+          ok: false,
+          error: (shot.stderr || shot.stdout || 'screenshot failed').slice(0, 600),
+        });
+        return;
+      }
+      json(response, 200, {
+        ok: true,
+        at: new Date().toISOString(),
+        bytes: statSync(shot.imagePath).size,
+        metrics: shot.metrics,
+      });
+    } catch (error) {
+      json(response, 500, { error: (error as Error).message });
+    }
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/game/shot/meta') {
+    const file = join(root, 'game', 'screenshots', 'screenshot.png');
+    if (!existsSync(file)) {
+      json(response, 200, { available: false });
+      return;
+    }
+    const info = statSync(file);
+    json(response, 200, { available: true, at: info.mtime.toISOString(), bytes: info.size });
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/game/shot') {
+    const file = join(root, 'game', 'screenshots', 'screenshot.png');
+    if (!existsSync(file)) {
+      json(response, 200, { available: false });
+      return;
+    }
+    const info = statSync(file);
+    response.writeHead(200, {
+      'content-type': 'image/png',
+      'content-length': info.size,
+      'cache-control': 'no-store',
+      'x-shot-at': info.mtime.toISOString(),
+    });
+    createReadStream(file).pipe(response);
+    return;
+  }
 
   if (method === 'GET' && pathname === '/api/playtest/capabilities') {
     const engine = detectEngine(root);

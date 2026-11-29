@@ -138,6 +138,13 @@ export function MissionPage() {
     refetchInterval: 4000,
   });
   const activity = activityQuery.data;
+  // 产物：游戏自己的一帧截图。没有场景的工程（用 request run 做的）靠它显示"东西是什么样"
+  const shotMeta = useQuery({
+    queryKey: ['studio', 'shot'],
+    queryFn: api.gameShotMeta,
+    refetchInterval: 15_000,
+  });
+  const shotAvailable = Boolean(shotMeta.data?.available);
   const requests = requestsQuery.data?.requests ?? [];
   const [requestId, setRequestId] = useState<string>();
   const [draft, setDraft] = useState('');
@@ -159,6 +166,23 @@ export function MissionPage() {
   });
   const scene = sceneQuery.data?.scene;
   const showScene = source === 'scene' && Boolean(scene);
+
+  async function captureShot() {
+    setBusy(true);
+    try {
+      const result = await api.captureGameShot();
+      if (result.ok) {
+        await shotMeta.refetch();
+        toast.push(t('studio.shotDone'));
+      } else {
+        toast.push(result.error ?? t('studio.shotFailed'), 'error');
+      }
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function runVerify(visual = false) {
     setBusy(true);
@@ -378,6 +402,15 @@ export function MissionPage() {
               <button
                 className="icon-btn"
                 type="button"
+                title={t('studio.captureShot')}
+                disabled={busy}
+                onClick={() => void captureShot()}
+              >
+                <Icon name="image" />
+              </button>
+              <button
+                className="icon-btn"
+                type="button"
                 title={t('studio.visualReview')}
                 disabled={busy}
                 onClick={() => void runVerify(true)}
@@ -433,14 +466,24 @@ export function MissionPage() {
               </div>
             ) : source === 'build' && screenshot ? (
               <img src={screenshot} alt={t('studio.screenshot')} />
+            ) : shotAvailable && shotMeta.data?.at ? (
+              <img
+                src={`/api/game/shot?t=${encodeURIComponent(shotMeta.data.at)}`}
+                alt={t('studio.shotAlt')}
+              />
             ) : (
               <div className="preview-empty">
                 <div>
                   <strong>{t('studio.noScreenshot')}</strong>
                   <span>{t('studio.noScreenshotHint')}</span>
-                  <a className="button secondary empty-cta" href="/scenes">
-                    {t('studio.scenes')}
-                  </a>
+                  <button
+                    className="button primary empty-cta"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void captureShot()}
+                  >
+                    {t('studio.captureShot')}
+                  </button>
                 </div>
               </div>
             )}

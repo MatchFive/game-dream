@@ -15,7 +15,8 @@
     "@gamedream/core": "workspace:*",
     "@gamedream/agent": "workspace:*",
     "pngjs": "^7.0.0",
-    "@gamedream/scene": "workspace:*"
+    "@gamedream/scene": "workspace:*",
+    "@gamedream/godot": "workspace:*"
   },
   "devDependencies": {
     "@types/pngjs": "^6.0.5"

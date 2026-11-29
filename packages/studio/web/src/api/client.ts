@@ -12,6 +12,7 @@ import type {
   PolicyPayload,
   PolicyRule,
   ProjectSnapshot,
+  GameShotMeta,
   ProjectActivity,
   ProjectsPayload,
   RequestRecord,
@@ -123,6 +124,9 @@ export const api = {
       '/api/workflows',
     ),
   activity: () => request<ProjectActivity>('/api/activity'),
+  gameShotMeta: () => request<GameShotMeta>('/api/game/shot/meta'),
+  captureGameShot: () =>
+    post<{ ok: boolean; at?: string; bytes?: number; error?: string }>('/api/game/shot', {}),
   requests: () => request<{ requests: RequestSummary[] }>('/api/requests'),
   createRequest: (body: { title?: string; prompt: string; engine?: string }) =>
     post<{ request: RequestRecord; stats: RequestStats }>('/api/requests', body),
