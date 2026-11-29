@@ -385,7 +385,16 @@ export async function pickTerrain(options: PickTerrainOptions): Promise<TerrainP
     });
     if (!usable) continue;
     const window = cellWindow(usable.file, cellSize, tileSize);
-    picks.terrain![key] = [{ file: usable.file, cell: usable.cell, at: window.at, radius: window.radius }];
+    picks.terrain![key] = [{
+      file: usable.file,
+      cell: usable.cell,
+      at: window.at,
+      radius: window.radius,
+      // 记下模型的原话：verify 要用它判断语义，只看亮度和尺寸查不出"灰石头当水面"
+      label: usable.label,
+      confidence: usable.confidence,
+      harmony: usable.harmony,
+    }];
     chosen[key] = usable;
   }
   return { picks, chosen, perSheet, rejected, failedBatches };

@@ -90,6 +90,13 @@ export {
   type PropArtPick,
 } from './art/index-db.js';
 export {
+  inspectKitArt,
+  formatArtReport,
+  readPrefabPicks,
+  type ArtCheck,
+  type ArtReport,
+} from './art/verify.js';
+export {
   pickTerrain,
   sliceCells,
   cellWindow,

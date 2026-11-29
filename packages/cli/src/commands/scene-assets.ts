@@ -22,7 +22,7 @@ import {
   type IndexedSprite,
   type SpriteLabel,
 } from '@gamedream/scene';
-import { findBuiltinKit, PROP_KINDS } from '@gamedream/scene';
+import { findBuiltinKit, formatArtReport, inspectKitArt, PROP_KINDS, readPrefabPicks } from '@gamedream/scene';
 
 /** 有 workspace 时把 Studio 设置里的模型配置合进 env（设置优先）。 */
 async function withStudioEnv(
@@ -264,6 +264,8 @@ export function sceneAssetsApplyCommand(options: SceneAssetsApplyOptions): {
   picks: ReturnType<typeof pickPrefabArt>;
   files: string[];
   missing: string[];
+  /** 选取表落盘位置（可复现、供 verify 读取） */
+  picksFile: string;
 } {
   const indexPath = resolve(options.indexPath);
   if (!existsSync(indexPath)) throw new Error(`art index not found: ${indexPath}`);
@@ -298,10 +300,54 @@ export function sceneAssetsApplyCommand(options: SceneAssetsApplyOptions): {
   });
   const picked = new Set(picks.map((pick) => pick.prefab));
   const missing = prefabIds.filter((id) => !picked.has(id));
-  return { picks, files, missing };
+  // 记下"谁用了哪张精灵"：和 terrain-picks 同一个理由——要能复现、能事后核对，
+  // `scene assets verify` 也靠它把模型的说法摆出来。
+  const picksFile = join(dirname(resolve(options.artDir)), 'prefab-picks.json');
+  mkdirSync(dirname(picksFile), { recursive: true });
+  writeFileSync(picksFile, `${JSON.stringify({
+    kitId: options.kitId,
+    picks: picks.map((pick) => ({ prefab: pick.prefab, sprite: pick.sprite.id, label: pick.sprite.label })),
+  }, null, 2)}\n`, 'utf8');
+  return { picks, files, missing, picksFile };
 }
 
 /** 索引的文本摘要：CLI 打印用，也可直接贴进 issue。 */
+export interface SceneAssetsVerifyOptions {
+  artDir: string;
+  kitId: string;
+  /** 地形选取表，默认 `<artDir>/../terrain-picks.json` */
+  picksFile?: string;
+  /** prefab 选取表，默认 `<artDir>/../prefab-picks.json` */
+  prefabPicksFile?: string;
+}
+
+/**
+ * 素材体检：这套 kit 现在到底在用什么图，哪里可能"意思不对"。
+ *
+ * 不调模型，只读本地文件 + 选取表。存在的理由：亮度/尺寸/透明度都能被闸门挡掉，
+ * 但"灰石头当水面"挡不住——只能把"选了哪张、模型当时怎么说的"摆给人看。
+ */
+export function sceneAssetsVerifyCommand(options: SceneAssetsVerifyOptions): {
+  report: ReturnType<typeof inspectKitArt>;
+  lines: string[];
+} {
+  const kit = findBuiltinKit(options.kitId);
+  if (!kit) throw new Error(`unknown kit: ${options.kitId}`);
+  const artDir = resolve(options.artDir);
+  const picksFile = resolve(options.picksFile ?? join(dirname(artDir), 'terrain-picks.json'));
+  const prefabPicksFile = resolve(options.prefabPicksFile ?? join(dirname(artDir), 'prefab-picks.json'));
+  const picks = existsSync(picksFile)
+    ? (JSON.parse(readFileSync(picksFile, 'utf8')) as TilePicks)
+    : undefined;
+  const report = inspectKitArt({
+    artDir,
+    kit,
+    picks: picks?.kitId === kit.id ? picks : undefined,
+    prefabPicks: readPrefabPicks(prefabPicksFile),
+  });
+  return { report, lines: formatArtReport(report, kit.id) };
+}
+
 export interface SceneAssetsPropsOptions {
   indexPath: string;
   source: string;

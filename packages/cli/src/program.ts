@@ -14,6 +14,7 @@ import { sceneBuildCommand, sceneDatasetCommand, sceneTilesImportCommand } from 
 import {
   sceneAssetsApplyCommand,
   sceneAssetsPropsCommand,
+  sceneAssetsVerifyCommand,
   sceneAssetsFindCommand,
   sceneAssetsIndexCommand,
   sceneAssetsTerrainCommand,
@@ -1781,6 +1782,40 @@ export function createProgram(): Command {
           printLine(`no artwork for: ${result.missing.join(', ')}`);
         }
         for (const file of result.files) printLine(`  ${file}`);
+      } catch (error) {
+        const formatted = formatCliError(error);
+        printLine(formatted.message);
+        process.exitCode = formatted.exitCode;
+      }
+    });
+
+  assetsCommand
+    .command('verify')
+    .description('Report which artwork each terrain and prefab is actually using')
+    .requiredOption('--out <dir>', 'art dir, usually <project>/.gamedream/studio/art')
+    .requiredOption('--kit <id>', 'kit to inspect')
+    .option('--picks <file>', 'terrain picks (default: <art dir>/../terrain-picks.json)')
+    .option('--prefab-picks <file>', 'prefab picks (default: <art dir>/../prefab-picks.json)')
+    .option('--json', 'print JSON')
+    .action((options: {
+      out: string;
+      kit: string;
+      picks?: string;
+      prefabPicks?: string;
+      json?: boolean;
+    }) => {
+      try {
+        const result = sceneAssetsVerifyCommand({
+          artDir: options.out,
+          kitId: options.kit,
+          picksFile: options.picks,
+          prefabPicksFile: options.prefabPicks,
+        });
+        if (options.json) {
+          printJson(result.report);
+          return;
+        }
+        for (const line of result.lines) printLine(line);
       } catch (error) {
         const formatted = formatCliError(error);
         printLine(formatted.message);

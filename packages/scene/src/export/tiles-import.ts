@@ -46,6 +46,14 @@ export interface TilePick {
   radius?: number;
   /** false = 整格缩放到 tileSize，不做无缝搜索 */
   auto?: boolean;
+  /**
+   * 模型当时怎么说的（"青灰长砖铺地"、置信度）。存进选取表是为了事后可读：
+   * `scene assets verify` 靠它判断"这块瓦片的意思对不对"，而不是只看亮度。
+   */
+  label?: string;
+  confidence?: number;
+  /** 和这套 kit 建筑立绘的色调协调度 0..1 */
+  harmony?: number;
 }
 
 export interface TileImportResult {
