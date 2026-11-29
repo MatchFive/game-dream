@@ -1427,7 +1427,7 @@ export function createProgram(): Command {
     .command('build')
     .option('--prompt <text>', 'describe the settlement; the model writes the spec')
     .option('--spec <file>', 'build from a SceneSpec JSON instead of the model')
-    .option('--kit <path>', 'kit JSON or builtin kit id (default: the spec kitId, else village-euro)')
+    .option('--kit <path>', 'kit JSON or builtin kit id (default: picked from the prompt, else village-euro)')
     .option('--out <dir>', 'standalone output directory (a self-contained engine project)')
     .option('--project <dir>', 'build into a game project: lands in <project>/game/scenes/<id>/')
     .option('--id <name>', 'scene folder name (default: the spec id, with a suffix if taken)')

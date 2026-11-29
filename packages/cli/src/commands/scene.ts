@@ -7,6 +7,7 @@ import {
   buildSceneWithTrace,
   exportGodotScene,
   findBuiltinKit,
+  pickKitForPrompt,
   importTiles,
   loadKit,
   parseSceneSpec,
@@ -102,12 +103,14 @@ async function sceneBuildIntoProject(options: SceneBuildOptions): Promise<SceneB
   // 建到项目里这段以前把 id 直接当路径传给 buildScene，于是 `--kit sect-arena`
   // 报 ENOENT 去找 `F:\<cwd>\sect-arena`——和 `--out` 那条路的行为不一致。
   const kitIsBuiltin = Boolean(options.kitPath && findBuiltinKit(options.kitPath));
+  // 没给 --kit 时按描述挑：套件要在跑模型之前定下来（提示词里要带 prefab 列表）
+  const autoKit = !options.kitPath && options.prompt ? pickKitForPrompt(options.prompt) : undefined;
 
   const outcome = await buildScene(root, {
     spec,
     prompt: options.prompt,
-    kitPath: kitIsBuiltin ? undefined : options.kitPath,
-    kitId: kitIsBuiltin ? options.kitPath : undefined,
+    kitPath: kitIsBuiltin || autoKit ? undefined : options.kitPath,
+    kitId: kitIsBuiltin ? options.kitPath : autoKit?.id,
     seed: options.seed,
     attempts: options.attempts,
     traceFile: options.traceFile,
@@ -255,7 +258,10 @@ export async function sceneBuildCommand(options: SceneBuildOptions): Promise<Sce
   } else {
     if (!options.prompt?.trim()) throw new Error('either --prompt or --spec is required');
     // 走模型时套件必须现在定下来：提示词里要告诉模型 kit 的 prefab 列表
-    const kit = resolveKit(options.kitPath);
+    // 没给 --kit 就按描述挑（演武场不该拿村落套件）；挑不到再用默认
+    const kit = options.kitPath
+      ? resolveKit(options.kitPath)
+      : pickKitForPrompt(options.prompt) ?? resolveKit(undefined);
     const env = options.env ?? process.env;
     const provider = options.providerImpl ?? createProvider({
       kind: options.provider ?? 'auto',

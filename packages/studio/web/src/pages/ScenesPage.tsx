@@ -20,6 +20,9 @@ export function ScenesPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [prompt, setPrompt] = useState('');
+  // 套件决定地形配色和"能用哪些 prefab"——也就决定这块地是村落还是演武场。
+  // auto = 按描述挑关键词，挑不到用默认。
+  const [kitId, setKitId] = useState('auto');
   const [selectedId, setSelectedId] = useState<string>();
   // 引擎场景（工程自己的 .tscn）和求解器场景是两种东西：选中哪个决定画哪种
   const [enginePath, setEnginePath] = useState<string>();
@@ -37,6 +40,7 @@ export function ScenesPage() {
     : undefined;
 
   const scenes = useQuery({ queryKey: ['studio', 'scenes'], queryFn: api.scenes });
+  const kits = useQuery({ queryKey: ['studio', 'scene-kits'], queryFn: api.sceneKits });
   const scene = useQuery({
     queryKey: ['studio', 'scene', selectedId],
     queryFn: () => api.scene(selectedId as string),
@@ -73,6 +77,7 @@ export function ScenesPage() {
     try {
       const result = await api.buildScene({
         prompt: prompt.trim(),
+        kitId: kitId === 'auto' ? undefined : kitId,
         requestId: activeRequest?.id,
       });
       await queryClient.invalidateQueries({ queryKey: ['studio', 'scenes'] });
@@ -116,6 +121,20 @@ export function ScenesPage() {
 
   const actions = (
     <div className="scene-build">
+      <select
+        className="scene-kit"
+        value={kitId}
+        aria-label={t('scenes.kit')}
+        title={t('scenes.kitHint')}
+        onChange={(event) => setKitId(event.target.value)}
+      >
+        <option value="auto">{t('scenes.kitAuto')}</option>
+        {(kits.data?.kits ?? []).map((kit) => (
+          <option key={kit.id} value={kit.id}>
+            {kit.name} · {kit.prefabs}
+          </option>
+        ))}
+      </select>
       <input
         value={prompt}
         placeholder={t('scenes.promptPlaceholder')}

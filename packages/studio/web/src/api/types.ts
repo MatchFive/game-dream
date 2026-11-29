@@ -205,6 +205,14 @@ export interface SceneReview {
   at: string;
 }
 
+/** 场景套件：决定地形配色与可用的 prefab（也决定"这是村落还是演武场"） */
+export interface SceneKit {
+  id: string;
+  name: string;
+  style: string;
+  prefabs: number;
+}
+
 export interface SceneSummary {
   id: string;
   name: string;

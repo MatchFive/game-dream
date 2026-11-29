@@ -56,6 +56,7 @@ import { runScreenshot } from '@gamedream/godot';
 import { detectEngine, writeEngineMarker } from './project.js';
 import {
   artDir,
+  autoKitId,
   buildScene,
   ensureArtwork,
   exportScene,
@@ -65,6 +66,7 @@ import {
   readEngineOverlay,
   readEngineTilemap,
   reviewScene,
+  sceneKits,
   resolveKit,
 } from './scenes.js';
 import { exportBadcase, sceneInsights } from './insights.js';
@@ -1833,6 +1835,11 @@ async function handleApi(
     return;
   }
 
+  if (method === 'GET' && pathname === '/api/scenes/kits') {
+    json(response, 200, { kits: sceneKits() });
+    return;
+  }
+
   if (method === 'GET' && pathname === '/api/scenes') {
     // 两类场景一起给：SceneSpec 场景是求解器产物；engineScenes 是工程自己的 .tscn。
     // 用 request run 做出来的游戏只有后者，页面上不能因此是空的。
@@ -1932,10 +1939,15 @@ async function handleApi(
         requestId?: unknown;
       };
       const requestId = typeof body.requestId === 'string' ? body.requestId : '';
+      // 没选套件（或选了 auto）时按描述挑：不这么做的后果是在 Studio 里写"演武场"，
+      // 出来的却是欧式村落——套件决定提示词里的 prefab 列表，模型没有别的选择。
+      const prompt = typeof body.prompt === 'string' ? body.prompt : undefined;
+      const requestedKit = typeof body.kitId === 'string' ? body.kitId : undefined;
+      const kitId = requestedKit && requestedKit !== 'auto' ? requestedKit : autoKitId(prompt);
       const outcome = await buildScene(root, {
         spec: body.spec,
-        prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
-        kitId: typeof body.kitId === 'string' ? body.kitId : undefined,
+        prompt,
+        kitId,
         seed: typeof body.seed === 'number' ? body.seed : undefined,
         attempts: typeof body.attempts === 'number' ? body.attempts : undefined,
         env: studioEnvironment,

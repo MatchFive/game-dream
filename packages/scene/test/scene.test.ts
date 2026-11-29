@@ -10,8 +10,10 @@ import {
   villageEuroKit,
   sectArenaKit,
   builtinKits,
+  defaultKitForKind,
   findBuiltinKit,
   kitSchema,
+  pickKitForPrompt,
   writeKitArtwork,
   buildScene,
   buildSceneWithTrace,
@@ -1156,5 +1158,22 @@ describe('arena layouts', () => {
     expect(validation.metrics.entranceCoverage).toBe(1);
     // 空地要占大头：演武场不是街区，建筑不能超过三分之一
     expect(validation.metrics.density).toBeLessThan(0.33);
+  });
+});
+
+describe('kit picking', () => {
+  it('reads the prompt, not the language', () => {
+    // 套件要在跑模型之前定下来，所以只能是关键词；关键是别把"演武场"配成村落
+    expect(pickKitForPrompt('宗门后山的演武场，中间一块石台')?.id).toBe('sect-arena');
+    expect(pickKitForPrompt('a sparring ring inside the sect')?.id).toBe('sect-arena');
+    expect(pickKitForPrompt('江南水乡的青瓦客栈')?.id).toBe('village-cn');
+    // 认不出来就返回 undefined，交回默认套件——不要瞎猜
+    expect(pickKitForPrompt('一个靠河的村子')).toBeUndefined();
+    expect(pickKitForPrompt('')).toBeUndefined();
+  });
+
+  it('pairs an arena with a kit that has a platform', () => {
+    expect(defaultKitForKind('arena').id).toBe('sect-arena');
+    expect(defaultKitForKind('village').id).toBe('village-euro');
   });
 });

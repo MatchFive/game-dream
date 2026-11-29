@@ -4,6 +4,7 @@ import type {
   LibraryResponse,
   LibrarySprite,
   SceneInsights,
+  SceneKit,
   SceneSummary,
   StoredScene,
   AgentSnapshots,
@@ -153,6 +154,8 @@ export const api = {
       engine?: string;
     }>('/api/scenes'),
   sceneInsights: () => request<{ insights: SceneInsights }>('/api/scenes/insights'),
+  /** 可选的场景套件（下拉用）：套件决定地形配色和能用哪些 prefab */
+  sceneKits: () => request<{ kits: SceneKit[] }>('/api/scenes/kits'),
   /** 引擎场景的格子（导出时写的 tilemap.json），页面据此画出引擎里那块地面 */
   engineScene: (path: string) =>
     request<EngineSceneGrid>(`/api/scenes/engine?path=${encodeURIComponent(path)}`),

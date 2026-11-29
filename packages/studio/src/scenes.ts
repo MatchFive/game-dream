@@ -13,10 +13,12 @@ import { loadStudioSettings, studioEnv } from './settings.js';
 import {
   appendTrace,
   buildSceneWithTrace,
+  builtinKits,
   exportGodotScene,
   findBuiltinKit,
   loadKit,
   parseSceneSpec,
+  pickKitForPrompt,
   renderSceneSvg,
   runSceneAgent,
   writeKitArtwork,
@@ -212,6 +214,27 @@ export function resolveKit(input: BuildSceneInput): Kit {
     return builtin;
   }
   return villageEuroKit;
+}
+
+/** 页面上的套件下拉：id / 名字 / 几个 prefab，够人做选择了。 */
+export function sceneKits(): Array<{ id: string; name: string; style: string; prefabs: number }> {
+  return builtinKits.map((kit) => ({
+    id: kit.id,
+    name: kit.name,
+    style: kit.style,
+    prefabs: kit.prefabs.length,
+  }));
+}
+
+/**
+ * 没选套件时按描述挑一个。
+ *
+ * 套件必须在跑模型之前定下来（提示词里要带 prefab 列表），所以这一步只能是关键词；
+ * 挑不到的返回 undefined，调用方退回默认套件。
+ */
+export function autoKitId(prompt: string | undefined): string | undefined {
+  if (!prompt?.trim()) return undefined;
+  return pickKitForPrompt(prompt)?.id;
 }
 
 /** spec.id → 目录名。稳定、可预期：同一个场景反复构建落在同一个名字上。 */

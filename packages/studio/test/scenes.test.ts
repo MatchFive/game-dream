@@ -7,6 +7,8 @@ import {
   exportScene,
   listScenes,
   listEngineScenes,
+  sceneKits,
+  autoKitId,
   loadScene,
   readEngineTilemap,
   reviewScene,
@@ -134,6 +136,17 @@ describe('studio scene store', () => {
     const cellsIn = (blob: string): number =>
       (blob.split(',').filter((part) => part.trim().length > 0).length - 2) / 12;
     expect(cellsIn(blobs[0]![1]!)).toBe(grid!.tilemap.layers[0]!.cells.length);
+  });
+
+  it('offers the kits and picks one from the prompt', () => {
+    // 页面上的下拉直接读这个：少了某个套件，人就没法在 Studio 里搭对应的场景
+    const kits = sceneKits();
+    expect(kits.map((kit) => kit.id)).toContain('sect-arena');
+    expect(kits.every((kit) => kit.prefabs > 0)).toBe(true);
+    // 不选套件时按描述挑；挑不到返回 undefined，交回默认
+    expect(autoKitId('宗门后山的演武场')).toBe('sect-arena');
+    expect(autoKitId('一个靠河的村子')).toBeUndefined();
+    expect(autoKitId(undefined)).toBeUndefined();
   });
 
   it('rejects unknown scenes and unsafe ids', async () => {

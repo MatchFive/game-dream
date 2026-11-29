@@ -723,6 +723,15 @@
 }
 
 .scene-build { display: flex; gap: 8px; align-items: center; }
+.scene-build .scene-kit {
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  max-width: 190px;
+}
 .scene-build input {
   width: min(46vw, 460px);
   padding: 7px 10px;

@@ -243,3 +243,40 @@ export const builtinKits: Kit[] = [villageEuroKit, villageCnKit, sectArenaKit];
 export function findBuiltinKit(id: string): Kit | undefined {
   return builtinKits.find((kit) => kit.id === id);
 }
+
+/**
+ * 按描述挑套件。
+ *
+ * 为什么不让模型挑：套件要在**跑模型之前**定下来——提示词里要带上 prefab 列表，
+ * 模型只能在这个列表里选。所以这一层只能是关键词。
+ * 猜错的代价很小（重新点一次换个套件），猜对的收益是"演武场"不会拿村落套件去摆。
+ */
+const KIT_KEYWORDS: Array<{ kitId: string; words: string[] }> = [
+  {
+    kitId: 'sect-arena',
+    words: [
+      '演武', '比武', '擂台', '校场', '武场', '试炼', '斗法', '道场', '决斗', '宗门', '山门',
+      'arena', 'duel', 'training ground', 'sparring', 'boss', 'ring',
+    ],
+  },
+  {
+    kitId: 'village-cn',
+    words: ['中式', '古镇', '江南', '青瓦', '水乡', '客栈', '茶楼', 'chinese', 'jiangnan', 'ancient town'],
+  },
+];
+
+export function pickKitForPrompt(prompt: string): Kit | undefined {
+  const text = prompt.toLowerCase();
+  for (const entry of KIT_KEYWORDS) {
+    if (entry.words.some((word) => text.includes(word.toLowerCase()))) {
+      const kit = findBuiltinKit(entry.kitId);
+      if (kit) return kit;
+    }
+  }
+  return undefined;
+}
+
+/** 场景类型与套件的天然搭配：演武场只该配带台子的套件。 */
+export function defaultKitForKind(kind: string): Kit {
+  return kind === 'arena' ? sectArenaKit : villageEuroKit;
+}
