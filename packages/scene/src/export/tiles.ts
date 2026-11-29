@@ -44,6 +44,31 @@ export interface TileSource {
 }
 
 /** 最近邻缩放贴图到 atlas 的 (dx, dy, dw, dh)；stretch=false 时保持等比。 */
+/** 镜像方式：无缝瓦片做这三种变换后仍然无缝。 */
+const MIRROR_MODES = ['x', 'y', 'xy'] as const;
+
+/**
+ * 镜像一张瓦片。只翻像素，不改尺寸——
+ * 用来从一张素材里造出看不出重复的变体，不需要再跑一次模型。
+ */
+function flipImage(image: TileImage, mode: 'x' | 'y' | 'xy'): TileImage {
+  const { width, height, data } = image;
+  const out = new Uint8Array(data.length);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const sx = mode === 'x' || mode === 'xy' ? width - 1 - x : x;
+      const sy = mode === 'y' || mode === 'xy' ? height - 1 - y : y;
+      const from = (sy * width + sx) * 4;
+      const to = (y * width + x) * 4;
+      out[to] = data[from];
+      out[to + 1] = data[from + 1];
+      out[to + 2] = data[from + 2];
+      out[to + 3] = data[from + 3];
+    }
+  }
+  return { width, height, data: out };
+}
+
 function blitScaled(
   target: Buffer,
   targetWidth: number,
@@ -178,11 +203,17 @@ function hash(x: number, y: number, seed: number): number {
 
 export function renderTileAtlas(layout: SceneLayout, source: TileSource = {}): TileAtlas {
   const tileSize = layout.tileSize;
-  /** 有素材就用素材的变体数，没有才回落到程序生成的张数 */
+  /**
+   * 有素材就用素材的变体数，没有才回落到程序生成的张数。
+   *
+   * 素材通常只挑到一张：一张图铺满整张地图，远看就是同一个点状图案在重复，
+   * 一眼假。所以单张素材要**镜像出变体**（左右 / 上下 / 对角）——
+   * 无缝瓦片镜像之后依然无缝，代价是零，效果是重复感立刻降一个数量级。
+   */
   const variants = {} as Record<Terrain, number>;
   for (const terrain of TERRAINS) {
     const supplied = source.terrain?.[terrain]?.length ?? 0;
-    variants[terrain] = supplied > 0 ? Math.min(supplied, 4) : VARIANTS[terrain];
+    variants[terrain] = supplied > 0 ? Math.max(supplied, Math.min(VARIANTS[terrain], 4)) : VARIANTS[terrain];
   }
   const start = {} as Record<Terrain, number>;
   let cursor = 0;
@@ -215,9 +246,14 @@ export function renderTileAtlas(layout: SceneLayout, source: TileSource = {}): T
     const supplied = source.terrain?.[terrain] ?? [];
     for (let variant = 0; variant < variants[terrain]; variant += 1) {
       const originX = (start[terrain] + variant) * tileSize;
-      if (supplied[variant]) {
-        // 素材瓦片：最近邻缩放，不插值——像素风插值会糊成一团
-        blitScaled(rgba, width, originX, 0, tileSize, tileSize, supplied[variant], false);
+      if (supplied.length > 0) {
+        // 素材瓦片：最近邻缩放，不插值——像素风插值会糊成一团。
+        // 超出素材张数的变体用镜像补齐（见上面 variants 的说明）。
+        const base = supplied[variant % supplied.length];
+        const mirrored = variant < supplied.length
+          ? base
+          : flipImage(base, MIRROR_MODES[(variant - supplied.length) % MIRROR_MODES.length]);
+        blitScaled(rgba, width, originX, 0, tileSize, tileSize, mirrored, false);
         continue;
       }
       for (let y = 0; y < tileSize; y += 1) {

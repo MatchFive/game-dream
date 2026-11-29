@@ -1244,3 +1244,37 @@ describe('handoff: native tiles', () => {
     expect(check?.detail).toContain('色块');
   });
 });
+
+describe('tile variants', () => {
+  it('turns one art tile into mirrored variants so the floor stops repeating', async () => {
+    const { renderTileAtlas } = await import('../src/export/tiles.js');
+    const { layout } = buildSceneWithTrace({ ...baseSpec, tileSize: 32 }, kit);
+
+    // 造一张"不对称"的瓦片：左上角亮，镜像之后能看出区别
+    const size = 32;
+    const data = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const offset = (y * size + x) * 4;
+        const bright = x < size / 4 && y < size / 4 ? 240 : 120;
+        data[offset] = bright;
+        data[offset + 1] = bright;
+        data[offset + 2] = bright;
+        data[offset + 3] = 255;
+      }
+    }
+
+    const atlas = renderTileAtlas(layout, { terrain: { ground: [{ width: size, height: size, data }] } });
+    // 一张素材也要出多个变体，否则整张地图就是同一块砖在重复
+    expect(atlas.variants.ground).toBeGreaterThanOrEqual(3);
+
+    // 直接读导出的图集：第 0 张左上角亮、右上角暗；第 1 张（左右镜像）反过来
+    const atlasPng = PNG.sync.read(atlas.png);
+    const px = (index: number, x: number, y: number): number =>
+      atlasPng.data[(y * atlasPng.width + index * size + x) * 4] as number;
+    expect(px(0, 2, 2)).toBeGreaterThan(200);
+    expect(px(0, size - 3, 2)).toBeLessThan(200);
+    expect(px(1, size - 3, 2)).toBeGreaterThan(200);
+    expect(px(1, 2, 2)).toBeLessThan(200);
+  });
+});

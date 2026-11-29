@@ -111,8 +111,11 @@ describe('tile import', () => {
     const source = loadTileSource(artDir, 'village-cn');
     const atlas = renderTileAtlas(layout, source);
 
-    // 导入的地形只有一个变体（程序生成是三个），atlas 布局必须跟着变
-    expect(atlas.variants.ground).toBe(1);
+    // 只导入一张素材也要出多个变体：那张图会被镜像补齐，
+    // 否则整张地面就是同一块砖在重复（见 renderTileAtlas 里 variants 的说明）
+    expect(atlas.variants.ground).toBeGreaterThan(1);
+    // 但第一格必须还是素材本身，不能被镜像顶掉
+    expect(atlas.total).toBeGreaterThan(1);
     // 第一格就是素材里的深棕色（40,90,40），不是 palette 的土黄
     const decoded = PNG.sync.read(atlas.png);
     expect([decoded.data[0], decoded.data[1], decoded.data[2]]).toEqual([40, 90, 40]);
