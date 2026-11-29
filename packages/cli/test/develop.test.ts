@@ -41,10 +41,12 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 4,
+      maxSteps: 6,
     });
     expect(report.finished).toBe(true);
-    expect(report.actions).toEqual(['scaffold', 'verify', 'finish']);
+    // 剧本也走"先拆计划再动手"：todo_write → scaffold → verify → 勾掉 → finish
+    expect(report.actions).toEqual(['todo_write', 'scaffold', 'verify', 'todo_write', 'finish']);
+    expect(report.plan.every((item) => item.status === 'done')).toBe(true);
     expect(report.verify.gates.G1.status).toBe('pass');
     expect(report.verify.gates.G2.status).toBe('pass');
     expect(report.verify.gates.G3.status).toBe('pass');
@@ -65,7 +67,7 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 4,
+      maxSteps: 6,
       candidates: 2,
     });
     expect(report.candidates).toHaveLength(2);
@@ -89,7 +91,7 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 4,
+      maxSteps: 6,
       eventsFile,
       approvalDir,
       runId: 'events-test',
@@ -158,7 +160,7 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 4,
+      maxSteps: 6,
       maxTokens: 1,
       eventsFile,
     });
@@ -203,7 +205,7 @@ describe('development case', () => {
       providerKind: 'fake',
       env: { GODOT_BIN: 'godot' },
       runner: fakeGodot,
-      maxSteps: 4,
+      maxSteps: 6,
       maxCostUsd: 0.01,
       pricing: {
         known: true,

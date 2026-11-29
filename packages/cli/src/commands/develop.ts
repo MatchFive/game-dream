@@ -9,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { loadStudioSettings, studioEnv } from '@gamedream/studio';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
@@ -17,9 +17,11 @@ import {
   AgentPluginTree,
   AgentSession,
   FakeProvider,
+  createPlanPlugin,
   createProvider,
   readBudgetPlugin,
   type HarnessTool,
+  type PlanItem,
   type HarnessToolResult,
   type ModelProvider,
   type ProviderKind,
@@ -139,6 +141,8 @@ export interface DevelopReport {
   usage: UsageTotals;
   pricing?: { model: string; source: string; known: boolean };
   budgetExceeded?: ManageBudgetExceeded;
+  /** 这一轮的计划清单（模型自己拆的步骤与其状态） */
+  plan: PlanItem[];
   verify: VerifyReport;
 }
 
@@ -153,9 +157,31 @@ interface Tool {
   run(args: Record<string, unknown>, context: DevelopContext): Promise<HarnessToolResult>;
 }
 
+/**
+ * 假 provider 的固定剧本。它也要先写计划再干活——否则 canFinish 里的计划闸门会把它拦在门外，
+ * 而且测试应该覆盖真实流程的形状（plan → 做 → verify → 勾掉 → finish）。
+ */
 const SCRIPTED_ACTIONS = [
+  JSON.stringify({
+    tool: 'todo_write',
+    args: {
+      items: [
+        { title: 'scaffold the demo project', status: 'active' },
+        { title: 'verify the gates', status: 'pending' },
+      ],
+    },
+  }),
   JSON.stringify({ tool: 'scaffold', args: {} }),
   JSON.stringify({ tool: 'verify', args: {} }),
+  JSON.stringify({
+    tool: 'todo_write',
+    args: {
+      items: [
+        { title: 'scaffold the demo project', status: 'done' },
+        { title: 'verify the gates', status: 'done' },
+      ],
+    },
+  }),
   JSON.stringify({ tool: 'finish', args: { summary: 'demo generated and verified' } }),
 ];
 
@@ -748,7 +774,9 @@ function systemPrompt(
     'Available tools:',
     ...TOOLS.map((tool) => `- ${tool.name}: ${tool.description}`),
     ...mcpLines,
-    'Start with scaffold. Verify, inspect failures, then change code with edit_file (small, exact snippets) or write_file (whole file), and verify again.',
+    'Start by splitting the request: call todo_write with 3-8 concrete steps (one subsystem each), exactly one active. A request that needs several systems is not one edit.',
+    'Then execute the plan step by step: read only that step\'s files, edit them, mark the step done in todo_write, move to the next. Never try to write the whole feature in one reply.',
+    'Start with scaffold only if the project is empty. Verify, inspect failures, then change code with edit_file (small, exact snippets) or write_file (whole file), and verify again.',
     'modules/ and game/ inside the project are THIS GAME copies of the preset systems — edit them freely.',
     'Never edit the shared kit (skills/, templates/, modules shipped with the CLI) unless the request explicitly asks to improve the shared system itself.',
     'Read what you need (2-5 files), then write. The work counts only when files change.',
@@ -1103,6 +1131,36 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
       }
     },
   }));
+  // 计划落盘在项目里，按需求文本区分：同一条需求重跑就接着做剩下的步骤，
+  // 换一条需求就重新拆（否则上一轮没做完的清单会把新的运行永远卡在"不能 finish"）。
+  const planFile = join(options.outDir, '.gamedream', 'plan.json');
+  const planKey = createHash('sha1').update(options.prompt).digest('hex').slice(0, 12);
+  const loadPlan = (): PlanItem[] | undefined => {
+    try {
+      const raw = JSON.parse(readFileSync(planFile, 'utf8')) as {
+        key?: string;
+        items?: PlanItem[];
+      };
+      if (raw?.key !== planKey || !Array.isArray(raw.items)) return undefined;
+      return raw.items;
+    } catch {
+      return undefined;
+    }
+  };
+  const savePlan = (items: PlanItem[]): void => {
+    try {
+      mkdirSync(dirname(planFile), { recursive: true });
+      writeFileSync(
+        planFile,
+        `${JSON.stringify({ key: planKey, items, updatedAt: new Date().toISOString() }, null, 2)}\n`,
+        'utf8',
+      );
+    } catch {
+      // 计划存不下不该让整轮跑失败
+    }
+  };
+  const plan = createPlanPlugin<DevelopContext>({ load: loadPlan, save: savePlan });
+
   const loop = new AgentLoop<DevelopContext>({
     system,
     initialUser: [
@@ -1110,12 +1168,15 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
       `Output directory: ${options.outDir}`,
       'Project map (already scaffolded - do not call scaffold):',
       projectMap(options.outDir),
-      'Edit game/ and modules/ directly with write_file / patch, then verify, then finish.',
+      ...(plan.items().length > 0
+        ? ['Plan from an earlier run of this same request - continue it, keep statuses accurate:', plan.render()]
+        : []),
+      'Split the work with todo_write first, then implement step by step, verify, finish.',
     ].join('\n\n'),
     provider,
     tools: harnessTools,
     pluginTree: new AgentPluginTree<DevelopContext>([
-      { name: 'develop', plugins: [readBudgetPlugin()] },
+      { name: 'develop', plugins: [plan.plugin, readBudgetPlugin()] },
     ]),
     context,
     maxSteps: options.maxSteps ?? DEFAULT_MAX_STEPS,
@@ -1123,7 +1184,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     maxPromptTokens: options.maxPromptTokens,
     maxCostUsd: options.maxCostUsd,
     costRates,
-    compactChars: 40_000,
+    compactChars: 160_000,
     nativeTools,
     stream: Boolean(provider.completeChatStream),
     onChunk: options.onChunk || options.eventsFile
@@ -1149,6 +1210,17 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
           ok: false,
           reason:
             'no file has been changed yet: read the project, implement the request, then verify again',
+        };
+      }
+      // 计划是「做完了没有」的唯一凭据：一项都没拆过，说明它还没把需求想清楚；
+      // 有未完成项，说明某一步只做了一半。两种情况都不许收工。
+      if (verified && mutated && !plan.isComplete()) {
+        const open = plan.remaining();
+        return {
+          ok: false,
+          reason: open.length > 0
+            ? `todo list still has ${open.length} open step(s): ${open.slice(0, 3).map((item) => item.title).join(' / ')} — finish them and mark them done`
+            : 'call todo_write first to split the request into 3-8 steps, then implement them',
         };
       }
       return {
@@ -1212,6 +1284,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
       usage,
       pricing: { model: pricing.model, source: pricing.source, known: pricing.known },
       budgetExceeded,
+      plan: plan.items(),
       verify,
     };
     emitEvent({ type: 'run/end', report });

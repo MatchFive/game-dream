@@ -650,3 +650,18 @@ expose it on a public interface.
   scaling.
 - BGM generation is a fixed 30-second UI mode. SFX generation is a local
   procedural 0.1–3 second WAV mode; AI text-to-SFX is not implemented yet.
+
+## 计划（todo_write）：先拆步骤再动手
+
+`dream develop` / `dream request run` 跑的是 plan-execute，而不是"一次回复写完整个功能"。
+
+- **工具 `todo_write`**（`packages/agent/src/harness/plan.ts`）：模型先把需求拆成 3–8 步，
+  每步一个子系统，写进清单；每完成一步回来勾掉。同时只有一个 `active`。
+- **落盘**：`<project>/.gamedream/plan.json`，按需求文本的 hash 区分。同一条需求重跑会
+  读出剩下的步骤接着做，换一条需求就重新拆（不会拿旧清单把人卡死）。
+- **闸门**：`canFinish()` 要求「闸门通过 + 这一轮改过文件 + 计划项全部 done」。
+  只读不写、写完不勾、漏掉验收项，都不许 finish。
+- **提醒**：第 3 步还没有计划，就插一句要求先拆步骤；连续读 24 步不动手，读工具直接拒绝。
+
+这么做是因为实测：一口气实现「计时器 + Boss + 境界 + HUD」时，模型会在一次回复里想完整套，
+输出预算烧在思考上、正文与工具调用都吐不出来；拆成清单后每步都小到能落笔。

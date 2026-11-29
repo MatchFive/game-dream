@@ -1397,6 +1397,13 @@ export function createProgram(): Command {
           allowMissingEngine: options.allowMissingEngine,
           workspaceDir: options.workspace,
         });
+        if (report.plan?.length) {
+          printLine('plan:');
+          for (const item of report.plan) {
+            const mark = item.status === 'done' ? '[x]' : item.status === 'active' ? '[>]' : '[ ]';
+            printLine(`  ${mark} ${item.title}`);
+          }
+        }
         printLine(`${request.id}: finished=${report.finished ?? 'n/a'}`);
         printLine('verify the acceptance criteria, then: dream request set ' + request.id + ' --status done --run ' + request.id);
       } catch (error) {

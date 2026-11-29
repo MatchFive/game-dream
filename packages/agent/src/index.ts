@@ -2,6 +2,7 @@ export * from './types.js';
 export * from './harness/session.js';
 export * from './harness/loop.js';
 export * from './harness/plugins.js';
+export * from './harness/plan.js';
 export * from './harness/multi-agent.js';
 export * from './errors.js';
 export * from './provider/provider.js';

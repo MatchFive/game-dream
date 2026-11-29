@@ -26,11 +26,14 @@ const READ_NUDGE =
   'You have spent several steps reading without changing anything. Stop exploring: '
   + 'edit the files named in the request with write_file or patch now, then verify.';
 
-/** 连续读满这么多步之后，读工具直接拒绝——只能写。 */
-const READ_LIMIT = 10;
+/**
+ * 连续读满这么多步之后，读工具直接拒绝——只能写。
+ * 定这个数是防"永远在探索"，不是省 token：预算放开后 10 步对稍大的任务太紧，改 24。
+ */
+const READ_LIMIT = 24;
 
 const READ_LIMIT_MESSAGE =
-  'Read budget exhausted for this turn: you have spent 10+ steps reading without a single edit. '
+  'Read budget exhausted for this turn: you have spent 24+ steps reading without a single edit. '
   + 'Do not read more. Use write_file or patch on the file named in the request, then verify.';
 
 /** 哪些工具算"只看不改" */

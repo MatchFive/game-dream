@@ -51,7 +51,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       const failed = error as AgentError;
       if (failed?.code !== 'PROVIDER_EMPTY_RESPONSE') throw error;
       const base = this.options.maxOutputTokens ?? 4096;
-      this.retryBudget = Math.min(16_384, Math.max(8_192, base * 2));
+      this.retryBudget = Math.min(65_536, Math.max(32_768, base * 2));
       try {
         return await run();
       } finally {
