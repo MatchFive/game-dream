@@ -41,6 +41,8 @@ export function ScenesPage() {
   });
 
   const allItems = scenes.data?.scenes ?? [];
+  // 工程自己的 .tscn：用 request run 做出来的游戏只有这一类，别让页面看起来是空的
+  const engineScenes = scenes.data?.engineScenes ?? [];
   const items = activeRequest
     ? allItems.filter((item) => activeRequest.scenes.some((ref) => ref.sceneId === item.id))
     : allItems;
@@ -153,6 +155,18 @@ export function ScenesPage() {
       <main className="scenes-layout">
         <aside className="scenes-list" aria-label={t('studio.scenes')}>
           {items.length === 0 && <div className="studio-agent-empty">{t('scenes.empty')}</div>}
+          {items.length === 0 && engineScenes.length > 0 ? (
+            <div className="engine-scenes">
+              <span className="context-path">{t('scenes.engineScenes')}</span>
+              {engineScenes.map((item) => (
+                <div key={item.path} className="engine-scene-row">
+                  <Icon name="layers" />
+                  <span title={item.path}>{item.path}</span>
+                </div>
+              ))}
+              <p className="context-path">{t('scenes.engineScenesHint')}</p>
+            </div>
+          ) : null}
           {items.map((item) => (
             <button
               type="button"
@@ -179,7 +193,19 @@ export function ScenesPage() {
               dangerouslySetInnerHTML={{ __html: active.svg }}
             />
           ) : (
-            <div className="studio-agent-empty">{t('scenes.selectHint')}</div>
+            <div className="studio-agent-empty">
+              {items.length === 0 && engineScenes.length > 0 ? (
+                <>
+                  <strong>{t('scenes.engineOnlyTitle')}</strong>
+                  <span>{t('scenes.engineOnlyHint', { count: engineScenes.length })}</span>
+                  <a className="button secondary empty-cta" href="/">
+                    {t('studio.workbench')}
+                  </a>
+                </>
+              ) : (
+                t('scenes.selectHint')
+              )}
+            </div>
           )}
         </section>
 
@@ -290,7 +316,11 @@ export function ScenesPage() {
               </p>
             </>
           ) : (
-            <div className="studio-agent-empty">{t('scenes.selectHint')}</div>
+            <div className="studio-agent-empty">
+              {items.length === 0 && engineScenes.length > 0
+                ? t('scenes.engineOnlyRight')
+                : t('scenes.selectHint')}
+            </div>
           )}
         </aside>
       </main>

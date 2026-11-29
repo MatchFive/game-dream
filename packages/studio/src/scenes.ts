@@ -1,5 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { createProvider, type ModelProvider } from '@gamedream/agent';
 import { loadStudioSettings, studioEnv } from './settings.js';
 import {
@@ -534,4 +542,53 @@ export function reviewScene(
     review: { verdict: review.verdict, score: review.score, notes: review.notes },
   });
   return scene;
+}
+
+export interface EngineSceneSummary {
+  path: string;
+  name: string;
+  modifiedAt: string;
+}
+
+/**
+ * 工程里真正被引擎加载的场景文件。
+ *
+ * 和上面那些 SceneSpec 场景不是一回事：那些是场景求解器的产物，这里是引擎自己的
+ * `.tscn`。用 `dream request run` 做出来的游戏只有后者，场景页不能因此显示成一个空壳。
+ */
+export function listEngineScenes(root: string, limit = 24): EngineSceneSummary[] {
+  const found: EngineSceneSummary[] = [];
+  const skip = new Set(['.godot', '.git', 'node_modules', '.gamedream', 'build']);
+  const walk = (dir: string, depth: number): void => {
+    if (found.length >= limit || depth > 5) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (found.length >= limit) return;
+      if (skip.has(entry.name)) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+        continue;
+      }
+      if (!entry.name.endsWith('.tscn')) continue;
+      let modifiedAt = '';
+      try {
+        modifiedAt = statSync(full).mtime.toISOString();
+      } catch {
+        modifiedAt = '';
+      }
+      found.push({
+        path: relative(root, full).split(sep).join('/'),
+        name: entry.name.replace(/\.tscn$/, ''),
+        modifiedAt,
+      });
+    }
+  };
+  walk(root, 0);
+  return found.sort((left, right) => right.modifiedAt.localeCompare(left.modifiedAt));
 }

@@ -54,7 +54,17 @@ import { WorkflowRegistry } from './workflows.js';
 import { generateSfx } from './sfx.js';
 import { runScreenshot } from '@gamedream/godot';
 import { detectEngine, writeEngineMarker } from './project.js';
-import { artDir, buildScene, ensureArtwork, exportScene, listScenes, loadScene, reviewScene, resolveKit } from './scenes.js';
+import {
+  artDir,
+  buildScene,
+  ensureArtwork,
+  exportScene,
+  listEngineScenes,
+  listScenes,
+  loadScene,
+  reviewScene,
+  resolveKit,
+} from './scenes.js';
 import { exportBadcase, sceneInsights } from './insights.js';
 import {
   librarySprites,
@@ -1794,7 +1804,13 @@ async function handleApi(
   }
 
   if (method === 'GET' && pathname === '/api/scenes') {
-    json(response, 200, { scenes: listScenes(root) });
+    // 两类场景一起给：SceneSpec 场景是求解器产物；engineScenes 是工程自己的 .tscn。
+    // 用 request run 做出来的游戏只有后者，页面上不能因此是空的。
+    json(response, 200, {
+      scenes: listScenes(root),
+      engineScenes: listEngineScenes(root),
+      engine: detectEngine(root),
+    });
     return;
   }
 

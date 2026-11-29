@@ -12,6 +12,7 @@ import type {
   PolicyPayload,
   PolicyRule,
   ProjectSnapshot,
+  EngineSceneSummary,
   GameShotMeta,
   ProjectActivity,
   ProjectsPayload,
@@ -144,7 +145,12 @@ export const api = {
     notes?: string;
   }) => post<{ request: RequestRecord; stats: RequestStats }>(`/api/requests/${id}`, body),
 
-  scenes: () => request<{ scenes: SceneSummary[] }>('/api/scenes'),
+  scenes: () =>
+    request<{
+      scenes: SceneSummary[];
+      engineScenes?: EngineSceneSummary[];
+      engine?: string;
+    }>('/api/scenes'),
   sceneInsights: () => request<{ insights: SceneInsights }>('/api/scenes/insights'),
   library: (query: { kind?: string; text?: string; prefab?: string; sheet?: string; tileable?: boolean; limit?: number } = {}) => {
     const params = new URLSearchParams();

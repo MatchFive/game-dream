@@ -99,6 +99,12 @@ export interface ProjectRecord {
   engine?: string;
 }
 
+export interface EngineSceneSummary {
+  path: string;
+  name: string;
+  modifiedAt: string;
+}
+
 export interface ProjectsPayload {
   workspace: string;
   /** 工程实际放的目录；和工作区不同根时这里会不一样 */
