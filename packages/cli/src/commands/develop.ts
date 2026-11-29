@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { loadStudioSettings, studioEnv } from '@gamedream/studio';
+import { modelEnv } from '../model-settings.js';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
   AgentLoop,
@@ -995,19 +995,11 @@ const TOOLS: Tool[] = [
 
 /**
  * 项目自己的模型配置（`.gamedream/studio/settings.json`），只取模型相关键。
- * 读不到就返回空对象，交给 process.env 决定。
+ * 读不到就返回空对象，交给 process.env 决定。实现搬到了 model-settings.ts，
+ * 因为 `dream scene build` 也需要同一套解析（它以前不读，就静默变成了假模型）。
  */
 function settingsModelEnv(projectDir: string, workspaceDir?: string): NodeJS.ProcessEnv {
-  for (const dir of [workspaceDir, projectDir]) {
-    if (!dir) continue;
-    try {
-      const settings = loadStudioSettings(dir);
-      if (settings.model.apiKey) return studioEnv(settings);
-    } catch {
-      // 读不到就试下一个
-    }
-  }
-  return {};
+  return modelEnv(workspaceDir, projectDir);
 }
 
 /**

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createProvider, type ModelProvider, type ProviderKind } from '@gamedream/agent';
 import { buildScene, exportScene, scenesDir } from '@gamedream/studio';
+import { modelEnv, providerWillBeFake } from '../model-settings.js';
 import {
   buildSceneWithTrace,
   exportGodotScene,
@@ -86,10 +87,16 @@ async function sceneBuildIntoProject(options: SceneBuildOptions): Promise<SceneB
   const spec = options.specPath ? JSON.parse(readFileSync(options.specPath, 'utf8')) : undefined;
   if (!spec && !options.prompt?.trim()) throw new Error('either --prompt or --spec is required');
 
-  // auto 时不在这里造 provider：交给 buildScene 用项目自己的设置（settings.json）
+  // 模型配置：项目自己的 settings.json 优先，其次工作区（命令行当前目录）。
+  // 以前这里什么都不传，于是 `--provider auto` 在没 export 密钥时静默变成 FakeProvider，
+  // 三轮 attempt 全 invalid spec，看起来像模型不会写 spec。
+  const env = options.env ?? modelEnv(root, process.cwd());
   const provider = options.providerImpl ?? (options.provider && options.provider !== 'auto'
-    ? createProvider({ kind: options.provider, env: options.env ?? process.env, fetchImpl: options.fetchImpl })
+    ? createProvider({ kind: options.provider, env, fetchImpl: options.fetchImpl })
     : undefined);
+  if (!options.providerImpl && providerWillBeFake(options.provider, env)) {
+    console.error('note: 没有找到模型密钥（.gamedream/studio/settings.json），本次用 FakeProvider 的固定剧本');
+  }
 
   const outcome = await buildScene(root, {
     spec,
@@ -98,7 +105,7 @@ async function sceneBuildIntoProject(options: SceneBuildOptions): Promise<SceneB
     seed: options.seed,
     attempts: options.attempts,
     traceFile: options.traceFile,
-    env: options.env,
+    env,
     provider,
     id: options.id,
     // 有显式 --id 就听它的；否则用 spec.id 当目录名，而不是时间戳

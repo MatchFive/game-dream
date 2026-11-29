@@ -182,6 +182,21 @@ describe('godot export', () => {
     expect(cellsIn(blobs[1]![1]!)).toBe(roads!.cells.length);
   });
 
+  it('still writes tilemap.json when the scene lands inside a game project', () => {
+    // flat 模式是"嵌进已有工程"，也就是游戏真正会加载的那种场景。
+    // 以前这个分支不写 tilemap.json，于是项目内的场景在场景页上没有格子可画。
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream tilemap flat '));
+    exportGodotScene(layout, dir, { flat: true });
+
+    expect(existsSync(join(dir, 'tilemap.json'))).toBe(true);
+    expect(existsSync(join(dir, 'scene.tscn'))).toBe(true);
+    const raw = JSON.parse(readFileSync(join(dir, 'tilemap.json'), 'utf8')) as {
+      layers: Array<{ name: string; cells: unknown[] }>;
+    };
+    expect(raw.layers[0]!.cells.length).toBe(layout.bounds.width * layout.bounds.height);
+  });
+
   it('instances prefabs instead of baking every building into the scene', () => {
     const { layout } = buildSceneWithTrace(baseSpec, kit);
     const dir = mkdtempSync(join(tmpdir(), 'gamedream godot scene '));

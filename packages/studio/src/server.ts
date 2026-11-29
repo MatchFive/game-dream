@@ -62,6 +62,7 @@ import {
   listEngineScenes,
   listScenes,
   loadScene,
+  readEngineTilemap,
   reviewScene,
   resolveKit,
 } from './scenes.js';
@@ -1800,6 +1801,32 @@ async function handleApi(
     } catch (error) {
       json(response, 400, { error: (error as Error).message });
     }
+    return;
+  }
+
+  // 引擎场景的格子：导出时写的 tilemap.json，Godot 的 TileMapLayer 和这一页读的是同一份，
+  // 所以页面上看到的就是引擎里跑的那块战场，不是另画一张示意图。
+  if (method === 'GET' && (pathname === '/api/scenes/engine' || pathname === '/api/scenes/engine/atlas')) {
+    const target = new URL(request.url ?? '/', 'http://local').searchParams.get('path') ?? '';
+    if (!target || !safeProjectFile(root, target)) {
+      json(response, 400, { error: 'path is required' });
+      return;
+    }
+    const grid = readEngineTilemap(root, target);
+    if (!grid) {
+      json(response, 404, { error: 'no tilemap.json next to this scene (export it again)' });
+      return;
+    }
+    if (pathname === '/api/scenes/engine/atlas') {
+      serveFile(request, response, grid.atlas, true);
+      return;
+    }
+    json(response, 200, {
+      path: target,
+      dir: grid.dir,
+      tilemap: grid.tilemap,
+      atlasUrl: `/api/scenes/engine/atlas?path=${encodeURIComponent(target)}`,
+    });
     return;
   }
 

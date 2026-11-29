@@ -103,6 +103,32 @@ export interface EngineSceneSummary {
   path: string;
   name: string;
   modifiedAt: string;
+  /** 场景目录（相对工程根） */
+  dir: string;
+  /** 导出时写的格子摘要；没有就只能列个名字，别假装能预览 */
+  tilemap: { width: number; height: number; tiles: number; atlas: string } | null;
+}
+
+/** `tilemap.json`：Godot 的 TileMapLayer 与场景页读的同一份格子 */
+export interface EngineTilemap {
+  schema: number;
+  tileSize: number;
+  atlas: string;
+  totalTiles: number;
+  start: Record<string, number>;
+  variants: Record<string, number>;
+  layers: Array<{ name: string; cells: Array<{ x: number; y: number; atlas: number }> }>;
+  counts: Record<string, number>;
+  width: number;
+  height: number;
+  tiles: number;
+}
+
+export interface EngineSceneGrid {
+  path: string;
+  dir: string;
+  tilemap: EngineTilemap;
+  atlasUrl: string;
 }
 
 export interface ProjectsPayload {

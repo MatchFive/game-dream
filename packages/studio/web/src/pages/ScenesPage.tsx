@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader, PageTabs } from '../components/PageHeader';
 import { Icon } from '../components/Sprite';
+import { SceneTilemap } from '../components/SceneTilemap';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
 import type { SceneReview } from '../api/types';
@@ -20,6 +21,8 @@ export function ScenesPage() {
   const queryClient = useQueryClient();
   const [prompt, setPrompt] = useState('');
   const [selectedId, setSelectedId] = useState<string>();
+  // 引擎场景（工程自己的 .tscn）和求解器场景是两种东西：选中哪个决定画哪种
+  const [enginePath, setEnginePath] = useState<string>();
   const [building, setBuilding] = useState(false);
   const [notes, setNotes] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -39,6 +42,11 @@ export function ScenesPage() {
     queryFn: () => api.scene(selectedId as string),
     enabled: Boolean(selectedId),
   });
+  const engineGrid = useQuery({
+    queryKey: ['studio', 'engine-scene', enginePath],
+    queryFn: () => api.engineScene(enginePath as string),
+    enabled: Boolean(enginePath),
+  });
 
   const allItems = scenes.data?.scenes ?? [];
   // 工程自己的 .tscn：用 request run 做出来的游戏只有这一类，别让页面看起来是空的
@@ -48,13 +56,13 @@ export function ScenesPage() {
     : allItems;
   const active = scene.data?.scene;
 
-  // 打开页面先选中最新一个，省得每次都点一下
+  // 打开页面先选中最新一个，省得每次都点一下（引擎场景已选中时不要抢）
   useEffect(() => {
-    if (!selectedId && items.length > 0) {
+    if (!selectedId && !enginePath && items.length > 0) {
       setSelectedId(items[0].id);
       setNotes(items[0].review?.notes ?? '');
     }
-  }, [items, selectedId]);
+  }, [items, selectedId, enginePath]);
 
   async function build() {
     if (!prompt.trim()) {
@@ -154,19 +162,37 @@ export function ScenesPage() {
       />
       <main className="scenes-layout">
         <aside className="scenes-list" aria-label={t('studio.scenes')}>
-          {items.length === 0 && <div className="studio-agent-empty">{t('scenes.empty')}</div>}
-          {items.length === 0 && engineScenes.length > 0 ? (
+          {items.length === 0 && engineScenes.length === 0 && (
+            <div className="studio-agent-empty">{t('scenes.empty')}</div>
+          )}
+          {engineScenes.length > 0 && (
             <div className="engine-scenes">
               <span className="context-path">{t('scenes.engineScenes')}</span>
               {engineScenes.map((item) => (
-                <div key={item.path} className="engine-scene-row">
+                <button
+                  type="button"
+                  key={item.path}
+                  className={`engine-scene-row ${item.path === enginePath ? 'active' : ''}`}
+                  title={item.path}
+                  onClick={() => {
+                    setEnginePath(item.path);
+                    setSelectedId(undefined);
+                  }}
+                >
                   <Icon name="layers" />
-                  <span title={item.path}>{item.path}</span>
-                </div>
+                  <span className="engine-scene-name">{item.name}</span>
+                  {item.tilemap ? (
+                    <small>
+                      {item.tilemap.width}×{item.tilemap.height}
+                    </small>
+                  ) : (
+                    <small className="warn">·</small>
+                  )}
+                </button>
               ))}
               <p className="context-path">{t('scenes.engineScenesHint')}</p>
             </div>
-          ) : null}
+          )}
           {items.map((item) => (
             <button
               type="button"
@@ -174,6 +200,7 @@ export function ScenesPage() {
               className={`scene-item ${item.id === selectedId ? 'active' : ''}`}
               onClick={() => {
                 setSelectedId(item.id);
+                setEnginePath(undefined);
                 setNotes(item.review?.notes ?? '');
               }}
             >
@@ -186,7 +213,15 @@ export function ScenesPage() {
         </aside>
 
         <section className="scenes-canvas" aria-label={t('scenes.preview')}>
-          {active ? (
+          {enginePath ? (
+            engineGrid.data ? (
+              <SceneTilemap grid={engineGrid.data.tilemap} atlasUrl={engineGrid.data.atlasUrl} />
+            ) : (
+              <div className="studio-agent-empty">
+                {engineGrid.isError ? t('scenes.engineNoGrid') : t('common.loading')}
+              </div>
+            )
+          ) : active ? (
             <div
               className="scene-svg"
               // SVG 由服务端根据布局数据生成，只含数字与调色板颜色
@@ -194,13 +229,10 @@ export function ScenesPage() {
             />
           ) : (
             <div className="studio-agent-empty">
-              {items.length === 0 && engineScenes.length > 0 ? (
+              {engineScenes.length > 0 ? (
                 <>
                   <strong>{t('scenes.engineOnlyTitle')}</strong>
                   <span>{t('scenes.engineOnlyHint', { count: engineScenes.length })}</span>
-                  <a className="button secondary empty-cta" href="/">
-                    {t('studio.workbench')}
-                  </a>
                 </>
               ) : (
                 t('scenes.selectHint')
@@ -210,7 +242,51 @@ export function ScenesPage() {
         </section>
 
         <aside className="scenes-inspector" aria-label={t('scenes.inspector')}>
-          {active ? (
+          {enginePath ? (
+            <>
+              <div className="studio-gate-head">
+                <div className="eyebrow">{t('scenes.engineGrid')}</div>
+                <div className="studio-score">
+                  <span className="studio-gate-word ok">{t('common.pass')}</span>
+                </div>
+              </div>
+              <dl className="inspector-list">
+                <div>
+                  <dt>path</dt>
+                  <dd>{enginePath}</dd>
+                </div>
+                {engineGrid.data && (
+                  <>
+                    <div>
+                      <dt>{t('scenes.engineGrid')}</dt>
+                      <dd>
+                        {t('scenes.engineCells', {
+                          w: engineGrid.data.tilemap.width,
+                          h: engineGrid.data.tilemap.height,
+                          tiles: engineGrid.data.tilemap.tiles,
+                        })}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>tileSize</dt>
+                      <dd>{engineGrid.data.tilemap.tileSize}</dd>
+                    </div>
+                    <div>
+                      <dt>atlas</dt>
+                      <dd>{engineGrid.data.tilemap.atlas}</dd>
+                    </div>
+                    {Object.entries(engineGrid.data.tilemap.counts ?? {}).map(([key, value]) => (
+                      <div key={key}>
+                        <dt>{key}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </dl>
+              <p className="context-path">{t('scenes.engineScenesHint')}</p>
+            </>
+          ) : active ? (
             <>
               <div className="studio-gate-head">
                 <div className="eyebrow">{t('scenes.gates')}</div>
@@ -317,9 +393,7 @@ export function ScenesPage() {
             </>
           ) : (
             <div className="studio-agent-empty">
-              {items.length === 0 && engineScenes.length > 0
-                ? t('scenes.engineOnlyRight')
-                : t('scenes.selectHint')}
+              {engineScenes.length > 0 ? t('scenes.engineOnlyRight') : t('scenes.selectHint')}
             </div>
           )}
         </aside>

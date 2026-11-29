@@ -6,7 +6,9 @@ import {
   buildScene,
   exportScene,
   listScenes,
+  listEngineScenes,
   loadScene,
+  readEngineTilemap,
   reviewScene,
   scenesDir,
   tracesPath,
@@ -106,6 +108,32 @@ describe('studio scene store', () => {
     expect((tscn.match(/instance=ExtResource\("prefab_/g) ?? []).length)
       .toBe(outcome.scene.layout.buildings.length);
     expect(result.summary.buildings).toBe(outcome.scene.layout.buildings.length);
+  });
+
+  it('lets the scene page draw the grid the engine actually got', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gamedream studio engine grid '));
+    const outcome = await buildScene(root, { spec });
+    exportScene(root, outcome.scene.id);
+
+    const listed = listEngineScenes(root).find((item) => item.path.endsWith(`/${outcome.scene.id}/scene.tscn`));
+    expect(listed).toBeTruthy();
+    // 列表里就带尺寸：页面不用先加载一遍才知道这个场景有没有格子
+    expect(listed!.tilemap).toEqual({
+      width: spec.bounds.width,
+      height: spec.bounds.height,
+      tiles: spec.bounds.width * spec.bounds.height,
+      atlas: 'tiles.png',
+    });
+
+    const grid = readEngineTilemap(root, listed!.path);
+    expect(grid).not.toBeNull();
+    expect(grid!.atlas.endsWith('tiles.png')).toBe(true);
+    // 两份数据必须对得上：页面画错一格，就是"预览和引擎不一致"的老问题
+    const tscn = readFileSync(join(root, grid!.dir, 'scene.tscn'), 'utf8');
+    const blobs = [...tscn.matchAll(/tile_map_data = PackedByteArray\(([^)]*)\)/g)];
+    const cellsIn = (blob: string): number =>
+      (blob.split(',').filter((part) => part.trim().length > 0).length - 2) / 12;
+    expect(cellsIn(blobs[0]![1]!)).toBe(grid!.tilemap.layers[0]!.cells.length);
   });
 
   it('rejects unknown scenes and unsafe ids', async () => {

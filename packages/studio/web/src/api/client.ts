@@ -12,6 +12,7 @@ import type {
   PolicyPayload,
   PolicyRule,
   ProjectSnapshot,
+  EngineSceneGrid,
   EngineSceneSummary,
   GameShotMeta,
   ProjectActivity,
@@ -152,6 +153,9 @@ export const api = {
       engine?: string;
     }>('/api/scenes'),
   sceneInsights: () => request<{ insights: SceneInsights }>('/api/scenes/insights'),
+  /** 引擎场景的格子（导出时写的 tilemap.json），页面据此画出引擎里那块地面 */
+  engineScene: (path: string) =>
+    request<EngineSceneGrid>(`/api/scenes/engine?path=${encodeURIComponent(path)}`),
   library: (query: { kind?: string; text?: string; prefab?: string; sheet?: string; tileable?: boolean; limit?: number } = {}) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {

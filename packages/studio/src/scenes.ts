@@ -548,6 +548,55 @@ export interface EngineSceneSummary {
   path: string;
   name: string;
   modifiedAt: string;
+  /** 场景目录（相对 root），格子、图集都在这个目录下 */
+  dir: string;
+  /**
+   * 导出时写的 `tilemap.json` 摘要。有它页面才能把同一条格子画出来，
+   * 没有就只说明"这是个引擎场景"，别假装能预览。
+   */
+  tilemap: { width: number; height: number; tiles: number; atlas: string } | null;
+}
+
+/** `tilemap.json` 的形状：Godot 与场景页读同一份，避免两套渲染对不上。 */
+export interface EngineTilemap {
+  schema: number;
+  tileSize: number;
+  atlas: string;
+  totalTiles: number;
+  start: Record<string, number>;
+  variants: Record<string, number>;
+  layers: Array<{ name: string; cells: Array<{ x: number; y: number; atlas: number }> }>;
+  counts: Record<string, number>;
+  /** 从格子推出来的尺寸（tilemap.json 里只存 cells，不存宽高） */
+  width: number;
+  height: number;
+  tiles: number;
+}
+
+/**
+ * 读一个引擎场景的格子。`scenePath` 是相对 root 的 `.tscn` 路径。
+ * 目录里没有 `tilemap.json`（老导出、手写场景）时返回 null——页面据此退回文字列表。
+ */
+export function readEngineTilemap(
+  root: string,
+  scenePath: string,
+): { tilemap: EngineTilemap; atlas: string; dir: string } | null {
+  const dir = scenePath.includes('/') ? scenePath.slice(0, scenePath.lastIndexOf('/')) : '';
+  const base = dir ? join(root, dir) : root;
+  const file = join(base, 'tilemap.json');
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as EngineTilemap;
+    if (!raw?.layers?.length || !raw.tileSize) return null;
+    const width = raw.layers[0].cells.reduce((max, cell) => Math.max(max, cell.x), 0) + 1;
+    const height = raw.layers[0].cells.reduce((max, cell) => Math.max(max, cell.y), 0) + 1;
+    return {
+      tilemap: { ...raw, width, height, tiles: raw.layers[0].cells.length },
+      atlas: join(base, raw.atlas || 'tiles.png'),
+      dir,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -558,7 +607,7 @@ export interface EngineSceneSummary {
  */
 export function listEngineScenes(root: string, limit = 24): EngineSceneSummary[] {
   const found: EngineSceneSummary[] = [];
-  const skip = new Set(['.godot', '.git', 'node_modules', '.gamedream', 'build']);
+  const skip = new Set(['.godot', '.git', 'node_modules', '.gamedream', 'build', 'prefabs']);
   const walk = (dir: string, depth: number): void => {
     if (found.length >= limit || depth > 5) return;
     let entries;
@@ -582,10 +631,21 @@ export function listEngineScenes(root: string, limit = 24): EngineSceneSummary[]
       } catch {
         modifiedAt = '';
       }
+      const rel = relative(root, full).split(sep).join('/');
+      const grid = readEngineTilemap(root, rel);
+      const sceneDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+      // 导出器把场景存成 `<id>/scene.tscn`：列表里写 "scene" 会有一堆同名项，
+      // 用目录名（arena-field）才认得出是哪个场景。
+      const base = entry.name.replace(/\.tscn$/, '');
+      const dirName = sceneDir.includes('/') ? sceneDir.slice(sceneDir.lastIndexOf('/') + 1) : sceneDir;
       found.push({
-        path: relative(root, full).split(sep).join('/'),
-        name: entry.name.replace(/\.tscn$/, ''),
+        path: rel,
+        name: base === 'scene' && dirName ? dirName : base,
         modifiedAt,
+        dir: sceneDir,
+        tilemap: grid
+          ? { width: grid.tilemap.width, height: grid.tilemap.height, tiles: grid.tilemap.tiles, atlas: grid.tilemap.atlas }
+          : null,
       });
     }
   };

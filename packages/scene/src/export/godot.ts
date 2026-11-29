@@ -540,26 +540,25 @@ export function exportGodotScene(
   writeFileSync(join(sceneDir, 'scene.tscn'), lines.join('\n'), 'utf8');
 
   // 同一份格子也给页面读：场景页与引擎看的是同一组 tile，而不是两套渲染。
-  if (writeProject && !flat) {
-    writeFileSync(
-      join(sceneDir, 'tilemap.json'),
-      `${JSON.stringify({
-        schema: 1,
-        tileSize: atlas.tileSize,
-        atlas: 'tiles.png',
-        totalTiles: atlas.total,
-        start: atlas.start,
-        variants: atlas.variants,
-        layers: [
-          { name: 'Ground', cells: layers.ground },
-          { name: 'Roads', cells: layers.roads },
-        ],
-        counts: layers.counts,
-      })}\n`,
-      'utf8',
-    );
-  }
-
+  // 嵌进已有工程（flat）时也要写——那才是游戏真正会用到的场景；以前只在独立工程里写，
+  // 结果"项目内的场景"在页面上没有格子可画。
+  writeFileSync(
+    join(sceneDir, 'tilemap.json'),
+    `${JSON.stringify({
+      schema: 1,
+      tileSize: atlas.tileSize,
+      atlas: 'tiles.png',
+      totalTiles: atlas.total,
+      start: atlas.start,
+      variants: atlas.variants,
+      layers: [
+        { name: 'Ground', cells: layers.ground },
+        { name: 'Roads', cells: layers.roads },
+      ],
+      counts: layers.counts,
+    })}\n`,
+    'utf8',
+  );
   // 嵌入已有工程时（flat）绝不写 project.godot：它属于工程根，不属于某个场景目录。
   // 以前这里真往 `game/scenes/<id>/project.godot` 写过——空项目下才暴露。
   if (writeProject && !flat) writeFileSync(
@@ -591,6 +590,7 @@ export function exportGodotScene(
       `${flat ? '' : 'scene/'}tiles.tres`,
       `${flat ? '' : 'scene/'}scene_check.gd`,
       `${flat ? '' : 'scene/'}layout.json`,
+      `${flat ? '' : 'scene/'}tilemap.json`,
       ...prefabFiles,
       ...[...artTextures.keys()].map((id) => `${flat ? '' : 'scene/'}art/${id}.png`),
       ...(lightTexture ? [`${flat ? '' : 'scene/'}light.png`] : []),
