@@ -234,6 +234,13 @@ const PREFAB_HINTS: Record<string, string[]> = {
   pavilion: ['阁', '亭', 'pavilion'],
   viewing: ['观', '看台', 'viewing'],
   disciple: ['弟子', '学徒', 'disciple'],
+  // 村落套件的角色词：同一套素材要能给"古镇"也挑出图，不然只有演武场有美术
+  tavern: ['酒', '茶', '客栈', 'tea', 'inn', 'tavern'],
+  market: ['市', '摊', '集', '铺', 'market', 'stall'],
+  chapel: ['祠', '庙', '堂', '观', 'chapel', 'shrine'],
+  smithy: ['铁', '匠', '炉', '锻', 'smithy', 'forge'],
+  small: ['小', 'small'],
+  long: ['长', '连排', 'long'],
 };
 
 /** 名字和标签对不对得上：命中一个词记 1 分。 */
@@ -260,6 +267,7 @@ export function pickPrefabArt(
   prefabs: Array<{ id: string; aspect: number; allowKinds?: SpriteLabel['kind'][] }>,
 ): PrefabArtPick[] {
   const picks: PrefabArtPick[] = [];
+  const used = new Set<string>();
   for (const prefab of prefabs) {
     // 默认只认 building；山门这类 role=landmark 的可以用"牌坊"（kind=gate）——
     // 素材库把牌坊单独归了类，不放开的话山门永远只有色块。
@@ -294,7 +302,11 @@ export function pickPrefabArt(
       if (area !== 0) return area;
       return a.id < b.id ? -1 : 1;
     });
-    picks.push({ prefab: prefab.id, sprite: sorted[0], alternatives: sorted.slice(1, 4) });
+    // 尽量不重复用同一张图：一套镇子里每栋房都是同一张立绘，等于没有美术。
+    // 有没用过的候选就换一个，实在只有一张就共用（诚实，但会在 picks 里看得出来）。
+    const fresh = sorted.find((sprite) => !used.has(sprite.id)) ?? sorted[0];
+    used.add(fresh.id);
+    picks.push({ prefab: prefab.id, sprite: fresh, alternatives: sorted.filter((sprite) => sprite !== fresh).slice(0, 4) });
   }
   return picks;
 }

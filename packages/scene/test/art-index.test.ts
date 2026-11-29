@@ -266,3 +266,35 @@ describe('prefab art affinity', () => {
     expect(picks[0].sprite.label).toBe('长条');
   });
 });
+
+describe('prefab art is not cloned', () => {
+  it('does not give two prefabs the same sprite when a fresh one exists', () => {
+    // 一套镇子里每栋房子都是同一张立绘，等于没有美术。
+    // 有没用过的候选就必须换一个——哪怕形态分稍微差一点。
+    const sprite = (id: string, label: string, prefab: string | null, tags: string[] = []) => ({
+      id, sheet: 'sheet.png', x: 0, y: 0, w: 90, h: 90, area: 8100, index: Number(id.split('#')[1]),
+      kind: 'building' as const, label, tags, prefab, tileable: false,
+    });
+    const index: ArtIndex = {
+      version: 1,
+      createdAt: '2026-11-30T00:00:00.000Z',
+      model: 'test',
+      source: 'lib',
+      sheets: [{
+        file: 'sheet.png',
+        width: 768,
+        height: 768,
+        sprites: [
+          sprite('sheet.png#1', '小屋', 'house-small', ['house']),
+          sprite('sheet.png#2', '房舍', null, ['house']),
+        ],
+      }],
+    };
+    const picks = pickPrefabArt(index, [
+      { id: 'house-small', aspect: 1 },
+      { id: 'house-long', aspect: 1.4 },
+    ]);
+    expect(picks).toHaveLength(2);
+    expect(picks[0].sprite.id).not.toBe(picks[1].sprite.id);
+  });
+});
