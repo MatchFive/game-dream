@@ -417,6 +417,48 @@ describe('development case', () => {
     expect(finishes[1]?.ok).toBe(true);
   }, 30_000);
 
+  it('asks the agent to close out when the step budget is nearly used', async () => {
+    const outDir = join(makeTempDir('gamedream closing '), 'survivor-demo');
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'closing-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        turn += 1;
+        const step = turn === 1
+          ? { name: 'todo_write', args: { items: [{ title: '只剩这一步', status: 'active' }] } }
+          : turn === 2
+            ? { name: 'verify', args: {} }
+            : { name: 'list_files', args: { path: '.' } };
+        return {
+          content: '',
+          toolCalls: [{ id: `call_${turn}`, name: step.name, arguments: JSON.stringify(step.args) }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    await developCommand({
+      prompt: '做一个收尾测试',
+      outDir,
+      skillsDir: join(root, 'skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: { GODOT_BIN: 'godot' },
+      runner: fakeGodot,
+      maxSteps: 6,
+      allowMissingEngine: true,
+    });
+    const nudges = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; content?: string })
+      .filter((event) => event.type === 'user/message' && (event.content ?? '').includes('Step budget is nearly used'));
+    expect(nudges).toHaveLength(1);
+  }, 30_000);
+
   it('stops a development run when the token budget is exceeded', async () => {
     const developmentCase = loadDevelopmentCase(
       join(root, 'cases/development/survivor-demo.json'),

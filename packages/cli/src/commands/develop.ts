@@ -20,6 +20,7 @@ import {
   createPlanPlugin,
   createProvider,
   readBudgetPlugin,
+  type HarnessPlugin,
   type HarnessTool,
   type PlanItem,
   type HarnessToolResult,
@@ -351,6 +352,18 @@ function missingExpectedMarkers(projectDir: string, expected: string[] | undefin
  * 这里做成硬闸——先写清单，再动文件。写一条只改一行的需求也只多一次工具调用。
  */
 const MUTATING_TOOLS = new Set(['scaffold', 'compose', 'write_file', 'edit_file', 'patch']);
+
+/**
+ * 预算快用完时的收尾指令。
+ *
+ * 实测两条需求都是同一个死法：功能已经做完、verify 也过了，但它继续打磨/探索，
+ * 40 步耗尽时一次 finish 都没调用。所以到 65% 预算、只剩最后一项没勾，
+ * 就直接告诉它"停止新增改动，去 verify → 勾掉 → review_diff → finish"。
+ */
+const CLOSING_NUDGE =
+  'Step budget is nearly used. Stop polishing and stop exploring: run verify (or run_game to prove the markers), '
+  + 'tick the remaining todo_write item, call review_diff, then finish. Do not start new edits.';
+
 
 /** 去掉空白与中英文标点，只留字符本身，用来做"是不是同一条验收项"的粗略比对。 */
 function normalizeAcceptance(value: string): string {
@@ -1321,6 +1334,23 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     };
   };
 
+  /**
+   * 收尾提醒：到 65% 预算、只剩最后一项没勾、且已经 verify 过一次时催它收工。
+   * 不要求 canFinish().ok —— 那条要求计划全勾，而剩下的那一项正是"去 verify"。
+   */
+  let closingNudged = false;
+  const closingPlugin: HarnessPlugin<DevelopContext> = {
+    name: 'closing',
+    onStepStart({ session, step }) {
+      if (closingNudged || !lastVerify) return;
+      const budget = options.maxSteps ?? DEFAULT_MAX_STEPS;
+      if (step < Math.ceil(budget * 0.65)) return;
+      if (plan.remaining().length > 1) return;
+      closingNudged = true;
+      session.appendUser(CLOSING_NUDGE);
+    },
+  };
+
   // 没连上 MCP 就别把 mcp 工具递给模型：它会把步数花在"mcp 不可用"上（实测两次）。
   const availableTools = TOOLS.filter((tool) => tool.name !== 'mcp' || Boolean(context.mcp));
   const harnessTools: HarnessTool<DevelopContext>[] = availableTools.map((tool) => ({
@@ -1494,7 +1524,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     provider,
     tools: harnessTools,
     pluginTree: new AgentPluginTree<DevelopContext>([
-      { name: 'develop', plugins: [plan.plugin, readBudgetPlugin()] },
+      { name: 'develop', plugins: [plan.plugin, closingPlugin, readBudgetPlugin()] },
     ]),
     context,
     maxSteps: options.maxSteps ?? DEFAULT_MAX_STEPS,
