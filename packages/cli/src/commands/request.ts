@@ -138,6 +138,8 @@ export async function requestRun(id: string, options: RequestRunOptions) {
     runId: request.id,
     allowMissingEngine: options.allowMissingEngine,
     workspaceDir: options.workspaceDir,
+    // 验收标准跟着需求走：finish 必须逐条给出证据，否则拒绝收工
+    acceptance: request.acceptance,
   };
 
   requestSet(options.dir ?? 'requests', request.id, { status: 'running', runId: request.id });

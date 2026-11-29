@@ -93,6 +93,8 @@ export interface DevelopOptions {
   allowMissingEngine?: boolean;
   /** 读模型配置的目录（默认与 outDir 相同） */
   workspaceDir?: string;
+  /** 这条需求的验收标准；finish 必须逐条给出证据 */
+  acceptance?: string[];
 }
 
 const ENGINE_MISSING_ERROR =
@@ -303,6 +305,64 @@ function missingExpectedMarkers(projectDir: string, expected: string[] | undefin
  * 这里做成硬闸——先写清单，再动文件。写一条只改一行的需求也只多一次工具调用。
  */
 const MUTATING_TOOLS = new Set(['scaffold', 'compose', 'write_file', 'edit_file', 'patch']);
+
+/** 去掉空白与中英文标点，只留字符本身，用来做"是不是同一条验收项"的粗略比对。 */
+function normalizeAcceptance(value: string): string {
+  return value.replace(/[\s，。；、,.;:：·（）()「」“”"']/g, '').toLowerCase();
+}
+
+function acceptanceMatches(required: string, provided: string): boolean {
+  const left = normalizeAcceptance(required);
+  const right = normalizeAcceptance(provided);
+  if (!left || !right) return false;
+  if (right.includes(left) || left.includes(right)) return true;
+  // 验收项一般以功能名开头，前 6 个字相同就认为是同一条（模型常会加前后缀）
+  return left.slice(0, 6) === right.slice(0, 6);
+}
+
+/**
+ * finish 前逐条对验收项。
+ *
+ * 闸门只证明"工程能跑"，计划全勾只证明"它自己认为做完了"。真正要回答的是
+ * "需求里写的每一条，拿什么证明"。所以 finish 必须带上 acceptance: [{item, evidence}]，
+ * 缺项或证据为空都拒绝收工。
+ */
+function checkFinishAcceptance(
+  args: Record<string, unknown>,
+  required: string[] | undefined,
+): string | null {
+  if (!required || required.length === 0) return null;
+  const raw = args.acceptance;
+  const provided = (Array.isArray(raw) ? raw : [])
+    .map((entry) => {
+      const value = (entry ?? {}) as { item?: unknown; evidence?: unknown };
+      return { item: String(value.item ?? '').trim(), evidence: String(value.evidence ?? '').trim() };
+    })
+    .filter((entry) => entry.item.length > 0);
+
+  if (provided.length === 0) {
+    return [
+      'finish rejected: this request has acceptance items, so pass evidence for each:',
+      ...required.map((item, index) => `  ${index + 1}. ${item}`),
+      'Shape: {"summary":"...","acceptance":[{"item":"<验收项>","evidence":"<文件 + 标记 / verify 闸门 / 截图>"}]}',
+    ].join('\n');
+  }
+  const missing = required.filter(
+    (item) => !provided.some((entry) => acceptanceMatches(item, entry.item)),
+  );
+  if (missing.length > 0) {
+    return [
+      'finish rejected: these acceptance items have no evidence:',
+      ...missing.map((item) => `  - ${item}`),
+      'Add one entry per item with concrete evidence (which file, which marker, which gate).',
+    ].join('\n');
+  }
+  const empty = provided.filter((entry) => entry.evidence.length === 0);
+  if (empty.length > 0) {
+    return `finish rejected: evidence is empty for ${empty.map((entry) => entry.item).join(' / ')}`;
+  }
+  return null;
+}
 
 function readOnlyDenied(context: DevelopContext, tool: string): HarnessToolResult | null {
   return context.readOnly
@@ -792,6 +852,7 @@ function systemPrompt(
     'Never edit the shared kit (skills/, templates/, modules shipped with the CLI) unless the request explicitly asks to improve the shared system itself.',
     'Read what you need (2-5 files), then write. The work counts only when files change.',
     'Call finish only when verification passes AND every acceptance item in the request is met.',
+    'finish takes {"summary","acceptance":[{"item","evidence"}]}: one entry per acceptance item, evidence names the file/marker/gate that proves it. It is rejected otherwise.',
     '',
     'Selected skill:',
     skillText,
@@ -1119,6 +1180,30 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     }
   };
   const plan = createPlanPlugin<DevelopContext>({ load: loadPlan, save: savePlan });
+
+  /**
+   * 同一个工具连续失败两次，就不再让它原样重试，必须先改计划。
+   *
+   * 实测：compose 失败一次就原样再来一遍，一路撞到步数耗尽。改计划（拆小 / 换做法）
+   * 才是真的换动作，反复重试只是把预算烧在同一个错误上。
+   */
+  const repair = { failures: new Map<string, number>(), needReplan: false };
+  // todo_write 是插件提供的工具，不经过下面那层包装，所以用"计划签名变化"判断它是否被改过
+  let planSignature = '';
+  const currentPlanSignature = (): string =>
+    plan.items().map((item) => `${item.status}:${item.title}`).join('|');
+  const READ_ONLY_TOOLS = new Set([
+    'read_file', 'list_files', 'read_skill', 'verify', 'check_script', 'todo_write',
+  ]);
+  const replanDenied = (tool: string): HarnessToolResult | null => {
+    if (!repair.needReplan || READ_ONLY_TOOLS.has(tool)) return null;
+    return {
+      ok: false,
+      output:
+        'Blocked: this step already failed twice. Revise the plan with todo_write '
+        + '(split the step, or change the approach) before retrying. Repeating the same call will not help.',
+    };
+  };
   const planFirstDenied = (tool: string): HarnessToolResult | null => {
     if (!MUTATING_TOOLS.has(tool) || plan.items().length > 0) return null;
     return {
@@ -1136,8 +1221,17 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     description: tool.description,
     execute: async (args, toolContext) => {
       const started = Date.now();
+      // 计划被改过（拆小 / 换做法）就解除"必须先重规划"的闸，并清空失败计数
+      const signature = currentPlanSignature();
+      if (signature !== planSignature) {
+        planSignature = signature;
+        repair.needReplan = false;
+        repair.failures.clear();
+      }
       emitEvent({ type: 'tool/start', tool: tool.name, args });
-      const denied = readOnlyDenied(toolContext, tool.name) ?? planFirstDenied(tool.name);
+      const denied = readOnlyDenied(toolContext, tool.name)
+        ?? planFirstDenied(tool.name)
+        ?? replanDenied(tool.name);
       if (denied) {
         emitEvent({
           type: 'tool/end',
@@ -1160,8 +1254,35 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
         });
         return { ok: false, output };
       }
+      if (tool.name === 'finish') {
+        const problem = checkFinishAcceptance(args, options.acceptance);
+        if (problem) {
+          emitEvent({
+            type: 'tool/end',
+            tool: tool.name,
+            ok: false,
+            output: problem,
+            durationMs: Date.now() - started,
+          });
+          return { ok: false, output: problem };
+        }
+      }
       try {
         const result = await tool.run(args, toolContext);
+        // 连续失败两次就不再让它原样重试；todo_write 成功即视为"换过做法"，闸门复位。
+        if (tool.name === 'todo_write' && result.ok) {
+          repair.needReplan = false;
+          repair.failures.clear();
+        } else if (result.ok) {
+          repair.failures.delete(tool.name);
+        } else {
+          const streak = (repair.failures.get(tool.name) ?? 0) + 1;
+          repair.failures.set(tool.name, streak);
+          if (streak >= 2 && !repair.needReplan) {
+            repair.needReplan = true;
+            emitEvent({ type: 'run/replan', tool: tool.name, streak });
+          }
+        }
         emitEvent({
           type: 'tool/end',
           tool: tool.name,
@@ -1172,6 +1293,9 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
         return result;
       } catch (error) {
         const output = (error as Error).message;
+        const streak = (repair.failures.get(tool.name) ?? 0) + 1;
+        repair.failures.set(tool.name, streak);
+        if (streak >= 2) repair.needReplan = true;
         emitEvent({
           type: 'tool/end',
           tool: tool.name,

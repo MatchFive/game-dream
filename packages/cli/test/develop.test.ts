@@ -217,6 +217,109 @@ describe('development case', () => {
     expect(system).toContain('same language as the request');
   }, 30_000);
 
+  it('rejects finish until every acceptance item has evidence', async () => {
+    const outDir = join(makeTempDir('gamedream accept '), 'survivor-demo');
+    const attempts: Array<Record<string, unknown>> = [
+      { summary: '做完了' },
+      { summary: '做完了', acceptance: [{ item: '闸门通过', evidence: 'G1/G2/G3 pass' }] },
+      { summary: '做完了', acceptance: [
+        { item: '闸门通过', evidence: 'G1/G2/G3 pass' },
+        { item: 'HUD 有天劫倒计时', evidence: 'survivor.gd::_build_hud' },
+      ] },
+    ];
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'acceptance-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        const args = attempts[Math.min(turn, attempts.length - 1)];
+        turn += 1;
+        return {
+          content: '',
+          toolCalls: [{ id: `call_${turn}`, name: 'finish', arguments: JSON.stringify(args) }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    await developCommand({
+      prompt: '在天劫上再做点事',
+      outDir,
+      skillsDir: join(root, 'skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: {},
+      maxSteps: 3,
+      allowMissingEngine: true,
+      acceptance: ['闸门通过', 'HUD 有天劫倒计时'],
+    });
+    const events = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; tool?: string; ok?: boolean; content?: string });
+    const finishes = events.filter((event) => event.type === 'tool/result' && event.tool === 'finish');
+    expect(finishes).toHaveLength(3);
+    expect(finishes[0]?.ok).toBe(false);
+    expect(finishes[0]?.content ?? '').toContain('acceptance');
+    expect(finishes[1]?.ok).toBe(false);
+    expect(finishes[1]?.content ?? '').toContain('HUD 有天劫倒计时');
+    expect(finishes[2]?.ok).toBe(true);
+  }, 30_000);
+
+  it('asks for a new plan when the same tool fails twice', async () => {
+    const outDir = join(makeTempDir('gamedream replan '), 'survivor-demo');
+    // 先有计划（否则被"先写清单"那条闸拦住，测不到重规划闸）
+    const steps = ['todo_write', 'compose', 'compose', 'write_file', 'todo_write', 'write_file', 'finish'];
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'replan-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        const step = steps[Math.min(turn, steps.length - 1)] ?? 'finish';
+        turn += 1;
+        // 第一次是初始计划，第二次是"失败后修订"——内容必须真的不同，否则不算改过计划
+        const args: Record<string, unknown> = step === 'todo_write'
+          ? { items: turn <= 1
+            ? [{ title: '改 compose 配置', status: 'active' }]
+            : [{ title: '拆小：只改 HUD', status: 'active' }] }
+          : step === 'write_file'
+            ? { path: 'notes.txt', content: 'x' }
+            : step === 'finish'
+              ? { summary: 'done', acceptance: [] }
+              : {};
+        return {
+          content: '',
+          toolCalls: [{ id: `call_${turn}`, name: step, arguments: JSON.stringify(args) }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    await developCommand({
+      prompt: '做一个会失败两次的改动',
+      outDir,
+      skillsDir: join(root, 'skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: {},
+      maxSteps: 7,
+      allowMissingEngine: true,
+    });
+    const events = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; tool?: string; ok?: boolean; content?: string });
+    const writes = events.filter((event) => event.type === 'tool/result' && event.tool === 'write_file');
+    // 第一次 write_file 被"先改计划"拦下；todo_write 之后再写就放行
+    expect(writes[0]?.ok).toBe(false);
+    expect(writes[0]?.content ?? '').toContain('already failed twice');
+    expect(writes[1]?.ok).toBe(true);
+  }, 30_000);
+
   it('stops a development run when the token budget is exceeded', async () => {
     const developmentCase = loadDevelopmentCase(
       join(root, 'cases/development/survivor-demo.json'),
