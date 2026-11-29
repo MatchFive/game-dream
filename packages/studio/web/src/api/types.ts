@@ -317,3 +317,24 @@ export interface RequestRecord {
 export interface RequestSummary extends RequestRecord {
   stats: RequestStats;
 }
+
+export interface ActivityPlanItem {
+  title: string;
+  status: 'pending' | 'active' | 'done' | string;
+}
+
+export interface ActivityRun {
+  steps: number;
+  finished?: boolean;
+  lastEventAt?: string;
+  tools: Array<{ tool: string; count: number }>;
+  failures: string[];
+  recent: Array<{ tool: string; ok: boolean }>;
+}
+
+export interface ProjectActivity {
+  plan: ActivityPlanItem[];
+  planUpdatedAt?: string;
+  run?: ActivityRun;
+  markers: string[];
+}

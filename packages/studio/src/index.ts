@@ -115,3 +115,13 @@ export {
   type RequestSceneRef,
   type RequestStatus,
 } from './requests.js';
+export {
+  readActivity,
+  readLastRun,
+  readPlan,
+  scanMarkers,
+  type ActivityPlanItem,
+  type ActivityRun,
+  type ActivityTool,
+  type ProjectActivity,
+} from './activity.js';

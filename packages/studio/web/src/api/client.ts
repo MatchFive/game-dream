@@ -12,6 +12,7 @@ import type {
   PolicyPayload,
   PolicyRule,
   ProjectSnapshot,
+  ProjectActivity,
   ProjectsPayload,
   RequestRecord,
   RequestStats,
@@ -121,6 +122,7 @@ export const api = {
     request<{ workflows: WorkflowInfo[]; defaultImage?: string; defaultAudio?: string }>(
       '/api/workflows',
     ),
+  activity: () => request<ProjectActivity>('/api/activity'),
   requests: () => request<{ requests: RequestSummary[] }>('/api/requests'),
   createRequest: (body: { title?: string; prompt: string; engine?: string }) =>
     post<{ request: RequestRecord; stats: RequestStats }>('/api/requests', body),

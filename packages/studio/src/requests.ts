@@ -53,11 +53,31 @@ export interface RequestRecord {
   notes?: string;
 }
 
+/**
+ * 需求可能存在两个位置：
+ * - `game/requests`：Studio 自己建的（工作台「新需求」）；
+ * - `requests`：CLI `dream request new --dir <root>/requests` 建的。
+ * 两种都是这个项目的需求，页面必须都能看到 —— 只认前者的话，
+ * 用 CLI 跑出来的需求在 Studio 里等于不存在。
+ */
 export function requestsDir(root: string): string {
-  return join(root, 'game', 'requests');
+  const fromCli = join(root, 'requests');
+  const fromStudio = join(root, 'game', 'requests');
+  if (existsSync(fromCli) && !existsSync(fromStudio)) return fromCli;
+  return fromStudio;
+}
+
+/** 所有可能的需求目录（读的时候两边都扫）。 */
+export function requestsDirs(root: string): string[] {
+  const dirs = [join(root, 'game', 'requests'), join(root, 'requests')];
+  return [...new Set(dirs)];
 }
 
 function requestFile(root: string, id: string): string {
+  for (const dir of requestsDirs(root)) {
+    const file = join(dir, `${id}.json`);
+    if (existsSync(file)) return file;
+  }
   return join(requestsDir(root), `${id}.json`);
 }
 
@@ -72,19 +92,28 @@ export function requestSlug(title: string): string {
 }
 
 export function listRequests(root: string): RequestRecord[] {
-  const directory = requestsDir(root);
-  if (!existsSync(directory)) return [];
   const records: RequestRecord[] = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-    try {
-      const parsed = JSON.parse(readFileSync(join(directory, entry.name), 'utf8')) as RequestRecord;
-      if (parsed?.schema === 1 && typeof parsed.id === 'string') records.push(normalize(parsed));
-    } catch {
-      // 坏文件跳过，别让一条脏记录挡住整张列表
+  const seen = new Set<string>();
+  for (const directory of requestsDirs(root)) {
+    if (!existsSync(directory)) continue;
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(join(directory, entry.name), 'utf8')) as RequestRecord;
+        if (parsed?.schema !== 1 || typeof parsed.id !== 'string') continue;
+        if (seen.has(parsed.id)) continue;
+        seen.add(parsed.id);
+        records.push(normalize(parsed));
+      } catch {
+        // 坏文件跳过，别让一条脏记录挡住整张列表
+      }
     }
   }
-  return records.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  // CLI 建的需求只有 createdAt（`dream request new` 不写 updatedAt），
+  // 直接比 updatedAt 会抛 TypeError，整张列表变空。
+  const stamp = (record: RequestRecord): string =>
+    record.updatedAt ?? record.createdAt ?? '';
+  return records.sort((left, right) => stamp(right).localeCompare(stamp(left)));
 }
 
 export function loadRequest(root: string, id: string): RequestRecord | undefined {
@@ -99,8 +128,11 @@ export function loadRequest(root: string, id: string): RequestRecord | undefined
 
 /** 早期记录没有 acceptance/constraints，读的时候补齐，别让页面因为缺字段崩。 */
 function normalize(record: RequestRecord): RequestRecord {
+  const createdAt = record.createdAt ?? record.updatedAt ?? new Date().toISOString();
   return {
     ...record,
+    createdAt,
+    updatedAt: record.updatedAt ?? createdAt,
     scenes: record.scenes ?? [],
     batches: record.batches ?? [],
     exports: record.exports ?? [],

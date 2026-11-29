@@ -131,6 +131,13 @@ export function MissionPage() {
   const screenshot = build?.screenshot?.url;
 
   const requestsQuery = useQuery({ queryKey: ['studio', 'requests'], queryFn: api.requests });
+  // 实现情况：计划 / 最近一轮执行 / 源码标记。CLI 跑的也算，所以这里读盘而不是读本进程的批次。
+  const activityQuery = useQuery({
+    queryKey: ['studio', 'activity'],
+    queryFn: api.activity,
+    refetchInterval: 4000,
+  });
+  const activity = activityQuery.data;
   const requests = requestsQuery.data?.requests ?? [];
   const [requestId, setRequestId] = useState<string>();
   const [draft, setDraft] = useState('');
@@ -477,6 +484,75 @@ export function MissionPage() {
         </section>
 
         <aside className="mission-col mission-col-inspector" aria-label={t('studio.inspector')}>
+          {activity && (activity.plan.length > 0 || activity.run || activity.markers.length > 0) ? (
+            <section className="inspector-block activity-block">
+              <div className="inspector-head">
+                <span>{t('studio.activity')}</span>
+                <span>
+                  {activity.markers.length} {t('studio.markers')}
+                </span>
+              </div>
+
+              {activity.plan.length > 0 ? (
+                <div className="activity-plan">
+                  <div className="activity-plan-head">
+                    <strong>
+                      {activity.plan.filter((item) => item.status === 'done').length}/{activity.plan.length}
+                    </strong>
+                    <span>{t('studio.planSteps')}</span>
+                  </div>
+                  <ul className="activity-plan-list">
+                    {activity.plan.slice(0, 5).map((item) => (
+                      <li key={item.title} className={`plan-${item.status}`}>
+                        <span className="plan-dot" />
+                        <span className="plan-title">{item.title}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {activity.run ? (
+                <div className="activity-run">
+                  <div className="activity-run-head">
+                    <span className={`stage-dot ${activity.run.finished ? 'ok' : 'bad'}`} />
+                    <strong>{t('studio.lastRunTitle')}</strong>
+                    <small>
+                      {activity.run.steps} {t('studio.stepCount')}
+                      {activity.run.lastEventAt
+                        ? ` · ${formatDate(activity.run.lastEventAt, locale)}`
+                        : ''}
+                    </small>
+                  </div>
+                  <div className="activity-tools">
+                    {activity.run.tools.slice(0, 4).map((tool) => (
+                      <span key={tool.tool} className="activity-tool">
+                        {tool.tool} ×{tool.count}
+                      </span>
+                    ))}
+                  </div>
+                  {activity.run.failures.length > 0 ? (
+                    <p className="activity-fail">
+                      {t('studio.failedTools')}: {activity.run.failures.join(' / ')}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {activity.markers.length > 0 ? (
+                <div className="activity-markers">
+                  {activity.markers.slice(0, 8).map((marker) => (
+                    <span key={marker} className="marker-chip" title={marker}>
+                      {marker.replace('GAMEDREAM_', '')}
+                    </span>
+                  ))}
+                  {activity.markers.length > 8 ? (
+                    <span className="marker-chip">+{activity.markers.length - 8}</span>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
           {activeRequest ? (
             <section className="inspector-block">
               <div className="inspector-head">

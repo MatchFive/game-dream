@@ -16,6 +16,7 @@ import { AgentManager, AGENT_POLICY_TOOLS } from './agent.js';
 import { AssetAgentManager } from './asset-agent.js';
 import { isLoopbackAddress, pickPath, type DialogRequest } from './dialog.js';
 import { createAnimationAtlas } from './animation-atlas.js';
+import { readActivity } from './activity.js';
 import {
   createRequest,
   findRequestForScene,
@@ -1857,6 +1858,12 @@ async function handleApi(
       .map((ref) => all.find((scene) => scene.id === ref.sceneId))
       .filter((scene): scene is NonNullable<typeof scene> => Boolean(scene));
     json(response, 200, { request: record, stats: requestStats(record), scenes });
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/activity') {
+    // 只读：计划、最近一轮执行痕迹、源码里的验收标记。
+    json(response, 200, readActivity(root));
     return;
   }
 
