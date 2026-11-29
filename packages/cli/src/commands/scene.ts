@@ -13,6 +13,7 @@ import {
   parseSceneSpec,
   renderSceneSvg,
   runSceneAgent,
+  type HandoffCheck,
   type Kit,
   type SceneLayout,
   type SceneValidation,
@@ -63,6 +64,8 @@ export interface SceneBuildResult {
   files: string[];
   /** 模型声明的"这份 format 做不到"的需求 */
   unmet: string[];
+  /** 交接检查（`--project` 才有）：交给地编之前该看的几条 */
+  handoff?: HandoffCheck[];
   /** 落进项目时的场景坐标（`--project` 才有） */
   scene?: {
     /** 场景目录名（对比 spec.id 可能带序号） */
@@ -136,6 +139,7 @@ async function sceneBuildIntoProject(options: SceneBuildOptions): Promise<SceneB
     traces: outcome.scene.attempts,
     unmet: outcome.scene.spec.unmet,
     files: exported.list,
+    handoff: exported.handoff,
     scene: {
       id,
       dir: exported.dir,

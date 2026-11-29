@@ -205,6 +205,14 @@ export interface SceneReview {
   at: string;
 }
 
+/** 一条交接检查：能不能直接交给地编 */
+export interface HandoffCheck {
+  id: string;
+  label: string;
+  pass: boolean;
+  detail: string;
+}
+
 /** 场景套件：决定地形配色与可用的 prefab（也决定"这是村落还是演武场"） */
 export interface SceneKit {
   id: string;

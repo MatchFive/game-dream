@@ -425,6 +425,8 @@ export interface SceneExportOutcome {
   /** 工程目录，可直接用 Godot 打开 */
   dir: string;
   files: number;
+  /** 交接检查：交给地编之前该看的几条 */
+  handoff: Array<{ id: string; label: string; pass: boolean; detail: string }>;
   /** 落盘的文件（绝对路径），含 scene.json / scene.svg */
   list: string[];
   summary: Record<string, unknown>;
@@ -522,6 +524,7 @@ export function exportScene(
   return {
     dir,
     files: result.files.length,
+    handoff: result.handoff,
     list: [
       join(dir, 'scene.json'),
       join(dir, 'scene.svg'),

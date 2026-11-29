@@ -1499,10 +1499,19 @@ export function createProgram(): Command {
             metrics: result.validation.metrics,
             scene: result.scene,
             files: result.files,
+            handoff: result.handoff,
           });
         } else {
           printLine(`Scene: ${result.layout.name} (${result.layout.buildings.length} buildings, ${result.layout.props.length} props)`);
           printLine(`Gates: ${result.finished ? 'pass' : `fail: ${result.failure ?? 'unknown'}`}`);
+          if (result.handoff && result.handoff.length > 0) {
+            // 交接检查：布局过了闸门不等于能交给地编（瓦片漏格、门被占、名字认不出）
+            const passed = result.handoff.filter((check) => check.pass).length;
+            printLine(`Handoff: ${passed}/${result.handoff.length} ready`);
+            for (const check of result.handoff) {
+              if (!check.pass) printLine(`  ! ${check.label} — ${check.detail}`);
+            }
+          }
           if (result.unmet.length > 0) {
             // 布局过了闸门，但需求里有做不到的部分——这必须看得出来
             printLine(`Not supported by this format (${result.unmet.length}):`);

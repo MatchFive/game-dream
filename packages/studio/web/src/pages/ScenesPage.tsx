@@ -29,7 +29,11 @@ export function ScenesPage() {
   const [building, setBuilding] = useState(false);
   const [notes, setNotes] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [exported, setExported] = useState<{ dir: string; files: number }>();
+  const [exported, setExported] = useState<{
+    dir: string;
+    files: number;
+    handoff?: Array<{ id: string; label: string; pass: boolean; detail: string }>;
+  }>();
 
   // 需求是场景的一个维度：从工作台点过来时带 ?request=<id>，只看这条需求产出的场景
   const [params, setParams] = useSearchParams();
@@ -98,7 +102,7 @@ export function ScenesPage() {
     setExporting(true);
     try {
       const result = await api.exportScene(active.id, 'godot');
-      setExported({ dir: result.dir, files: result.files });
+      setExported({ dir: result.dir, files: result.files, handoff: result.handoff });
       toast.push(t('scenes.exported'));
     } catch (error) {
       toast.push((error as Error).message, 'error');
@@ -406,9 +410,27 @@ export function ScenesPage() {
                 <Icon name="layers" /> {exporting ? t('scenes.exporting') : t('scenes.exportGodot')}
               </button>
               {exported && (
-                <p className="context-path">
-                  {t('scenes.exportedTo')} {exported.dir} ({exported.files} {t('scenes.exportFiles')})
-                </p>
+                <>
+                  <p className="context-path">
+                    {t('scenes.exportedTo')} {exported.dir} ({exported.files} {t('scenes.exportFiles')})
+                  </p>
+                  {exported.handoff && exported.handoff.length > 0 && (
+                    <div className="handoff-checks">
+                      <div className="eyebrow">
+                        {t('scenes.handoff')} · {exported.handoff.filter((check) => check.pass).length}/{exported.handoff.length}
+                      </div>
+                      <ul className="context-list">
+                        {exported.handoff.map((check) => (
+                          <li key={check.id}>
+                            <span className={check.pass ? 'accent' : 'warn'}>{check.pass ? '✓' : '!'}</span>{' '}
+                            {check.label}
+                            <em className="handoff-detail">{check.detail}</em>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
               )}
               <p className="context-path">
                 <Icon name="doc" /> trace {active.traceId}

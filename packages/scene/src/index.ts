@@ -53,7 +53,12 @@ export {
   type KitArtworkManifest,
 } from './art.js';
 export { SCENE_SYSTEM_PROMPT, runSceneAgent, extractJsonObject, type SceneAgentOptions, type SceneAgentResult, type SceneAttempt } from './agent.js';
-export { exportGodotScene, type GodotExportOptions, type GodotExportResult } from './export/godot.js';
+export {
+  exportGodotScene,
+  type GodotExportOptions,
+  type GodotExportResult,
+  type HandoffCheck,
+} from './export/godot.js';
 export { loadTileSource, describeTileSource } from './export/tile-art.js';
 export type { Terrain, PropKind, TileImage, TileSource } from './export/tiles.js';
 export {

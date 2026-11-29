@@ -1687,3 +1687,8 @@
   box-shadow: var(--shadow-2);
   image-rendering: pixelated;
 }
+
+/* 导出后的交接检查：能直接交给地编吗 */
+.handoff-checks { margin-top: 6px; }
+.handoff-checks .context-list li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.handoff-detail { color: var(--dim); font: 10px/1.5 var(--mono); }

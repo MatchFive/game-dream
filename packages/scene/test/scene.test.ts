@@ -1177,3 +1177,39 @@ describe('kit picking', () => {
     expect(defaultKitForKind('village').id).toBe('village-euro');
   });
 });
+
+describe('handoff checks', () => {
+  it('passes a fresh export and names every check', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream handoff report '));
+    const result = exportGodotScene(layout, dir, { flat: true });
+
+    expect(result.handoff.map((check) => check.id)).toEqual([
+      'tiles-complete',
+      'tileset-unique',
+      'entrances-free',
+      'names-readable',
+      'prefabs-present',
+      'script-guarded',
+      'walls-gated',
+    ]);
+    // 刚导出的东西必须全绿，否则这条闸门等于没有
+    const failed = result.handoff.filter((check) => !check.pass);
+    expect(failed.map((check) => `${check.id}: ${check.detail}`)).toEqual([]);
+  });
+
+  it('fails the entrance check when a door lands inside another building', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const broken = structuredClone(layout);
+    const host = broken.buildings[0];
+    const guest = broken.buildings[1];
+    // 把第二栋的门塞进第一栋的身体里：引擎里那扇门永远走不到
+    guest.entrance = [host.rect.x + 1, host.rect.y + 1];
+
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream handoff blocked '));
+    const result = exportGodotScene(broken, dir, { flat: true });
+    const check = result.handoff.find((item) => item.id === 'entrances-free');
+    expect(check?.pass).toBe(false);
+    expect(check?.detail).toContain(guest.id);
+  });
+});

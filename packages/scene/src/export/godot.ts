@@ -11,6 +11,22 @@ export interface GodotExportResult {
   files: string[];
   /** 导出摘要，写进 trace 的 export 步骤 */
   summary: Record<string, unknown>;
+  /** 交接检查：这份产物能不能直接交给地编 */
+  handoff: HandoffCheck[];
+}
+
+/**
+ * 一条交接检查。
+ *
+ * 这些不是"能不能跑"的检查（那是导航自检的事），而是"接手的人会不会踩坑"：
+ * 瓦片有没有漏格、TileSet 里有没有重复坐标、门是不是被墙/房子占了、
+ * 节点名能不能认出来、验收脚本会不会在编辑器里乱跑。
+ */
+export interface HandoffCheck {
+  id: string;
+  label: string;
+  pass: boolean;
+  detail: string;
 }
 
 export interface GodotExportOptions {
@@ -237,6 +253,94 @@ const CHECK_SCRIPT = [
 ].join('\n');
 
 /**
+ * 交接检查：把"地编能不能直接接手"拆成几条能判的。
+ *
+ * 这些和 `scene_check.gd` 的分工要说清：那边验的是**引擎里跑不跑得通**
+ * （瓦片数、导航可达、门到得了）；这里验的是**接手后不会踩坑**
+ * （漏格、重复瓦片、门被占、名字认不出、验收脚本在编辑器里乱跑）。
+ * 两边都过，才算"可以交给地编"。
+ */
+function handoffReport(input: {
+  layout: SceneLayout;
+  tscn: string;
+  tileSet: string;
+  groundCells: number;
+  prefabFiles: string[];
+}): HandoffCheck[] {
+  const { layout, tscn, tileSet, groundCells, prefabFiles } = input;
+  const checks: HandoffCheck[] = [];
+  const total = layout.bounds.width * layout.bounds.height;
+
+  checks.push({
+    id: 'tiles-complete',
+    label: '瓦片铺满整张地图',
+    pass: groundCells === total,
+    detail: `${groundCells}/${total} 格`,
+  });
+
+  // 同一个坐标写两次在 TileSetAtlasSource 里是重复定义，调色板会多出空瓦片
+  const coords = [...tileSet.matchAll(/^(\d+):(\d+)\/0 = \d+$/gm)].map((match) => `${match[1]}:${match[2]}`);
+  checks.push({
+    id: 'tileset-unique',
+    label: 'TileSet 里没有重复瓦片',
+    pass: coords.length === new Set(coords).size,
+    detail: `${coords.length} 个坐标 / ${new Set(coords).size} 个唯一`,
+  });
+
+  // 门开在房子里或墙里，等于这栋房子进不去
+  const blocks = [
+    ...layout.buildings.map((building) => building.rect),
+    ...layout.walls.map((wall) => wall.rect),
+    ...layout.cliffs.map((cliff) => cliff.rect),
+  ];
+  const inside = (rect: { x: number; y: number; w: number; h: number }, at: [number, number]): boolean =>
+    at[0] >= rect.x && at[0] < rect.x + rect.w && at[1] >= rect.y && at[1] < rect.y + rect.h;
+  const blocked = layout.buildings.filter((building) => blocks.some((rect) => inside(rect, building.entrance)));
+  checks.push({
+    id: 'entrances-free',
+    label: '每扇门前面都是空地',
+    pass: blocked.length === 0,
+    detail: blocked.length === 0 ? `${layout.buildings.length} 扇门都空着` : blocked.slice(0, 3).map((item) => item.id).join(', '),
+  });
+
+  // building-0 / prop-37 这种名字，接手的人没法按名字批量选
+  const anonymous = [...tscn.matchAll(/\[node name="((?:building|prop)-\d+)"/g)].map((match) => match[1]);
+  checks.push({
+    id: 'names-readable',
+    label: '节点名能看出是什么',
+    pass: anonymous.length === 0,
+    detail: anonymous.length === 0 ? '全部按 prefab / 种类命名' : anonymous.slice(0, 3).join(', '),
+  });
+
+  // 引用了没写出来的 prefab，Godot 打开就是一堆坏引用
+  const prefabIds = [...new Set(layout.buildings.map((building) => building.prefab))];
+  const missing = prefabIds.filter((id) => !prefabFiles.some((file) => file.endsWith(`/${id}.tscn`)));
+  checks.push({
+    id: 'prefabs-present',
+    label: '用到的 prefab 都写出来了',
+    pass: missing.length === 0,
+    detail: missing.length === 0 ? `${prefabIds.length} 个 prefab` : missing.join(', '),
+  });
+
+  checks.push({
+    id: 'script-guarded',
+    label: '验收脚本不在编辑器里乱跑',
+    pass: CHECK_SCRIPT.includes('_is_headless_check'),
+    detail: '只在 --headless 下执行',
+  });
+
+  const sealed = layout.walls.length > 0 && layout.gates.length === 0;
+  checks.push({
+    id: 'walls-gated',
+    label: '城墙上有门',
+    pass: !sealed,
+    detail: layout.walls.length === 0 ? '没有城墙' : `${layout.walls.length} 段墙 / ${layout.gates.length} 个门`,
+  });
+
+  return checks;
+}
+
+/**
  * 交接说明。
  *
  * 这个导出器的产物不是"能玩的成品"，是"地编能直接接手的初稿"：
@@ -360,7 +464,8 @@ export function exportGodotScene(
   const tileSource = loadTileSource(options.artDir, layout.kitId);
   const atlas = renderTileAtlas(layout, tileSource);
   writeFileSync(join(sceneDir, 'tiles.png'), atlas.png);
-  writeFileSync(join(sceneDir, 'tiles.tres'), tileSetResource(layout, atlas, res('tiles.png')), 'utf8');
+  const tileSetText = tileSetResource(layout, atlas, res('tiles.png'));
+  writeFileSync(join(sceneDir, 'tiles.tres'), tileSetText, 'utf8');
   const layers = buildTileLayers(layout, atlas);
 
   // 道具：单独的 2×2 图集 + Sprite2D。1 格瓦片装不下 96px 的素材（缩到 32 只剩 13px 宽）。
@@ -708,8 +813,17 @@ export function exportGodotScene(
     'utf8',
   );
 
+  const handoff = handoffReport({
+    layout,
+    tscn: lines.join('\n'),
+    tileSet: tileSetText,
+    groundCells: layers.ground.length,
+    prefabFiles,
+  });
+
   return {
     dir: outDir,
+    handoff,
     files: [
       ...(writeProject && !flat ? ['project.godot'] : []),
       `${flat ? '' : 'scene/'}scene.tscn`,

@@ -4,6 +4,7 @@ import type {
   LibraryResponse,
   LibrarySprite,
   SceneInsights,
+  HandoffCheck,
   SceneKit,
   SceneSummary,
   StoredScene,
@@ -178,7 +179,13 @@ export const api = {
   reviewScene: (id: string, body: { verdict: 'good' | 'acceptable' | 'bad'; score?: number; notes?: string }) =>
     post<{ scene: StoredScene }>(`/api/scenes/${id}/review`, body),
   exportScene: (id: string, engine: 'godot' = 'godot', artStyle: 'tile' | 'billboard' = 'billboard') =>
-    post<{ dir: string; files: number; summary: Record<string, unknown> }>(`/api/scenes/${id}/export`, {
+    post<{
+      dir: string;
+      files: number;
+      summary: Record<string, unknown>;
+      /** 交接检查：交给地编之前该看的几条 */
+      handoff?: HandoffCheck[];
+    }>(`/api/scenes/${id}/export`, {
       engine,
       artStyle,
     }),
