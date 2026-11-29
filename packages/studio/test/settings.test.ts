@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { findRunningStudio, readStudioLock, resolveWorkspaceDir, startStudioServer } from '../src/server.js';
+import {
+  findRunningStudio,
+  projectInstancePort,
+  readStudioLock,
+  resolveWorkspaceDir,
+  startStudioServer,
+} from '../src/server.js';
 import { listProjects } from '../src/projects.js';
 import {
   loadStudioSettings,
@@ -145,6 +151,43 @@ describe('studio settings and projects', () => {
       await studio.close();
     }
   });
+
+  it('gives a project one stable address and reuses the instance', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'gamedream-stable-'));
+    const project = join(workspace, 'stable-game');
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, 'index.html'), '<!doctype html>', 'utf8');
+    const studio = await startStudioServer({
+      projectDir: project,
+      workspaceDir: workspace,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    try {
+      const open = async (): Promise<string> =>
+        ((await fetch(`${studio.url}/api/projects/open`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: project }),
+        }).then((response) => response.json())) as { url: string }).url;
+
+      const first = await open();
+      const second = await open();
+      // 同一个工程两次打开必须是同一个地址：以前每次都是新的随机端口
+      expect(second).toBe(first);
+      expect(first).toContain(String(projectInstancePort(resolve(project).toLowerCase())));
+
+      // /p?path= 是不依赖端口的书签入口，直接 302 过去
+      const redirect = await fetch(
+        `${studio.url}/p?path=${encodeURIComponent(project)}`,
+        { redirect: 'manual' },
+      );
+      expect(redirect.status).toBe(302);
+      expect(redirect.headers.get('location')).toBe(first);
+    } finally {
+      await studio.close();
+    }
+  }, 30_000);
 
   it('does not mistake a filesystem root for a workspace', () => {
     // 仓库落在盘符根下（F://game-dream）时，父目录是 F://，不是工作区；

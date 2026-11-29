@@ -413,6 +413,18 @@ function clearStudioLock(workspaceDir: string, port: number): void {
   }
 }
 
+/**
+ * 项目实例的端口：按项目路径算一个稳定值（51000 起），同一工程每次打开都是同一个地址。
+ * 不直接复用 4173：主实例是"工作区/项目列表"，项目实例是"这个工程的工作台"。
+ */
+export function projectInstancePort(projectPath: string): number {
+  let hash = 0;
+  for (let index = 0; index < projectPath.length; index += 1) {
+    hash = (hash * 31 + projectPath.charCodeAt(index)) >>> 0;
+  }
+  return 51_000 + (hash % 8_000);
+}
+
 export async function startStudioServer(options: StudioServerOptions): Promise<StudioServerHandle> {
   const root = resolve(options.projectDir);
   if (!existsSync(root)) throw new Error(`project directory not found: ${root}`);
@@ -501,6 +513,12 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     agent.setDefaultProvider(settings.model.provider);
   };
   const childServers = new Set<StudioServerHandle>();
+  /**
+   * 已打开的项目实例，按项目路径去重。
+   * 以前每点一次「打开」就起一个新的随机端口实例：同一条命令刷两次，
+   * 地址从 51168 变 51204，书签、截图复现、浏览器标签全对不上。
+   */
+  const childByProject = new Map<string, StudioServerHandle>();
   const sseClients = new Set<ServerResponse>();
   const sseSequence = { value: 0 };
   let playtestChild: ReturnType<typeof spawn> | undefined;
@@ -512,6 +530,40 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
       playtestChild.kill('SIGTERM');
     }
     playtestChild = undefined;
+  };
+
+  /**
+   * 打开一个项目：同路径复用已有实例，端口按路径哈希固定。
+   * 以前每次点「打开」都是新的随机端口（51168 → 51204），地址对不上，
+   * 书签和复现都失效；现在同一工程永远同一个地址。
+   */
+  const openProjectInstance = async (projectPath: string): Promise<string> => {
+    const key = resolve(projectPath).toLowerCase();
+    const opened = childByProject.get(key);
+    if (opened) return opened.url;
+    const base = projectInstancePort(key);
+    let child: StudioServerHandle | undefined;
+    for (let offset = 0; offset < 12 && !child; offset += 1) {
+      try {
+        child = await startStudioServer({
+          projectDir: projectPath,
+          workspaceDir,
+          host,
+          port: base + offset,
+          cliEntry,
+          lock: false,
+        });
+      } catch (error) {
+        // 端口被别的进程占了就试下一个，其余错误照旧抛
+        if (!/EADDRINUSE|address already in use/i.test((error as Error).message)) {
+          throw error;
+        }
+      }
+    }
+    if (!child) throw new Error(`no free port for project instance: ${projectPath}`);
+    childServers.add(child);
+    childByProject.set(key, child);
+    return child.url;
   };
 
   const server = createServer(async (request, response) => {
@@ -542,18 +594,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
             host,
             applySettings,
             openDialog: options.openDialog ?? pickPath,
-            openProject: async (projectPath) => {
-              const child = await startStudioServer({
-                projectDir: projectPath,
-                workspaceDir,
-                host,
-                port: 0,
-                cliEntry,
-                lock: false,
-              });
-              childServers.add(child);
-              return child.url;
-            },
+            openProject: openProjectInstance,
           });
           return;
         }
@@ -605,6 +646,32 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
         response.end('Method not allowed');
         return;
       }
+      // 稳定入口：/p?path=... 保证项目实例已开，然后 302 过去。
+      // 项目实例的端口按路径哈希（打开过就固定），这里再给一个不依赖端口的书签。
+      if (pathname === '/p') {
+        const target = url.searchParams.get('path');
+        if (!target) {
+          response.writeHead(400);
+          response.end('missing ?path=');
+          return;
+        }
+        const projectPath = isAbsolute(target) ? resolve(target) : resolve(root, target);
+        if (!existsSync(projectPath) || !statSync(projectPath).isDirectory()) {
+          response.writeHead(404);
+          response.end('project not found');
+          return;
+        }
+        try {
+          const childUrl = await openProjectInstance(projectPath);
+          response.writeHead(302, { location: childUrl });
+          response.end();
+        } catch (error) {
+          response.writeHead(500);
+          response.end((error as Error).message);
+        }
+        return;
+      }
+
       // 单页应用：三条路由都返回同一份 app/index.html，由前端路由渲染。
       // 旧的多页实现已删除，/legacy/* 只是给旧书签一个回落。
       if (pathname === '/legacy' || pathname.startsWith('/legacy/')) {
