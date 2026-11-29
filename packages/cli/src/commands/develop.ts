@@ -1079,7 +1079,9 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     cachedTokens: 0,
   };
   let budgetExceeded: ManageBudgetExceeded | undefined;
-  const harnessTools: HarnessTool<DevelopContext>[] = TOOLS.map((tool) => ({
+  // 没连上 MCP 就别把 mcp 工具递给模型：它会把步数花在"mcp 不可用"上（实测两次）。
+  const availableTools = TOOLS.filter((tool) => tool.name !== 'mcp' || Boolean(context.mcp));
+  const harnessTools: HarnessTool<DevelopContext>[] = availableTools.map((tool) => ({
     name: tool.name,
     description: tool.description,
     execute: async (args, toolContext) => {
