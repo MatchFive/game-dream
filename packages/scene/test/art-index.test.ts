@@ -213,3 +213,56 @@ describe('prop art', () => {
     expect(files[0].endsWith(join('sect-arena', 'props', 'lamp.png'))).toBe(true);
   });
 });
+
+describe('prefab art affinity', () => {
+  it('prefers a building whose label matches the prefab name over a mislabelled one', () => {
+    // 真实踩到的：模型把"青篷市集摊位"标成了 spar-platform（演武台），
+    // 于是演武场正中间摆了个摊位。名字对不上的候选必须让位。
+    const sprite = (id: string, label: string, prefab: string | null, tags: string[] = []) => ({
+      id, sheet: 'sheet.png', x: 0, y: 0, w: 90, h: 90, area: 8100, index: Number(id.split('#')[1]),
+      kind: 'building' as const, label, tags, prefab, tileable: false,
+    });
+    const index: ArtIndex = {
+      version: 1,
+      createdAt: '2026-11-30T00:00:00.000Z',
+      model: 'test',
+      source: 'lib',
+      sheets: [{
+        file: 'sheet.png',
+        width: 768,
+        height: 768,
+        sprites: [
+          sprite('sheet.png#1', '青篷市集摊位', 'spar-platform'),
+          sprite('sheet.png#2', '武馆演武厅', null, ['演武']),
+          sprite('sheet.png#3', '弟子居舍', 'disciple-hut'),
+        ],
+      }],
+    };
+
+    const picks = pickPrefabArt(index, [{ id: 'spar-platform', aspect: 1 }]);
+    expect(picks).toHaveLength(1);
+    expect(picks[0].sprite.label).toBe('武馆演武厅');
+  });
+
+  it('falls back to shape when no label matches', () => {
+    const sprite = (id: string, label: string, w: number, h: number) => ({
+      id, sheet: 'sheet.png', x: 0, y: 0, w, h, area: w * h, index: Number(id.split('#')[1]),
+      kind: 'building' as const, label, tags: [], prefab: 'gate-tower', tileable: false,
+    });
+    const index: ArtIndex = {
+      version: 1,
+      createdAt: '2026-11-30T00:00:00.000Z',
+      model: 'test',
+      source: 'lib',
+      sheets: [{
+        file: 'sheet.png',
+        width: 768,
+        height: 768,
+        sprites: [sprite('sheet.png#1', '长条', 120, 60), sprite('sheet.png#2', '方块', 90, 90)],
+      }],
+    };
+    // 名字都认不出时按形态比：宽高比 2.0 的 prefab 挑 120×60，不挑 90×90
+    const picks = pickPrefabArt(index, [{ id: 'gate-tower', aspect: 2 }]);
+    expect(picks[0].sprite.label).toBe('长条');
+  });
+});

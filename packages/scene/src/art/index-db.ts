@@ -214,6 +214,37 @@ export interface PrefabArtPick {
 }
 
 /**
+ * prefab id 里的词 → 中文别名。
+ *
+ * 为什么还要这一层：模型给精灵标 prefab 时会出错——它把"青篷市集摊位"标成了
+ * spar-platform（演武台），而我们是按这个标注挑图的，于是场地中央摆了个摊位。
+ * 名字对不上标签的候选要降权，让"演武厅/练功堂"这种真·建筑赢。
+ */
+const PREFAB_HINTS: Record<string, string[]> = {
+  spar: ['演武', '擂台', '校场', '比武', '练功', '武台'],
+  platform: ['台', '坛', 'platform'],
+  hall: ['厅', '堂', '殿', '馆'],
+  gate: ['门', '牌坊', '楼', 'gate'],
+  tower: ['楼', '塔', 'tower'],
+  hut: ['居', '舍', '房', '屋', 'hut'],
+  house: ['屋', '房', '舍', 'house'],
+  weapon: ['兵器', '枪', '刀', '剑', '架', 'weapon'],
+  rack: ['架', 'rack'],
+  elixir: ['丹', '药', '阁', 'elixir'],
+  pavilion: ['阁', '亭', 'pavilion'],
+  viewing: ['观', '看台', 'viewing'],
+  disciple: ['弟子', '学徒', 'disciple'],
+};
+
+/** 名字和标签对不对得上：命中一个词记 1 分。 */
+function labelAffinity(prefabId: string, sprite: IndexedSprite): number {
+  const words = prefabId.split(/[-_.]/).flatMap((token) => PREFAB_HINTS[token] ?? []);
+  if (words.length === 0) return 0;
+  const text = `${sprite.label ?? ''} ${sprite.tags.join(' ')}`.toLowerCase();
+  return words.reduce((score, word) => (text.includes(word.toLowerCase()) ? score + 1 : score), 0);
+}
+
+/**
  * 从索引里给每个 prefab 挑一张立绘。
  *
  * 三条规则，都好解释：
@@ -226,16 +257,36 @@ export interface PrefabArtPick {
  */
 export function pickPrefabArt(
   index: ArtIndex,
-  prefabs: Array<{ id: string; aspect: number }>,
+  prefabs: Array<{ id: string; aspect: number; allowKinds?: SpriteLabel['kind'][] }>,
 ): PrefabArtPick[] {
   const picks: PrefabArtPick[] = [];
   for (const prefab of prefabs) {
-    const candidates = findSprites(index, { kind: 'building', prefab: prefab.id })
-      .filter((sprite) => sprite.w >= 48 && sprite.h >= 48);
+    // 默认只认 building；山门这类 role=landmark 的可以用"牌坊"（kind=gate）——
+    // 素材库把牌坊单独归了类，不放开的话山门永远只有色块。
+    const allowed = prefab.allowKinds ?? ['building'];
+    const bigEnough = (sprite: IndexedSprite): boolean => sprite.w >= 48 && sprite.h >= 48;
+    let candidates = allowed
+      .flatMap((kind) => findSprites(index, { kind, prefab: prefab.id }))
+      .filter(bigEnough);
+    // 模型只标出一个候选时，那个候选很可能是错的（演武台被标成市集摊位）。
+    // 这时候按**名字**再捞一批：标签里有"演武/练功/校场"的建筑也算候选。
+    if (candidates.length < 2) {
+      const byName = allowed
+        .flatMap((kind) => findSprites(index, { kind }))
+        .filter((sprite) => bigEnough(sprite) && labelAffinity(prefab.id, sprite) > 0);
+      candidates = [...new Map([...candidates, ...byName].map((sprite) => [sprite.id, sprite])).values()];
+    }
     if (candidates.length === 0) continue;
     const shapeDistance = (sprite: IndexedSprite) =>
       Math.abs(Math.log((sprite.w / sprite.h) / prefab.aspect));
+    const maxAffinity = Math.max(...candidates.map((sprite) => labelAffinity(prefab.id, sprite)));
     const sorted = [...candidates].sort((a, b) => {
+      // 先看名字对不对得上（模型标错 prefab 时，这一层能救回来），
+      // 全都对不上（maxAffinity=0）就退回纯形态比较
+      if (maxAffinity > 0) {
+        const affinity = labelAffinity(prefab.id, b) - labelAffinity(prefab.id, a);
+        if (affinity !== 0) return affinity;
+      }
       const shape = shapeDistance(a) - shapeDistance(b);
       // 形态差 10% 以内就当同档，再比面积
       if (Math.abs(shape) > 0.1) return shape;

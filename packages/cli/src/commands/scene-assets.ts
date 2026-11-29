@@ -19,6 +19,7 @@ import {
   type ArtIndex,
   type ArtQuery,
   type IndexedSprite,
+  type SpriteLabel,
 } from '@gamedream/scene';
 import { findBuiltinKit, PROP_KINDS } from '@gamedream/scene';
 
@@ -253,6 +254,14 @@ export function sceneAssetsApplyCommand(options: SceneAssetsApplyOptions): {
   const reference = largestPrefabArt(resolve(options.artDir), options.kitId);
   const prefabs = kit.prefabs.map((prefab) => ({
     id: prefab.id,
+    // 山门就是素材库里的"牌坊"：只认 building 的话它永远拿不到立绘
+    // 角色决定能用哪类素材：山门=牌坊，兵器架这类小作坊=大件道具，
+    // 其余只认 building——不能让一栋房子用上一口树的立绘
+    allowKinds: (prefab.role === 'landmark'
+      ? ['building', 'gate']
+      : prefab.role === 'workshop'
+        ? ['building', 'prop', 'decoration']
+        : ['building']) as SpriteLabel['kind'][],
     // 期望的宽高比：footprint 区间的中值。素材是 96×96 的方正小楼，
     // 拿它当 9 格宽的联排长屋会被拉成一条，所以形态要参与排序。
     aspect: ((prefab.footprint.minWidth + prefab.footprint.maxWidth) / 2)
