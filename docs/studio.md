@@ -696,3 +696,19 @@ pnpm shot http://127.0.0.1:52434/ tmp/ui.png --wait ".rail-list" --delay 800
 ```bash
 HTTP_PROXY=http://127.0.0.1:7897 HTTPS_PROXY=http://127.0.0.1:7897 npx playwright install chromium
 ```
+
+## 美术素材进工程
+
+游戏工程要贴图，就得能把素材库里的文件带进来。两个工具（`--art-dir <库根>` 开启）：
+
+| 工具 | 作用 |
+| --- | --- |
+| `list_art` | 列出库里的图片（绝对路径 + 字节数），可限定子目录 |
+| `import_art` | 把库里一个文件复制进工程：`{"from":"<库内绝对路径>","to":"assets/xxx.png"}` |
+
+两个都只允许在 `--art-dir` 之内活动，避免 agent 拿这个口子读全盘。
+`import_art` 算写操作：受"先有计划再改文件"的闸约束，也会出现在 `review_diff` 的批量步骤里。
+
+裁切不做工具：引擎里用 `AtlasTexture` 的 `region` 引用图集里的格子即可，
+这也符合"切片坐标由索引给、不由人写死"的约定——`dream scene assets index` 产出的
+index JSON 里有每张图的 sprite 矩形和标签，agent 直接读它。

@@ -267,6 +267,7 @@ export function createProgram(): Command {
     .option('--max-cost <usd>', 'stop before the next model call after this estimated USD cost')
     .option('--candidates <count>', 'generate and select among N candidates', '1')
     .option('--workspace <dir>', 'read model settings from <dir>/.gamedream/studio')
+    .option('--art-dir <dir>', 'art library root for list_art/import_art')
     .option('--mcp-config <files>', 'MCP config files, comma-separated')
     .option('--mcp-server <names>', 'MCP server names, comma-separated')
     .option('--resume', 'resume the saved session in --out')
@@ -298,6 +299,7 @@ export function createProgram(): Command {
           maxCost?: string;
           candidates: string;
           workspace?: string;
+          artDir?: string;
           mcpConfig?: string;
           mcpServer: string;
           resume?: boolean;
@@ -347,6 +349,7 @@ export function createProgram(): Command {
             visual: options.visual,
             expectedMarkers: selected?.expected_markers,
             workspaceDir: options.workspace,
+            artDir: options.artDir,
             mcpConfig: options.mcpConfig,
             mcpConfigs: options.mcpConfig
               ?.split(',')
@@ -1374,6 +1377,7 @@ export function createProgram(): Command {
     .option('--provider <kind>', 'auto | fake | openai', 'fake')
     .option('--max-steps <count>', 'maximum tool steps', '24')
     .option('--workspace <dir>', 'read model settings from <dir>/.gamedream/studio')
+    .option('--art-dir <dir>', 'art library root for list_art/import_art')
     .option('--visual', 'run G6 screenshot gate')
     .option('--allow-missing-engine', 'run tools even when no engine is installed')
     .action(async (id: string, options: {
@@ -1383,6 +1387,7 @@ export function createProgram(): Command {
       provider: string;
       maxSteps: string;
       workspace?: string;
+      artDir?: string;
       visual?: boolean;
       allowMissingEngine?: boolean;
     }) => {
@@ -1396,6 +1401,7 @@ export function createProgram(): Command {
           visual: options.visual,
           allowMissingEngine: options.allowMissingEngine,
           workspaceDir: options.workspace,
+          artDir: options.artDir,
         });
         if (report.plan?.length) {
           printLine('plan:');

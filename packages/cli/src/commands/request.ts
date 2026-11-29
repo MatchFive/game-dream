@@ -113,6 +113,8 @@ export interface RequestRunOptions {
   allowMissingEngine?: boolean;
   /** 读模型配置的目录（默认与 outDir 相同；工程在别处时指到工作区） */
   workspaceDir?: string;
+  /** 美术素材库根目录 */
+  artDir?: string;
 }
 
 /**
@@ -140,6 +142,7 @@ export async function requestRun(id: string, options: RequestRunOptions) {
     workspaceDir: options.workspaceDir,
     // 验收标准跟着需求走：finish 必须逐条给出证据，否则拒绝收工
     acceptance: request.acceptance,
+    artDir: options.artDir,
   };
 
   requestSet(options.dir ?? 'requests', request.id, { status: 'running', runId: request.id });

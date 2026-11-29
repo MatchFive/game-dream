@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeTempDir } from '@gamedream/testing';
@@ -460,6 +460,60 @@ describe('development case', () => {
       .map((line) => JSON.parse(line) as { type: string; content?: string })
       .filter((event) => event.type === 'user/message' && (event.content ?? '').includes('Step budget is nearly used'));
     expect(nudges).toHaveLength(1);
+  }, 30_000);
+
+  it('can list and import art from the configured library', async () => {
+    const root = makeTempDir('gamedream art ');
+    const outDir = join(root, 'game');
+    mkdirSync(outDir, { recursive: true });
+    const artDir = join(root, 'art');
+    mkdirSync(artDir, { recursive: true });
+    // 一个最小 PNG 头就够：这个工具只做复制，不解码
+    writeFileSync(join(artDir, 'Meadow_01.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'art-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        const steps = [
+          { name: 'todo_write', args: { items: [{ title: '导入地面图', status: 'active' }] } },
+          { name: 'list_art', args: {} },
+          { name: 'import_art', args: { from: join(artDir, 'Meadow_01.png'), to: 'assets/ground/meadow.png' } },
+          { name: 'review_diff', args: {} },
+          { name: 'finish', args: { summary: 'art imported', acceptance: [] } },
+        ];
+        const step = steps[Math.min(turn, steps.length - 1)]!;
+        turn += 1;
+        return {
+          content: '',
+          toolCalls: [{ id: `call_${turn}`, name: step.name, arguments: JSON.stringify(step.args) }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    await developCommand({
+      prompt: '把地面图导进来',
+      outDir,
+      skillsDir: join('skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: {},
+      maxSteps: 5,
+      allowMissingEngine: true,
+      artDir,
+    });
+    expect(existsSync(join(outDir, 'assets', 'ground', 'meadow.png'))).toBe(true);
+    const events = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; tool?: string; ok?: boolean; content?: string });
+    const listed = events.find((event) => event.type === 'tool/result' && event.tool === 'list_art');
+    expect(listed?.content ?? '').toContain('Meadow_01.png');
+    const imported = events.find((event) => event.type === 'tool/result' && event.tool === 'import_art');
+    expect(imported?.ok).toBe(true);
   }, 30_000);
 
   it('stops a development run when the token budget is exceeded', async () => {

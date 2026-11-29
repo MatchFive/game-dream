@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -96,6 +97,8 @@ export interface DevelopOptions {
   workspaceDir?: string;
   /** 这条需求的验收标准；finish 必须逐条给出证据 */
   acceptance?: string[];
+  /** 美术素材库根目录；list_art/import_art 只在这个目录里活动 */
+  artDir?: string;
 }
 
 const ENGINE_MISSING_ERROR =
@@ -351,7 +354,7 @@ function missingExpectedMarkers(projectDir: string, expected: string[] | undefin
  * 步数用完时只有 2/8 项被勾掉。事后补的"第 3 步催拆计划"是提醒，管不住；
  * 这里做成硬闸——先写清单，再动文件。写一条只改一行的需求也只多一次工具调用。
  */
-const MUTATING_TOOLS = new Set(['scaffold', 'compose', 'write_file', 'edit_file', 'patch']);
+const MUTATING_TOOLS = new Set(['scaffold', 'compose', 'write_file', 'edit_file', 'patch', 'import_art']);
 
 /**
  * 预算快用完时的收尾指令。
@@ -572,6 +575,78 @@ const TOOLS: Tool[] = [
       } catch (error) {
         return { ok: false, output: (error as Error).message };
       }
+    },
+  },
+  {
+    name: 'list_art',
+    description:
+      'List image files in the configured art library (or one subfolder). Returns absolute paths with byte size. '
+      + 'Pair with understand_image (mcp) when you need to see what a sheet contains, and with the art index JSON '
+      + 'for sprite rects and labels.',
+    async run(args, context) {
+      if (!context.artDir) {
+        return { ok: false, output: 'no art library configured: pass --art-dir <dir> when starting the run' };
+      }
+      const base = String(args.dir ?? context.artDir);
+      const rootResolved = resolve(context.artDir);
+      const target = resolve(base);
+      if (!target.startsWith(rootResolved)) {
+        return { ok: false, output: `path escapes the art library: ${base}` };
+      }
+      if (!existsSync(target) || !statSync(target).isDirectory()) {
+        return { ok: false, output: `not a directory: ${base}` };
+      }
+      const limit = Math.min(400, Math.max(1, Number(args.limit ?? 120) || 120));
+      const names = readdirSync(target)
+        .filter((name) => /\.(png|jpg|jpeg|webp)$/i.test(name))
+        .sort()
+        .slice(0, limit);
+      const rows = names.map((name) => {
+        const full = join(target, name);
+        let size = 0;
+        try {
+          size = statSync(full).size;
+        } catch {
+          size = 0;
+        }
+        return `${name}\t${size}`;
+      });
+      return {
+        ok: true,
+        output: `${target}  (${names.length} images)\n${rows.join('\n') || '(none)'}`,
+      };
+    },
+  },
+  {
+    name: 'import_art',
+    description:
+      'Copy one file from the art library into the project: {"from":"<absolute path in the library>","to":"assets/xxx.png"}. '
+      + 'Use it to bring a sheet or a background into res://assets; then reference a sprite with AtlasTexture region.',
+    async run(args, context) {
+      if (!context.artDir) {
+        return { ok: false, output: 'no art library configured: pass --art-dir <dir> when starting the run' };
+      }
+      const from = String(args.from ?? '');
+      const to = String(args.to ?? '');
+      if (!from || !to) return { ok: false, output: 'from and to are required' };
+      const rootResolved = resolve(context.artDir);
+      const source = resolve(from);
+      if (!source.startsWith(rootResolved)) {
+        return { ok: false, output: `source must live inside the art library: ${from}` };
+      }
+      if (!existsSync(source) || !statSync(source).isFile()) {
+        return { ok: false, output: `not a file: ${from}` };
+      }
+      const destination = inside(context.outDir, to);
+      if (!/\.(png|jpg|jpeg|webp)$/i.test(destination)) {
+        return { ok: false, output: 'destination must be an image path' };
+      }
+      mkdirSync(dirname(destination), { recursive: true });
+      copyFileSync(source, destination);
+      return {
+        ok: true,
+        output: `copied ${from} -> ${to} (${statSync(destination).size} bytes)`,
+      };
     },
   },
   {
@@ -1313,7 +1388,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     plan.items().map((item) => `${item.status}:${item.title}`).join('|');
   // run_game 是只读的诊断：跑一次游戏读 stdout，不改文件，重规划闸不该拦它
   const READ_ONLY_TOOLS = new Set([
-    'read_file', 'list_files', 'read_skill', 'verify', 'check_script', 'run_game', 'todo_write',
+    'read_file', 'list_files', 'read_skill', 'verify', 'check_script', 'run_game', 'list_art', 'todo_write',
   ]);
   const replanDenied = (tool: string): HarnessToolResult | null => {
     if (!repair.needReplan || READ_ONLY_TOOLS.has(tool)) return null;
@@ -1459,7 +1534,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
         if (result.ok && MUTATING_TOOLS.has(tool.name)) {
           lastMutationSeq = seq;
           lastMutationTool = tool.name;
-          if (tool.name === 'scaffold' || tool.name === 'compose') {
+          if (tool.name === 'scaffold' || tool.name === 'compose' || tool.name === 'import_art') {
             bulkSteps.set(tool.name, (bulkSteps.get(tool.name) ?? 0) + 1);
           } else if (snapshotPath) {
             const entry = edits.get(snapshotPath);
