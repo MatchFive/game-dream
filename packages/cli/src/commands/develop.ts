@@ -1024,7 +1024,10 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
   );
   const mcpTools = sortedMcpTools.map((tool) => tool.qualifiedName);
   const nativeTools = Boolean(provider.completeChatWithUsage);
-  const system = systemPrompt(skillText, sortedMcpTools, nativeTools);
+  // 计划标题的语言按需求本身定：写死"用需求的语言"时，模型会把英文脚手架当成需求语言
+  const planLanguage = /[\u4e00-\u9fa5]/.test(options.prompt) ? 'Chinese (中文)' : 'English';
+  const system = `${systemPrompt(skillText, sortedMcpTools, nativeTools)}\n`
+    + `Write todo_write step titles in ${planLanguage}: that is the language the person wrote the request in.`;
   const sessionPath = join(options.outDir, '.gamedream', 'session.json');
   let resumed = false;
   let forked: string | undefined;

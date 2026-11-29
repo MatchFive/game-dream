@@ -666,6 +666,10 @@ expose it on a public interface.
      计划签名变了才解闸；
   4. **finish 要逐条给验收证据**：需求里的每条验收标准都要在
      `finish {acceptance:[{item,evidence}]}` 里对上，缺项或证据为空直接拒绝。
+
+运行时的验收只认 `run_game`：它 `--headless --quit-after N` 跑一次，返回 exit code、
+去重排序后的 `GAMEDREAM_*` 标记和 stdout 尾部。以前的 agent 拿不到运行时输出，
+只能反复读日志猜"标记到底打没打出来"。
 - **提醒**：第 3 步还没有计划，就插一句要求先拆步骤；连续读 24 步不动手，读工具直接拒绝。
 
 这么做是因为实测：一口气实现「计时器 + Boss + 境界 + HUD」时，模型会在一次回复里想完整套，
