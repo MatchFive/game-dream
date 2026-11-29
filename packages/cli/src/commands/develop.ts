@@ -423,7 +423,7 @@ const TOOLS: Tool[] = [
   {
     name: 'read_file',
     description:
-      'Read a UTF-8 file relative to the generated project. For files longer than ~200 lines, page with '
+      'Read a UTF-8 file relative to the generated project. The default returns the whole file; for very long files page with '
       + 'offset (1-based line to start at) and limit (number of lines, default 200, max 400). '
       + 'The reply says which lines were returned and how many the file has.',
     async run(args, context) {
@@ -437,9 +437,9 @@ const TOOLS: Tool[] = [
         // 大文件必须能翻页：不给分页时模型会编造 offset/start_line 之类的参数反复试，
         // 把整个 step 预算耗在"读不到后半段"上（survivor.gd 536 行就是这么卡住的）。
         const rawOffset = Number(args.offset ?? args.start_line ?? 1);
-        const rawLimit = Number(args.limit ?? args.lines ?? 200);
+        const rawLimit = Number(args.limit ?? args.lines ?? 2000);
         const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 1;
-        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(400, Math.floor(rawLimit)) : 200;
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(2000, Math.floor(rawLimit)) : 2000;
         const from = offset - 1;
         const slice = lines.slice(from, from + limit);
         const body = slice
@@ -450,6 +450,48 @@ const TOOLS: Tool[] = [
           ? `\n… ${lines.length - (from + slice.length)} more lines; call read_file again with offset=${from + slice.length + 1}`
           : '';
         return { ok: true, output: `${header}\n${body}${footer}` };
+      } catch (error) {
+        return { ok: false, output: (error as Error).message };
+      }
+    },
+  },
+  {
+    name: 'edit_file',
+    description:
+      'Replace an exact snippet inside a file: {"path","old_string","new_string","replace_all"}. '
+      + 'This is the preferred way to change existing code — it needs only the lines you touch, '
+      + 'not the whole file. old_string must match exactly (including indentation); it must appear '
+      + 'once unless replace_all is true.',
+    async run(args, context) {
+      const denied = readOnlyDenied(context, 'write_file');
+      if (denied) return denied;
+      try {
+        const path = inside(context.outDir, String(args.path ?? ''));
+        if (!existsSync(path) || statSync(path).isDirectory()) {
+          return { ok: false, output: `not a file: ${args.path}` };
+        }
+        const text = readFileSync(path, 'utf8');
+        const oldString = String(args.old_string ?? '');
+        const newString = String(args.new_string ?? '');
+        if (!oldString) return { ok: false, output: 'old_string is required' };
+        const occurrences = text.split(oldString).length - 1;
+        if (occurrences === 0) {
+          return {
+            ok: false,
+            output: `old_string not found in ${args.path}. Copy it exactly from read_file output (indentation matters).`,
+          };
+        }
+        if (occurrences > 1 && args.replace_all !== true) {
+          return {
+            ok: false,
+            output: `old_string appears ${occurrences} times in ${args.path}. Include more surrounding lines, or pass replace_all: true.`,
+          };
+        }
+        const next = args.replace_all === true
+          ? text.split(oldString).join(newString)
+          : text.replace(oldString, newString);
+        writeFileSync(path, next, 'utf8');
+        return { ok: true, output: `edited ${args.path} (${occurrences} match${occurrences > 1 ? 'es' : ''})` };
       } catch (error) {
         return { ok: false, output: (error as Error).message };
       }
@@ -706,7 +748,7 @@ function systemPrompt(
     'Available tools:',
     ...TOOLS.map((tool) => `- ${tool.name}: ${tool.description}`),
     ...mcpLines,
-    'Start with scaffold. Verify, inspect failures, patch files with write_file, and verify again.',
+    'Start with scaffold. Verify, inspect failures, then change code with edit_file (small, exact snippets) or write_file (whole file), and verify again.',
     'Call finish only when verification passes AND every acceptance item in the request is met.',
     '',
     'Selected skill:',
@@ -1115,7 +1157,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     },
     onSession: () => saveSession(),
     onToolResult: (tool, result) => {
-      if (result.ok && (tool === 'write_file' || tool === 'patch' || tool === 'compose' || tool === 'scaffold')) {
+      if (result.ok && (tool === 'write_file' || tool === 'edit_file' || tool === 'patch' || tool === 'compose' || tool === 'scaffold')) {
         mutated = true;
       }
       appendFileSync(
