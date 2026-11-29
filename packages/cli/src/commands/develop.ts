@@ -295,6 +295,15 @@ function missingExpectedMarkers(projectDir: string, expected: string[] | undefin
   }
 }
 
+/**
+ * 没有计划就不许改文件。
+ *
+ * 实测：天劫那条需求要跨 4 个子系统，模型从第 1 步一路写到第 60 步都没拆过步骤，
+ * 步数用完时只有 2/8 项被勾掉。事后补的"第 3 步催拆计划"是提醒，管不住；
+ * 这里做成硬闸——先写清单，再动文件。写一条只改一行的需求也只多一次工具调用。
+ */
+const MUTATING_TOOLS = new Set(['scaffold', 'compose', 'write_file', 'edit_file', 'patch']);
+
 function readOnlyDenied(context: DevelopContext, tool: string): HarnessToolResult | null {
   return context.readOnly
     ? {
@@ -776,6 +785,7 @@ function systemPrompt(
     ...mcpLines,
     'Start by splitting the request: call todo_write with 3-8 concrete steps (one subsystem each), exactly one active. A request that needs several systems is not one edit.',
     'Write the plan step titles in the same language as the request (a Chinese request gets Chinese steps) — the list is read by the person who wrote the request.',
+    'The harness blocks every write (scaffold/compose/write_file/edit_file/patch) until todo_write has a plan; do not try to write first.',
     'Then execute the plan step by step: read only that step\'s files, edit them, mark the step done in todo_write, move to the next. Never try to write the whole feature in one reply.',
     'Start with scaffold only if the project is empty. Verify, inspect failures, then change code with edit_file (small, exact snippets) or write_file (whole file), and verify again.',
     'modules/ and game/ inside the project are THIS GAME copies of the preset systems — edit them freely.',
@@ -1080,6 +1090,45 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     cachedTokens: 0,
   };
   let budgetExceeded: ManageBudgetExceeded | undefined;
+  // 计划落盘在项目里，按需求文本区分：同一条需求重跑就接着做剩下的步骤，
+  // 换一条需求就重新拆（否则上一轮没做完的清单会把新的运行永远卡在"不能 finish"）。
+  const planFile = join(options.outDir, '.gamedream', 'plan.json');
+  const planKey = createHash('sha1').update(options.prompt).digest('hex').slice(0, 12);
+  const loadPlan = (): PlanItem[] | undefined => {
+    try {
+      const raw = JSON.parse(readFileSync(planFile, 'utf8')) as {
+        key?: string;
+        items?: PlanItem[];
+      };
+      if (raw?.key !== planKey || !Array.isArray(raw.items)) return undefined;
+      return raw.items;
+    } catch {
+      return undefined;
+    }
+  };
+  const savePlan = (items: PlanItem[]): void => {
+    try {
+      mkdirSync(dirname(planFile), { recursive: true });
+      writeFileSync(
+        planFile,
+        `${JSON.stringify({ key: planKey, items, updatedAt: new Date().toISOString() }, null, 2)}\n`,
+        'utf8',
+      );
+    } catch {
+      // 计划存不下不该让整轮跑失败
+    }
+  };
+  const plan = createPlanPlugin<DevelopContext>({ load: loadPlan, save: savePlan });
+  const planFirstDenied = (tool: string): HarnessToolResult | null => {
+    if (!MUTATING_TOOLS.has(tool) || plan.items().length > 0) return null;
+    return {
+      ok: false,
+      output:
+        'Blocked: no plan yet. Call todo_write first (3-8 steps for a feature, 2-4 for a small change), '
+        + 'then change files. A request spanning several systems cannot be one edit.',
+    };
+  };
+
   // 没连上 MCP 就别把 mcp 工具递给模型：它会把步数花在"mcp 不可用"上（实测两次）。
   const availableTools = TOOLS.filter((tool) => tool.name !== 'mcp' || Boolean(context.mcp));
   const harnessTools: HarnessTool<DevelopContext>[] = availableTools.map((tool) => ({
@@ -1088,7 +1137,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     execute: async (args, toolContext) => {
       const started = Date.now();
       emitEvent({ type: 'tool/start', tool: tool.name, args });
-      const denied = readOnlyDenied(toolContext, tool.name);
+      const denied = readOnlyDenied(toolContext, tool.name) ?? planFirstDenied(tool.name);
       if (denied) {
         emitEvent({
           type: 'tool/end',
@@ -1134,35 +1183,6 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
       }
     },
   }));
-  // 计划落盘在项目里，按需求文本区分：同一条需求重跑就接着做剩下的步骤，
-  // 换一条需求就重新拆（否则上一轮没做完的清单会把新的运行永远卡在"不能 finish"）。
-  const planFile = join(options.outDir, '.gamedream', 'plan.json');
-  const planKey = createHash('sha1').update(options.prompt).digest('hex').slice(0, 12);
-  const loadPlan = (): PlanItem[] | undefined => {
-    try {
-      const raw = JSON.parse(readFileSync(planFile, 'utf8')) as {
-        key?: string;
-        items?: PlanItem[];
-      };
-      if (raw?.key !== planKey || !Array.isArray(raw.items)) return undefined;
-      return raw.items;
-    } catch {
-      return undefined;
-    }
-  };
-  const savePlan = (items: PlanItem[]): void => {
-    try {
-      mkdirSync(dirname(planFile), { recursive: true });
-      writeFileSync(
-        planFile,
-        `${JSON.stringify({ key: planKey, items, updatedAt: new Date().toISOString() }, null, 2)}\n`,
-        'utf8',
-      );
-    } catch {
-      // 计划存不下不该让整轮跑失败
-    }
-  };
-  const plan = createPlanPlugin<DevelopContext>({ load: loadPlan, save: savePlan });
 
   const loop = new AgentLoop<DevelopContext>({
     system,

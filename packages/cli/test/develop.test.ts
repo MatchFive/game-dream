@@ -132,6 +132,59 @@ describe('development case', () => {
     expect(types).toContain('run/end');
   }, 30_000);
 
+  it('refuses to touch files before a plan exists', async () => {
+    // 硬闸：没有 todo_write 就改文件一律拒绝。提醒管不住模型，闸门才管得住。
+    const outDir = join(makeTempDir('gamedream plan-gate '), 'survivor-demo');
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'plan-gate',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        turn += 1;
+        if (turn === 1) {
+          return {
+            content: '',
+            toolCalls: [{
+              id: 'call_1',
+              name: 'edit_file',
+              arguments: JSON.stringify({
+                path: 'modules/system.survivor/src/survivor.gd',
+                old_string: 'func _ready() -> void:',
+                new_string: 'func _ready() -> void://n//tprint("changed")',
+              }),
+            }],
+            usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+          };
+        }
+        return {
+          content: '',
+          toolCalls: [{ id: 'call_2', name: 'finish', arguments: '{}' }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    const report = await developCommand({
+      prompt: '在 HUD 上加天劫倒计时，并让 Boss 在破境后消失',
+      outDir,
+      skillsDir: join(root, 'skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: {},
+      maxSteps: 2,
+      allowMissingEngine: true,
+    });
+    const events = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; tool?: string; ok?: boolean; content?: string });
+    const blocked = events.find((event) => event.type === 'tool/result' && event.tool === 'edit_file');
+    expect(blocked?.ok).toBe(false);
+    expect(blocked?.content ?? '').toContain('Call todo_write first');
+  }, 30_000);
+
   it('asks for the plan in the language of the request', async () => {
     // 左栏直接显示这些步骤标题，中文需求配英文步骤等于没翻译。
     const outDir = join(makeTempDir('gamedream plan-lang '), 'survivor-demo');
