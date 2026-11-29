@@ -1389,3 +1389,47 @@ describe('exported instances', () => {
     expect(drift.missing[0]).toContain(victim.prefab);
   });
 });
+
+describe('arena presets', () => {
+  const spec = (over: Record<string, unknown>) => ({
+    ...baseSpec,
+    id: 'arena-preset',
+    name: '演武场',
+    kind: 'arena' as const,
+    kitId: 'sect-arena',
+    bounds: { width: 72, height: 64 },
+    required: [],
+    water: 'none' as const,
+    decor: 0.3,
+    walls: { enabled: true, thickness: 1, setback: 3 },
+    ...over,
+  });
+
+  it('twin puts two platforms face to face instead of one centre stage', () => {
+    const centre = buildSceneWithTrace(spec({ preset: 'center' }), sectArenaKit);
+    const twin = buildSceneWithTrace(spec({ preset: 'twin' }), sectArenaKit);
+    expect(centre.layout.lots.filter((lot) => lot.kind === 'plaza')).toHaveLength(1);
+    expect(twin.layout.lots.filter((lot) => lot.kind === 'plaza')).toHaveLength(2);
+    // 两座台 = 两个战场锚点，外圈只沿两侧排（南北被台占了）
+    expect(twin.layout.anchors.filter((anchor) => anchor.kind === 'poi')).toHaveLength(2);
+    expect(twin.layout.roads.length).toBeGreaterThan(centre.layout.roads.length);
+    expect(twin.validation.pass).toBe(true);
+    expect(twin.validation.metrics.entranceCoverage).toBe(1);
+  });
+
+  it('never leaves a door covered by a later building', () => {
+    // 门是"先摆的楼"定的，后摆的楼如果盖上去，这栋就永远进不去。
+    // 修法是摆完就把门口那格占住——这条测试锁住它。
+    for (const seed of [3, 5, 7, 11, 17]) {
+      for (const preset of ['center', 'twin'] as const) {
+        const { layout, validation } = buildSceneWithTrace(spec({ preset, seed }), sectArenaKit);
+        const blocked = layout.buildings.filter((building) => layout.buildings.some((other) =>
+          other !== building
+          && building.entrance[0] >= other.rect.x && building.entrance[0] < other.rect.x + other.rect.w
+          && building.entrance[1] >= other.rect.y && building.entrance[1] < other.rect.y + other.rect.h));
+        expect(blocked.map((item) => item.id)).toEqual([]);
+        expect(validation.metrics.entranceCoverage).toBe(1);
+      }
+    }
+  });
+});

@@ -47,28 +47,56 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
   const walls: WallSegment[] = [];
   const gates: Gate[] = [];
 
-  // 1. 场地：中心一块石台。尺寸按短边取，保证四条边都留得下建筑带。
-  const plazaW = clamp(Math.round(Math.min(W, H) * 0.46), 12, 34);
-  const plazaH = clamp(Math.round(Math.min(W, H) * 0.4), 12, 30);
-  const plaza: Rect = {
-    x: Math.floor((W - plazaW) / 2),
-    y: Math.floor((H - plazaH) / 2),
-    w: plazaW,
-    h: plazaH,
-  };
-  grid.fill(plaza.x, plaza.y, plaza.w, plaza.h, 'plaza');
-  lots.push({ id: 'plaza-center', kind: 'plaza', rect: plaza });
+  // 1. 场地。center：一块中心石台；twin：南北两座方台对峙，中间一条走廊。
+  const twin = spec.preset === 'twin';
+  const shortSide = Math.min(W, H);
+  const plazas: Rect[] = [];
+  if (!twin) {
+    const plazaW = clamp(Math.round(shortSide * 0.46), 12, 34);
+    const plazaH = clamp(Math.round(shortSide * 0.4), 12, 30);
+    plazas.push({
+      x: Math.floor((W - plazaW) / 2),
+      y: Math.floor((H - plazaH) / 2),
+      w: plazaW,
+      h: plazaH,
+    });
+  } else {
+    // 两座方台各占不到三分之一，中间那段是主战场——"对峙"这个结构靠间距表达
+    const size = clamp(Math.round(shortSide * 0.3), 10, 22);
+    const inset = Math.max(MARGIN + 2, Math.round(H * 0.12));
+    plazas.push({ x: Math.floor((W - size) / 2), y: inset, w: size, h: size });
+    plazas.push({ x: Math.floor((W - size) / 2), y: H - inset - size, w: size, h: size });
+  }
+  plazas.forEach((rect, index) => {
+    grid.fill(rect.x, rect.y, rect.w, rect.h, 'plaza');
+    const id = plazas.length === 1 ? 'plaza-center' : index === 0 ? 'plaza-north' : 'plaza-south';
+    lots.push({ id, kind: 'plaza', rect });
+  });
+  const plaza = plazas[0];
+  const midX = Math.floor(W / 2);
+  const midY = Math.floor(H / 2);
+  // 甬道与门洞的中线：单台对着台心，双台对着图心（两台之间那条走廊）。
+  // 单台别用 midX——W 和台宽奇偶不同时会差一格，门和路就对不齐。
+  const laneX = twin ? midX : plaza.x + Math.floor(plaza.w / 2);
+  const laneY = twin ? midY : plaza.y + Math.floor(plaza.h / 2);
 
   // 2. 四条甬道：从四边通到台前。道路宽度决定门洞宽度，两边必须是同一个数。
   const avenueW = clamp(spec.roads.mainWidth, 3, 6);
-  const cx = plaza.x + Math.floor(plaza.w / 2);
-  const cy = plaza.y + Math.floor(plaza.h / 2);
-  const avenues: Array<{ id: string; points: Array<[number, number]>; from: number }> = [
-    { id: 'avenue-n', points: [[cx, MARGIN], [cx, plaza.y]], from: 0 },
-    { id: 'avenue-s', points: [[cx, plaza.y + plaza.h], [cx, H - MARGIN - 1]], from: 2 },
-    { id: 'avenue-w', points: [[MARGIN, cy], [plaza.x, cy]], from: 3 },
-    { id: 'avenue-e', points: [[plaza.x + plaza.w, cy], [W - MARGIN - 1, cy]], from: 1 },
-  ];
+  // 单台：四边都通到台前。双台：南北各一段 + 中间连接段，东西向从走廊两侧进来。
+  const avenues: Array<{ id: string; points: Array<[number, number]> }> = twin
+    ? [
+        { id: 'avenue-n', points: [[midX, MARGIN], [midX, plazas[0].y]] },
+        { id: 'avenue-c', points: [[midX, plazas[0].y + plazas[0].h], [midX, plazas[1].y]] },
+        { id: 'avenue-s', points: [[midX, plazas[1].y + plazas[1].h], [midX, H - MARGIN - 1]] },
+        { id: 'avenue-w', points: [[MARGIN, midY], [plazas[0].x, midY]] },
+        { id: 'avenue-e', points: [[plazas[0].x + plazas[0].w, midY], [W - MARGIN - 1, midY]] },
+      ]
+    : [
+        { id: 'avenue-n', points: [[laneX, MARGIN], [laneX, plaza.y]] },
+        { id: 'avenue-s', points: [[laneX, plaza.y + plaza.h], [laneX, H - MARGIN - 1]] },
+        { id: 'avenue-w', points: [[MARGIN, laneY], [plaza.x, laneY]] },
+        { id: 'avenue-e', points: [[plaza.x + plaza.w, laneY], [W - MARGIN - 1, laneY]] },
+      ];
   for (const avenue of avenues) {
     roads.push({ id: avenue.id, kind: 'main', width: avenueW, points: avenue.points });
     forEachCell(avenue.points, (x, y) => {
@@ -91,6 +119,9 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
     const entrance = entranceFor(rect, facing);
     if (!grid.walkable(entrance[0], entrance[1])) return false;
     grid.fill(rect.x, rect.y, rect.w, rect.h, 'building');
+    // 把门口那一格占住：不然后面一栋可以盖在人家门上，造出"门被堵死"的楼。
+    // 标成 road 是让 rectFree 拒绝它（那里只接受 empty/plaza），同时它本来就该能走。
+    grid.fill(entrance[0], entrance[1], 1, 1, 'road');
     const building: Building = {
       id: `building-${buildingIndex}`,
       prefab: prefab.id,
@@ -122,23 +153,25 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
   };
 
   if (platform) {
-    const w = clamp(Math.round(plaza.w * 0.42), platform.footprint.minWidth, Math.min(platform.footprint.maxWidth, plaza.w - 4));
-    const h = clamp(Math.round(plaza.h * 0.42), platform.footprint.minHeight, Math.min(platform.footprint.maxHeight, plaza.h - 4));
-    const rect: Rect = {
-      x: plaza.x + Math.floor((plaza.w - w) / 2),
-      y: plaza.y + Math.floor((plaza.h - h) / 2),
-      w,
-      h,
-    };
-    // 台子朝南：正门对着主甬道，玩家从南边进场就能上台
-    commit(platform, rect, 2, 'standalone');
+    // 每座广场正中放一座台：双台对峙时两座台都朝南，正门对着主甬道
+    for (const rect of plazas) {
+      const w = clamp(Math.round(rect.w * 0.42), platform.footprint.minWidth, Math.min(platform.footprint.maxWidth, rect.w - 4));
+      const h = clamp(Math.round(rect.h * 0.42), platform.footprint.minHeight, Math.min(platform.footprint.maxHeight, rect.h - 4));
+      commit(platform, {
+        x: rect.x + Math.floor((rect.w - w) / 2),
+        y: rect.y + Math.floor((rect.h - h) / 2),
+        w,
+        h,
+      }, 2, 'standalone');
+    }
   }
 
   // 4. 外圈建筑带：每条边一排，正门朝场地内。
   //    这一排是"场子的边界"，也是密度的来源——只有中心台的话会像空地没画完。
   const pool = kit.prefabs.filter((prefab) => prefab.id !== platform?.id);
   if (pool.length > 0) {
-    for (const side of SIDES) ringOnSide(side);
+    // 双台的南北被两座台占了，建筑只沿东西两侧排，中间留出对峙的空当
+    for (const side of twin ? ([1, 3] as const) : SIDES) ringOnSide(side);
   }
 
   function ringOnSide(side: (typeof SIDES)[number]): void {
@@ -184,27 +217,27 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
       walls.push({ id, rect });
       grid.fill(rect.x, rect.y, rect.w, rect.h, 'wall');
     };
-    // 上下墙按 x 切：门洞在 cx 两侧 gateWidth/2
+    // 上下墙按 x 切：门洞在甬道中线两侧 gateWidth/2（单台=台心，双台=图心）
     const halfGate = Math.floor(gateWidth / 2);
-    strip('wall-n-w', { x: x0, y: y0, w: cx - halfGate - x0, h: thickness });
-    strip('wall-n-e', { x: cx + halfGate + 1, y: y0, w: x1 - (cx + halfGate + 1), h: thickness });
-    strip('wall-s-w', { x: x0, y: y1 - thickness, w: cx - halfGate - x0, h: thickness });
-    strip('wall-s-e', { x: cx + halfGate + 1, y: y1 - thickness, w: x1 - (cx + halfGate + 1), h: thickness });
+    strip('wall-n-w', { x: x0, y: y0, w: laneX - halfGate - x0, h: thickness });
+    strip('wall-n-e', { x: laneX + halfGate + 1, y: y0, w: x1 - (laneX + halfGate + 1), h: thickness });
+    strip('wall-s-w', { x: x0, y: y1 - thickness, w: midX - halfGate - x0, h: thickness });
+    strip('wall-s-e', { x: midX + halfGate + 1, y: y1 - thickness, w: x1 - (midX + halfGate + 1), h: thickness });
     // 左右墙按 y 切：门洞在 cy 两侧
-    strip('wall-w-n', { x: x0, y: y0 + thickness, w: thickness, h: cy - halfGate - (y0 + thickness) });
-    strip('wall-w-s', { x: x0, y: cy + halfGate + 1, w: thickness, h: y1 - thickness - (cy + halfGate + 1) });
-    strip('wall-e-n', { x: x1 - thickness, y: y0 + thickness, w: thickness, h: cy - halfGate - (y0 + thickness) });
-    strip('wall-e-s', { x: x1 - thickness, y: cy + halfGate + 1, w: thickness, h: y1 - thickness - (cy + halfGate + 1) });
+    strip('wall-w-n', { x: x0, y: y0 + thickness, w: thickness, h: laneY - halfGate - (y0 + thickness) });
+    strip('wall-w-s', { x: x0, y: laneY + halfGate + 1, w: thickness, h: y1 - thickness - (laneY + halfGate + 1) });
+    strip('wall-e-n', { x: x1 - thickness, y: y0 + thickness, w: thickness, h: midY - halfGate - (y0 + thickness) });
+    strip('wall-e-s', { x: x1 - thickness, y: midY + halfGate + 1, w: thickness, h: y1 - thickness - (midY + halfGate + 1) });
 
     const gateAt = (id: string, at: [number, number], facing: number): void => {
       gates.push({ id, at, width: gateWidth, facing });
       // 门洞本身必须是能走的：先当路面铺一次，墙才拦不住人
       grid.fill(at[0] - (facing === 0 || facing === 2 ? halfGate : 0), at[1] - (facing === 1 || facing === 3 ? halfGate : 0), facing === 0 || facing === 2 ? gateWidth : thickness, facing === 1 || facing === 3 ? gateWidth : thickness, 'road');
     };
-    gateAt('gate-n', [cx, y0], 0);
-    gateAt('gate-s', [cx, y1 - thickness], 2);
-    gateAt('gate-w', [x0, cy], 3);
-    gateAt('gate-e', [x1 - thickness, cy], 1);
+    gateAt('gate-n', [laneX, y0], 0);
+    gateAt('gate-s', [laneX, y1 - thickness], 2);
+    gateAt('gate-w', [x0, laneY], 3);
+    gateAt('gate-e', [x1 - thickness, laneY], 1);
     // 门洞补回可走的格子：拆墙时上面已经把洞挖出来了，这里再铺一次路面，
     // 防止厚度方向留下 'wall' 残格
     for (const avenue of avenues) {
@@ -222,8 +255,12 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
     if (props.some((prop) => prop.at[0] === x && prop.at[1] === y)) return;
     props.push({ id: `prop-${props.length}`, type, at: [x, y] });
   };
-  for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
-    addProp('lamp', cx + dx * (Math.floor(plaza.w / 2) - 1), cy + dy * (Math.floor(plaza.h / 2) - 1));
+  for (const rect of plazas) {
+    const rx = rect.x + Math.floor(rect.w / 2);
+    const ry = rect.y + Math.floor(rect.h / 2);
+    for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+      addProp('lamp', rx + dx * (Math.floor(rect.w / 2) - 1), ry + dy * (Math.floor(rect.h / 2) - 1));
+    }
   }
   const decor = Math.round(60 * (spec.decor ?? 0.5) + 20);
   for (let i = 0; i < decor; i += 1) {
@@ -234,16 +271,18 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
     addProp(roll < 0.45 ? 'tree' : roll < 0.7 ? 'crate' : roll < 0.9 ? 'flower' : 'sign', x, y);
   }
 
-  // 7. 锚点：南门进场，北门出关，台中为 poi。
-  const spawn = snapWalkable(grid, [cx, H - MARGIN - 2], [0, -1]);
-  const exit = snapWalkable(grid, [cx, MARGIN + 1], [0, 1]);
+  // 7. 锚点：南门进场，北门出关，每座台心一个 poi。
+  const spawn = snapWalkable(grid, [laneX, H - MARGIN - 2], [0, -1]);
+  const exit = snapWalkable(grid, [laneX, MARGIN + 1], [0, 1]);
   anchors.push({ id: 'anchor-spawn', kind: 'spawn', at: spawn, label: 'arena entrance' });
   anchors.push({ id: 'anchor-exit', kind: 'exit', at: exit, label: 'arena exit' });
-  anchors.push({
-    id: 'anchor-plaza',
-    kind: 'poi',
-    at: [cx, cy],
-    label: 'fighting ground',
+  plazas.forEach((rect, index) => {
+    anchors.push({
+      id: plazas.length === 1 ? 'anchor-plaza' : `anchor-plaza-${index + 1}`,
+      kind: 'poi',
+      at: [rect.x + Math.floor(rect.w / 2), rect.y + Math.floor(rect.h / 2)],
+      label: 'fighting ground',
+    });
   });
 
   const layout: SceneLayout = {

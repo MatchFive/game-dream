@@ -30,9 +30,12 @@ dream scene build --spec spec.json --project F:/your-game --id sect-yard --repla
 
 - `--kit` 可以给内置 id（`village-euro` / `village-cn` / `sect-arena`），也可以给 JSON 路径；
   不给就按描述挑关键词，挑不到用默认。
-- `kind` 决定走哪条求解路径：`village|town|city|camp` 走聚落求解器，`arena` 走空地求解器
-  （中心广场 + 四条甬道 + 一圈边界）。**换 kit 只换画风，换不掉布局语法**——
-  想让"演武场"不是一条街，必须是 `kind=arena`。
+- `kind` 决定走哪条求解路径：`village|town|city|camp` 走聚落求解器，`arena` 走空地求解器。
+  **换 kit 只换画风，换不掉布局语法**——想让"演武场"不是一条街，必须是 `kind=arena`。
+- `preset` 只对 arena 生效，决定骨架形状：
+  `center`（默认）中心一块台 + 四条甬道 + 四门；
+  `twin` 南北两座台对峙 + 一条中央甬道 + 东西两侧排建筑。
+  换 seed 只是换同一个骨架的抖动，`preset` 换的是骨架本身——地编要的是后者。
 
 ### 1.2 接真美术
 

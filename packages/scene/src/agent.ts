@@ -45,6 +45,7 @@ Return exactly one JSON object, no prose, no code fences. Schema:
   "id": string (lowercase, hyphenated),
   "name": string,
   "kind": "village" | "town" | "city" | "camp" | "arena",
+  "preset"?: "center" | "twin" (arena only),
   "kitId": string (must equal the provided kit id),
   "seed": integer 0..2000000000,
   "tileSize": integer 8..128,
@@ -68,6 +69,9 @@ Rules:
   avenues running in from the edges, a row of low buildings around the ground, and a
   perimeter wall. Keep required to the platform prefab (the civic/landmark one), bounds
   around 70x60, and decor low (0.2-0.4): the middle has to stay empty enough to fight in.
+  For an arena also set "preset": "center" (one stage in the middle) or "twin" (two stages
+  facing each other, connected by a central avenue, buildings only along the two side walls).
+  Use "twin" when the request implies two sides facing off — rival schools, a duel, two camps.
   Do not describe streets, blocks or shopfronts for an arena — there are none.
 - "water": "coast" means the sea fills one map edge (side chosen by seed, the solver
   picks east or west) with a wavy shoreline, a sand rim and room for docks. Use it
@@ -202,6 +206,7 @@ export async function runSceneAgent(options: SceneAgentOptions): Promise<SceneAg
         id: 'pending',
         name: 'pending',
         kind: 'village',
+        preset: 'center',
         kitId: kit.id,
         seed,
         tileSize: 32,
