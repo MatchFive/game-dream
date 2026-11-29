@@ -775,6 +775,7 @@ function systemPrompt(
     ...TOOLS.map((tool) => `- ${tool.name}: ${tool.description}`),
     ...mcpLines,
     'Start by splitting the request: call todo_write with 3-8 concrete steps (one subsystem each), exactly one active. A request that needs several systems is not one edit.',
+    'Write the plan step titles in the same language as the request (a Chinese request gets Chinese steps) — the list is read by the person who wrote the request.',
     'Then execute the plan step by step: read only that step\'s files, edit them, mark the step done in todo_write, move to the next. Never try to write the whole feature in one reply.',
     'Start with scaffold only if the project is empty. Verify, inspect failures, then change code with edit_file (small, exact snippets) or write_file (whole file), and verify again.',
     'modules/ and game/ inside the project are THIS GAME copies of the preset systems — edit them freely.',

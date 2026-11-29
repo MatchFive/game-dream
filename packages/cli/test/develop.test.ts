@@ -132,6 +132,38 @@ describe('development case', () => {
     expect(types).toContain('run/end');
   }, 30_000);
 
+  it('asks for the plan in the language of the request', async () => {
+    // 左栏直接显示这些步骤标题，中文需求配英文步骤等于没翻译。
+    const outDir = join(makeTempDir('gamedream plan-lang '), 'survivor-demo');
+    let system = '';
+    const provider: ModelProvider = {
+      name: 'capture-system',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(request) {
+        system = request.messages.find((message) => message.role === 'system')?.content ?? '';
+        return {
+          content: '',
+          toolCalls: [{ id: 'call_1', name: 'finish', arguments: '{}' }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    await developCommand({
+      prompt: '在 HUD 上加一个天劫倒计时',
+      outDir,
+      skillsDir: join(root, 'skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: { GODOT_BIN: 'godot' },
+      runner: fakeGodot,
+      maxSteps: 1,
+    });
+    expect(system).toContain('same language as the request');
+  }, 30_000);
+
   it('stops a development run when the token budget is exceeded', async () => {
     const developmentCase = loadDevelopmentCase(
       join(root, 'cases/development/survivor-demo.json'),

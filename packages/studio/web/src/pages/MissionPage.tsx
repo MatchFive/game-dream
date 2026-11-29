@@ -463,7 +463,10 @@ export function MissionPage() {
                 <span>{item.name}</span>
               </button>
             ))}
-            {scenes.length === 0 && <span className="context-path">{t('studio.noScenes')}</span>}
+            {/* 中栏已经显示游戏帧时不要再写"还没有场景"：那句话对这类工程是误导 */}
+            {scenes.length === 0 && !shotAvailable && (
+              <span className="context-path">{t('studio.noScenes')}</span>
+            )}
           </div>
 
           <section className="studio-log" aria-label={t('studio.latestVerification')}>
