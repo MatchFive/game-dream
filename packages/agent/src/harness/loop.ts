@@ -327,7 +327,9 @@ export class AgentLoop<TContext> {
               tool: call.name,
               result,
             });
-            if (call.name === 'finish') finishRequested = true;
+            // 只有"执行成功"的 finish 才算收工：参数被截断、验收证据不足、计划没勾完，
+            // 这些都会让 finish 返回 ok:false，不能因为"名字叫 finish"就判定完成。
+            if (call.name === 'finish' && result.ok) finishRequested = true;
             idleReads = READ_ONLY.has(call.name) ? idleReads + 1 : 0;
           }
           session.record('step/end', steps);
@@ -405,6 +407,11 @@ export class AgentLoop<TContext> {
         save();
 
         if (action.tool === 'finish') {
+          if (!result.ok) {
+            // finish 本身被拒（参数/验收/复核），继续干，不要标记完成
+            save();
+            continue;
+          }
           if (!decision.ok) {
             session.appendUser(
               `Cannot finish: ${decision.reason ?? 'verification has not passed'}. Fix the project and call verify again.`,

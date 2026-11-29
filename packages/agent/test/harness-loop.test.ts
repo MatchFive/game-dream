@@ -119,6 +119,44 @@ describe('AgentLoop native tools', () => {
     expect(nudges[0]?.content).toMatch(/do not finish early/);
   });
 
+  it('does not report success when the finish tool rejects itself', async () => {
+    const provider: ModelProvider = {
+      name: 'reject-finish',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        return {
+          content: '',
+          toolCalls: [{ id: 'call_1', name: 'finish', arguments: '{}' }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    const loop = new AgentLoop<Record<string, never>>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools: [
+        {
+          name: 'finish',
+          description: 'done',
+          async execute() {
+            // 例如缺验收证据、diff 没复核、参数被截断
+            return { ok: false, output: 'finish rejected: missing evidence' };
+          },
+        },
+      ],
+      context: {},
+      maxSteps: 2,
+      nativeTools: true,
+      canFinish: () => ({ ok: true }),
+    });
+    const result = await loop.run();
+    // 名字叫 finish 不等于完成：工具自己拒绝了就不能报成功
+    expect(result.finished).toBe(false);
+  });
+
   it('stops before executing a tool when the token budget is exceeded', async () => {
     let toolCalls = 0;
     const provider: ModelProvider = {
