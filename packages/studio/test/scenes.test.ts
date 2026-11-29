@@ -167,3 +167,29 @@ describe('studio scene store', () => {
     expect(existsSync(join(scenesDir(root), outcome.scene.id, 'scene.json'))).toBe(true);
   });
 });
+
+describe('arena preset from the page', () => {
+  const arenaSpec = {
+    ...spec,
+    id: 'arena-preset',
+    name: '演武场',
+    kind: 'arena' as const,
+    kitId: 'sect-arena',
+    bounds: { width: 72, height: 64 },
+    required: ['spar-platform'],
+    walls: { enabled: true, thickness: 1, setback: 3 },
+    preset: 'center' as const,
+  };
+
+  it('rebuilds the layout when the page overrides the skeleton', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gamedream studio preset '));
+    const centre = await buildScene(root, { spec: arenaSpec });
+    expect(centre.scene.layout.lots.filter((lot) => lot.kind === 'plaza')).toHaveLength(1);
+
+    // 页面选"双台"：spec 是模型的、结构是人的，重解一次即可（不调模型）
+    const twin = await buildScene(root, { spec: arenaSpec, preset: 'twin' });
+    expect(twin.scene.spec.preset).toBe('twin');
+    expect(twin.scene.layout.lots.filter((lot) => lot.kind === 'plaza')).toHaveLength(2);
+    expect(twin.scene.layout.anchors.filter((anchor) => anchor.kind === 'poi')).toHaveLength(2);
+  });
+});

@@ -730,6 +730,7 @@
   background: var(--panel-2);
   color: var(--text);
   font: inherit;
+  min-width: 118px;
   max-width: 190px;
 }
 .scene-build input {

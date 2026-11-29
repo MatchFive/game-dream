@@ -23,6 +23,8 @@ export function ScenesPage() {
   // 套件决定地形配色和"能用哪些 prefab"——也就决定这块地是村落还是演武场。
   // auto = 按描述挑关键词，挑不到用默认。
   const [kitId, setKitId] = useState('auto');
+  // 骨架：只对演武场生效。换 seed 是抖动，换骨架是结构——后者得能直接选。
+  const [preset, setPreset] = useState<'auto' | 'center' | 'twin'>('auto');
   const [selectedId, setSelectedId] = useState<string>();
   // 引擎场景（工程自己的 .tscn）和求解器场景是两种东西：选中哪个决定画哪种
   const [enginePath, setEnginePath] = useState<string>();
@@ -82,6 +84,7 @@ export function ScenesPage() {
       const result = await api.buildScene({
         prompt: prompt.trim(),
         kitId: kitId === 'auto' ? undefined : kitId,
+        preset: preset === 'auto' ? undefined : preset,
         requestId: activeRequest?.id,
       });
       await queryClient.invalidateQueries({ queryKey: ['studio', 'scenes'] });
@@ -138,6 +141,17 @@ export function ScenesPage() {
             {kit.name} · {kit.prefabs}
           </option>
         ))}
+      </select>
+      <select
+        className="scene-kit"
+        value={preset}
+        aria-label={t('scenes.preset')}
+        title={t('scenes.presetHint')}
+        onChange={(event) => setPreset(event.target.value as 'auto' | 'center' | 'twin')}
+      >
+        <option value="auto">{t('scenes.presetAuto')}</option>
+        <option value="center">{t('scenes.presetCenter')}</option>
+        <option value="twin">{t('scenes.presetTwin')}</option>
       </select>
       <input
         value={prompt}

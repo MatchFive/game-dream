@@ -1960,6 +1960,7 @@ async function handleApi(
         spec?: unknown;
         prompt?: unknown;
         kitId?: unknown;
+        preset?: unknown;
         seed?: unknown;
         attempts?: unknown;
         requestId?: unknown;
@@ -1970,10 +1971,12 @@ async function handleApi(
       const prompt = typeof body.prompt === 'string' ? body.prompt : undefined;
       const requestedKit = typeof body.kitId === 'string' ? body.kitId : undefined;
       const kitId = requestedKit && requestedKit !== 'auto' ? requestedKit : autoKitId(prompt);
+      const preset = body.preset === 'twin' ? 'twin' : body.preset === 'center' ? 'center' : undefined;
       const outcome = await buildScene(root, {
         spec: body.spec,
         prompt,
         kitId,
+        preset,
         seed: typeof body.seed === 'number' ? body.seed : undefined,
         attempts: typeof body.attempts === 'number' ? body.attempts : undefined,
         env: studioEnvironment,

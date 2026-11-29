@@ -66,6 +66,11 @@ export interface BuildSceneInput {
   spec?: unknown;
   prompt?: string;
   kitId?: string;
+  /**
+   * 演武场的骨架。模型自己会写，但页面要能直接选——"两块台对峙"是个结构选择，
+   * 不是让模型猜出来的口味。给了就在这里覆盖，然后重新求解一次（秒级，不调模型）。
+   */
+  preset?: 'center' | 'twin';
   kitPath?: string;
   seed?: number;
   attempts?: number;
@@ -353,7 +358,8 @@ export async function buildScene(root: string, input: BuildSceneInput): Promise<
   const traceFile = input.traceFile ?? tracesPath(root);
 
   if (input.spec) {
-    const spec = parseSceneSpec(input.spec);
+    const parsed = parseSceneSpec(input.spec);
+    const spec = input.preset && parsed.kind === 'arena' ? { ...parsed, preset: input.preset } : parsed;
     const built = buildSceneWithTrace(spec, kit, { origin: 'manual' });
     appendTrace(traceFile, built.trace);
     const scene = saveScene(root, {
@@ -402,15 +408,27 @@ export async function buildScene(root: string, input: BuildSceneInput): Promise<
     throw new Error(agent.failure ?? 'the model did not return a usable SceneSpec');
   }
 
+  // 页面选了骨架就按它重解一次：spec 是模型的、结构是人的，两者分开
+  const overridePreset = input.preset && usable.spec.kind === 'arena' && usable.spec.preset !== input.preset;
+  const finalSpec = overridePreset && input.preset
+    ? { ...usable.spec, preset: input.preset }
+    : usable.spec;
+  const rebuilt = overridePreset
+    ? buildSceneWithTrace(finalSpec, kit, { origin: 'manual' })
+    : undefined;
+  if (rebuilt) appendTrace(traceFile, rebuilt.trace);
+  const finalLayout = rebuilt?.layout ?? agent.layout;
+  const finalValidation = rebuilt?.validation ?? agent.validation;
+
   const scene = saveScene(root, {
-    id: chooseId(root, usable.spec, input),
-    name: usable.spec.name,
+    id: chooseId(root, finalSpec, input),
+    name: finalSpec.name,
     createdAt: new Date().toISOString(),
-    spec: usable.spec,
-    layout: agent.layout,
-    validation: agent.validation,
-    svg: renderSceneSvg(agent.layout, {
-      artUrl: artUrlFor(root, kit.id, agent.layout.buildings.map((building) => building.prefab)),
+    spec: finalSpec,
+    layout: finalLayout,
+    validation: finalValidation,
+    svg: renderSceneSvg(finalLayout, {
+      artUrl: artUrlFor(root, kit.id, finalLayout.buildings.map((building) => building.prefab)),
       artSize: artSizeFor(root, kit.id),
       artStyle: 'billboard',
     }),
@@ -418,7 +436,7 @@ export async function buildScene(root: string, input: BuildSceneInput): Promise<
     attempts: agent.attempts.length,
   });
   writeSceneIndex(root);
-  return { scene, finished: agent.finished, failure: agent.failure };
+  return { scene, finished: rebuilt ? rebuilt.validation.pass : agent.finished, failure: agent.failure };
 }
 
 export interface SceneExportOutcome {
