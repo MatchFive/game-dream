@@ -98,10 +98,16 @@ async function sceneBuildIntoProject(options: SceneBuildOptions): Promise<SceneB
     console.error('note: 没有找到模型密钥（.gamedream/studio/settings.json），本次用 FakeProvider 的固定剧本');
   }
 
+  // `--kit` 既可以是 JSON 路径，也可以是内置 id（village-cn / sect-arena）。
+  // 建到项目里这段以前把 id 直接当路径传给 buildScene，于是 `--kit sect-arena`
+  // 报 ENOENT 去找 `F:\<cwd>\sect-arena`——和 `--out` 那条路的行为不一致。
+  const kitIsBuiltin = Boolean(options.kitPath && findBuiltinKit(options.kitPath));
+
   const outcome = await buildScene(root, {
     spec,
     prompt: options.prompt,
-    kitPath: options.kitPath,
+    kitPath: kitIsBuiltin ? undefined : options.kitPath,
+    kitId: kitIsBuiltin ? options.kitPath : undefined,
     seed: options.seed,
     attempts: options.attempts,
     traceFile: options.traceFile,

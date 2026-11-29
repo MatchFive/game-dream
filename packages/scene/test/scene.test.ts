@@ -8,6 +8,10 @@ import {
   parseSceneSpec,
   parseKit,
   villageEuroKit,
+  sectArenaKit,
+  builtinKits,
+  findBuiltinKit,
+  kitSchema,
   writeKitArtwork,
   buildScene,
   buildSceneWithTrace,
@@ -1038,5 +1042,119 @@ describe('coast, walls and elevation', () => {
     exportGodotScene(terraced.layout, cliffDir);
     const cliffTscn = readFileSync(join(cliffDir, 'scene/scene.tscn'), 'utf8');
     expect((cliffTscn.match(/parent="Cliffs"/g) ?? []).length).toBe(terraced.layout.cliffs.length);
+  });
+});
+
+describe('builtin kits', () => {
+  it('every builtin kit passes the schema and is addressable by id', () => {
+    for (const entry of builtinKits) {
+      // 内置 kit 是"运行时唯一真相"：坏了不会有文件级错误，只会在某次构建里悄悄退化成默认
+      expect(() => kitSchema.parse(entry), entry.id).not.toThrow();
+      expect(findBuiltinKit(entry.id)?.id).toBe(entry.id);
+    }
+  });
+
+  it('lays a sect arena out as a yard, not a shopping street', () => {
+    // 换调色板没用：演武场要的是"中心一块台、外圈弟子房"，
+    // 而角色决定了求解器把它贴街摆还是落地摆。
+    const spec = {
+      ...baseSpec,
+      id: 'sect-yard',
+      name: '宗门演武场',
+      kind: 'camp' as const,
+      kitId: 'sect-arena',
+      bounds: { width: 64, height: 56 },
+      required: ['spar-platform'],
+      water: 'none' as const,
+      decor: 0.35,
+    };
+    const { layout, validation } = buildSceneWithTrace(spec, sectArenaKit);
+    expect(validation.pass).toBe(true);
+
+    const prefabs = layout.buildings.map((building) => building.prefab);
+    expect(prefabs).toContain('spar-platform');
+    // 村落套件的建筑一件都不该出现：kit 一旦串味，产物就不是"演武场"了
+    expect(prefabs.some((id) => ['house-small', 'house-long', 'tavern', 'smithy'].includes(id))).toBe(false);
+
+    // 演武台必须是这块地最大的一栋：中心是场地，不是房子
+    const platform = layout.buildings.find((building) => building.prefab === 'spar-platform');
+    expect(platform).toBeTruthy();
+    const area = (building: { rect: { w: number; h: number } }): number => building.rect.w * building.rect.h;
+    for (const other of layout.buildings) {
+      if (other === platform) continue;
+      expect(area(platform!)).toBeGreaterThanOrEqual(area(other));
+    }
+
+    // 门都得能走到：入口覆盖率是"能走通"的硬指标
+    expect(validation.metrics.entranceCoverage).toBe(1);
+  });
+});
+
+describe('arena layouts', () => {
+  const arenaSpec = {
+    ...baseSpec,
+    id: 'sect-ground',
+    name: '演武场',
+    kind: 'arena' as const,
+    kitId: 'sect-arena',
+    bounds: { width: 76, height: 60 },
+    required: ['spar-platform'],
+    water: 'none' as const,
+    decor: 0.3,
+    walls: { enabled: true, thickness: 1, setback: 3 },
+  };
+
+  const overlap = (
+    a: { x: number; y: number; w: number; h: number },
+    b: { x: number; y: number; w: number; h: number },
+  ): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  it('is an open ground with four avenues, not a street grid', () => {
+    const { layout, validation } = buildSceneWithTrace(arenaSpec, sectArenaKit);
+    expect(validation.pass).toBe(true);
+
+    // 中心是一块广场；聚落那套的绿地一块都不该有（绿地=没排下房子的地块）
+    const plaza = layout.lots.find((lot) => lot.kind === 'plaza');
+    expect(plaza).toBeTruthy();
+    expect(layout.lots.filter((lot) => lot.kind === 'green').length).toBe(0);
+    expect(layout.roads.length).toBe(4);
+
+    // 除台子外，建筑都在广场之外：广场里必须是能打的空地
+    for (const building of layout.buildings) {
+      if (building.prefab === 'spar-platform') continue;
+      expect(overlap(building.rect, plaza!.rect), `${building.prefab} 压在广场里`).toBe(false);
+    }
+    // 台子在广场里，而且是最大的一栋
+    const platform = layout.buildings.find((building) => building.prefab === 'spar-platform');
+    expect(platform).toBeTruthy();
+    expect(overlap(platform!.rect, plaza!.rect)).toBe(true);
+    const area = (building: { rect: { w: number; h: number } }): number => building.rect.w * building.rect.h;
+    for (const other of layout.buildings) {
+      if (other.id === platform!.id) continue;
+      expect(area(platform!)).toBeGreaterThan(area(other));
+    }
+  });
+
+  it('wraps the ground in walls that open on every avenue', () => {
+    const { layout } = buildSceneWithTrace(arenaSpec, sectArenaKit);
+    expect(layout.walls.length).toBeGreaterThan(0);
+    // 四条甬道就是四个门洞；墙围死等于把人关在里面
+    expect(layout.gates).toHaveLength(4);
+    // 每个门洞都要落在某条甬道上：门不开在路上，等于没门。
+    // 四条边各开一个，靠 facing 去重就能验——重复开在同一面说明墙被切错了。
+    expect(new Set(layout.gates.map((gate) => gate.facing)).size).toBe(4);
+    for (const gate of layout.gates) {
+      const nearRoad = layout.roads.some((road) => road.points.some(([x, y]) =>
+        Math.abs(x - gate.at[0]) <= gate.width && Math.abs(y - gate.at[1]) <= gate.width));
+      expect(nearRoad, `gate ${gate.id} 不在甬道上`).toBe(true);
+    }
+  });
+
+  it('keeps every door reachable from the spawn', () => {
+    const { layout, validation } = buildSceneWithTrace(arenaSpec, sectArenaKit);
+    expect(layout.buildings.length).toBeGreaterThan(5);
+    expect(validation.metrics.entranceCoverage).toBe(1);
+    // 空地要占大头：演武场不是街区，建筑不能超过三分之一
+    expect(validation.metrics.density).toBeLessThan(0.33);
   });
 });

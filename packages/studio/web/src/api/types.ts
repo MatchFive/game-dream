@@ -124,10 +124,19 @@ export interface EngineTilemap {
   tiles: number;
 }
 
+/** 叠加层：建筑/道具/锚点只在 layout.json 里，瓦片层没有它们 */
+export interface EngineOverlay {
+  buildings: Array<{ x: number; y: number; w: number; h: number; prefab: string; color: string; floors: number }>;
+  props: Array<{ x: number; y: number; type: string }>;
+  anchors: Array<{ x: number; y: number; kind: string }>;
+  gates: Array<{ x: number; y: number; width: number; facing: number }>;
+}
+
 export interface EngineSceneGrid {
   path: string;
   dir: string;
   tilemap: EngineTilemap;
+  overlay: EngineOverlay | null;
   atlasUrl: string;
 }
 

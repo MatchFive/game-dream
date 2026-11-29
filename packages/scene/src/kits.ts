@@ -139,7 +139,106 @@ export const villageCnKit: Kit = {
   },
 };
 
-export const builtinKits: Kit[] = [villageEuroKit, villageCnKit];
+/**
+ * 宗门演武场套件。
+ *
+ * 和上面两套的区别不是配色，而是**角色换了一茬**：不做买卖街区，做一块能打的场子。
+ * 演武台（civic）在中心、山门（landmark）贴着主轴、弟子居所（house）围在外圈、
+ * 兵器架（workshop）散在台边、丹药房（shop）只留一间。
+ *
+ * 为什么必须是另一套 kit：光换调色板的话，"演武场"仍然会被摆成一条商业街——
+ * 求解器按 prefab 的角色决定贴街还是落地，角色不对，布局就不可能对。
+ */
+export const sectArenaKit: Kit = {
+  id: 'sect-arena',
+  name: '宗门演武场套件',
+  style: 'xianxia-sect',
+  palette: {
+    // 夯土地面、青石甬道、石台——和"演武场"这个题材对得上，而不是村镇的土黄+瓦色
+    ground: '#a8855c',
+    road: '#8f97a0',
+    plaza: '#b6afa2',
+    water: '#5f7f8c',
+    green: '#6d7f45',
+    sand: '#c9bb98',
+    rock: '#6b665f',
+    wall: '#7c7568',
+  },
+  prefabs: [
+    {
+      id: 'spar-platform',
+      // 演武台是这块地的中心：civic 角色让求解器把它当公共建筑摆，而不是街边一间铺子
+      role: 'civic',
+      footprint: { minWidth: 9, maxWidth: 13, minHeight: 8, maxHeight: 10 },
+      weight: 3,
+      color: '#b8b0a0',
+      roof: 'flat',
+      mainRoad: false,
+      nodes: [],
+      interactions: [{ kind: 'spar', radius: 2 }],
+    },
+    {
+      id: 'viewing-hall',
+      role: 'civic',
+      footprint: { minWidth: 7, maxWidth: 9, minHeight: 6, maxHeight: 7 },
+      weight: 2,
+      color: '#a3593f',
+      roof: 'gable',
+      mainRoad: true,
+      nodes: [
+        { type: 'light', name: 'HallLantern', at: [0.5, 0.5], props: { anchor: 'entrance', color: '#ffc98a', energy: 1.2, radius: 2.6 } },
+      ],
+      interactions: [{ kind: 'watch', radius: 1.5 }],
+    },
+    {
+      id: 'gate-tower',
+      // 山门要在大路上： landmark 会被优先放到主街口
+      role: 'landmark',
+      footprint: { minWidth: 6, maxWidth: 8, minHeight: 4, maxHeight: 5 },
+      weight: 1,
+      color: '#8a4232',
+      roof: 'hip',
+      mainRoad: true,
+      nodes: [],
+      interactions: [],
+    },
+    {
+      id: 'disciple-hut',
+      role: 'house',
+      footprint: { minWidth: 4, maxWidth: 6, minHeight: 4, maxHeight: 5 },
+      weight: 6,
+      color: '#8e6a4a',
+      roof: 'gable',
+      mainRoad: false,
+      nodes: [],
+      interactions: [{ kind: 'rest', radius: 1 }],
+    },
+    {
+      id: 'weapon-rack',
+      role: 'workshop',
+      footprint: { minWidth: 3, maxWidth: 4, minHeight: 3, maxHeight: 4 },
+      weight: 3,
+      color: '#6f6a5e',
+      roof: 'flat',
+      mainRoad: false,
+      nodes: [],
+      interactions: [{ kind: 'arm', radius: 1 }],
+    },
+    {
+      id: 'elixir-pavilion',
+      role: 'shop',
+      footprint: { minWidth: 4, maxWidth: 5, minHeight: 4, maxHeight: 5 },
+      weight: 1.2,
+      color: '#7a5a63',
+      roof: 'gable',
+      mainRoad: false,
+      nodes: [],
+      interactions: [{ kind: 'trade', radius: 1 }],
+    },
+  ],
+};
+
+export const builtinKits: Kit[] = [villageEuroKit, villageCnKit, sectArenaKit];
 
 export function findBuiltinKit(id: string): Kit | undefined {
   return builtinKits.find((kit) => kit.id === id);

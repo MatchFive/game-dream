@@ -16,7 +16,11 @@ const rect = z.object({
 export const sceneSpecSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
-  kind: z.enum(['village', 'town', 'city', 'camp']),
+  /**
+   * village/town/city/camp 走聚落求解器（地块临街、建筑连排）；
+   * arena 是"一块能打的空地 + 四条甬道 + 一圈边界"，走 layout-arena。
+   */
+  kind: z.enum(['village', 'town', 'city', 'camp', 'arena']),
   kitId: z.string().min(1),
   seed: z.number().int().nonnegative(),
   tileSize: z.number().int().min(8).max(128).default(32),

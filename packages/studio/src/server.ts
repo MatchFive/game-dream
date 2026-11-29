@@ -62,6 +62,7 @@ import {
   listEngineScenes,
   listScenes,
   loadScene,
+  readEngineOverlay,
   readEngineTilemap,
   reviewScene,
   resolveKit,
@@ -1825,6 +1826,8 @@ async function handleApi(
       path: target,
       dir: grid.dir,
       tilemap: grid.tilemap,
+      // 建筑/道具不在瓦片层里：只画格子会让人以为场地是空的
+      overlay: readEngineOverlay(root, target),
       atlasUrl: `/api/scenes/engine/atlas?path=${encodeURIComponent(target)}`,
     });
     return;

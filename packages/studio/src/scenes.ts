@@ -557,7 +557,48 @@ export interface EngineSceneSummary {
   tilemap: { width: number; height: number; tiles: number; atlas: string } | null;
 }
 
-/** `tilemap.json` 的形状：Godot 与场景页读同一份，避免两套渲染对不上。 */
+/** 引擎场景的叠加层：地面是瓦片，建筑/道具/锚点只在 layout.json 里。 */
+export interface EngineOverlay {
+  buildings: Array<{ x: number; y: number; w: number; h: number; prefab: string; color: string; floors: number }>;
+  props: Array<{ x: number; y: number; type: string }>;
+  anchors: Array<{ x: number; y: number; kind: string }>;
+  gates: Array<{ x: number; y: number; width: number; facing: number }>;
+}
+
+/**
+ * 读 `layout.json` 里的建筑/道具/锚点。
+ *
+ * 只有地面进了 tilemap.json（那是瓦片层），房子是 prefab 实例、道具是 Sprite，
+ * 都不在瓦片里。页面只画格子的话，演武场看起来就是一块空地——人会以为没摆东西。
+ */
+export function readEngineOverlay(root: string, scenePath: string): EngineOverlay | null {
+  const dir = scenePath.includes('/') ? scenePath.slice(0, scenePath.lastIndexOf('/')) : '';
+  const base = dir ? join(root, dir) : root;
+  try {
+    const layout = JSON.parse(readFileSync(join(base, 'layout.json'), 'utf8')) as {
+      buildings?: Array<{ rect: { x: number; y: number; w: number; h: number }; prefab: string; color?: string; floors?: number }>;
+      props?: Array<{ at: [number, number]; type: string }>;
+      anchors?: Array<{ at: [number, number]; kind: string }>;
+      gates?: Array<{ at: [number, number]; width: number; facing: number }>;
+    };
+    return {
+      buildings: (layout.buildings ?? []).map((building) => ({
+        x: building.rect.x,
+        y: building.rect.y,
+        w: building.rect.w,
+        h: building.rect.h,
+        prefab: building.prefab,
+        color: building.color ?? '#c8a06a',
+        floors: building.floors ?? 1,
+      })),
+      props: (layout.props ?? []).map((prop) => ({ x: prop.at[0], y: prop.at[1], type: prop.type })),
+      anchors: (layout.anchors ?? []).map((anchor) => ({ x: anchor.at[0], y: anchor.at[1], kind: anchor.kind })),
+      gates: (layout.gates ?? []).map((gate) => ({ x: gate.at[0], y: gate.at[1], width: gate.width, facing: gate.facing })),
+    };
+  } catch {
+    return null;
+  }
+}
 export interface EngineTilemap {
   schema: number;
   tileSize: number;

@@ -39,12 +39,12 @@ export interface SceneAgentOptions {
   traceFile?: string;
 }
 
-export const SCENE_SYSTEM_PROMPT = `You design settlement layouts for a 2D game.
+export const SCENE_SYSTEM_PROMPT = `You design game scene layouts for a 2D game.
 Return exactly one JSON object, no prose, no code fences. Schema:
 {
   "id": string (lowercase, hyphenated),
   "name": string,
-  "kind": "village" | "town" | "city" | "camp",
+  "kind": "village" | "town" | "city" | "camp" | "arena",
   "kitId": string (must equal the provided kit id),
   "seed": integer 0..2000000000,
   "tileSize": integer 8..128,
@@ -61,6 +61,14 @@ Return exactly one JSON object, no prose, no code fences. Schema:
 Rules:
 - Only use prefab ids that exist in the kit.
 - A camp is small (bounds under 60x52) with 1 required prefab; a city is 140x110 or larger.
+- kind "arena" is an open fighting ground: a training yard, a dueling ring, a boss arena,
+  a martial courtyard. Use it whenever the request is a place where people fight or
+  practise — NOT a place where people live and trade. An arena is built differently from
+  a settlement: one big open ground in the middle with the platform prefab on it, four
+  avenues running in from the edges, a row of low buildings around the ground, and a
+  perimeter wall. Keep required to the platform prefab (the civic/landmark one), bounds
+  around 70x60, and decor low (0.2-0.4): the middle has to stay empty enough to fight in.
+  Do not describe streets, blocks or shopfronts for an arena — there are none.
 - "water": "coast" means the sea fills one map edge (side chosen by seed, the solver
   picks east or west) with a wavy shoreline, a sand rim and room for docks. Use it
   whenever the request is on a sea, a bay, a harbor or a cliff coast. Rivers and ponds

@@ -14,6 +14,7 @@ import type {
   WallSegment,
 } from './schema.js';
 import { Grid } from './grid.js';
+import { buildArenaScene } from './layout-arena.js';
 import { createRng, weightedPick, type Rng } from './rng.js';
 import {
   elevationLevel,
@@ -398,6 +399,9 @@ function clipAroundPlaza(rect: Rect, plaza: Rect): Rect | null {
 }
 
 export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
+  // 演武场不是聚落：一块空地 + 四条甬道 + 一圈边界。走另一条求解路径，
+  // 不然"临街连排"那套语法会把任何 prompt 都解成一条街。
+  if (spec.kind === 'arena') return buildArenaScene(spec, kit);
   const rng = createRng(spec.seed);
   const { width: W, height: H } = spec.bounds;
   const grid = new Grid(W, H);

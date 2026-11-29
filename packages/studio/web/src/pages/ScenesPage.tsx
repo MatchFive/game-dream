@@ -215,7 +215,11 @@ export function ScenesPage() {
         <section className="scenes-canvas" aria-label={t('scenes.preview')}>
           {enginePath ? (
             engineGrid.data ? (
-              <SceneTilemap grid={engineGrid.data.tilemap} atlasUrl={engineGrid.data.atlasUrl} />
+              <SceneTilemap
+                grid={engineGrid.data.tilemap}
+                overlay={engineGrid.data.overlay}
+                atlasUrl={engineGrid.data.atlasUrl}
+              />
             ) : (
               <div className="studio-agent-empty">
                 {engineGrid.isError ? t('scenes.engineNoGrid') : t('common.loading')}
