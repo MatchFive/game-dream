@@ -238,7 +238,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
       }))
       .filter((call) => call.name);
     if (!content && toolCalls.length === 0) {
-      throw new AgentError('PROVIDER_EMPTY_RESPONSE', 'provider returned no content');
+      throw new AgentError(
+        'PROVIDER_EMPTY_RESPONSE',
+        `provider returned no content (stream, completion=${usage.completionTokens})`,
+      );
     }
     return { content, toolCalls, usage };
   }
@@ -394,7 +397,12 @@ export class OpenAICompatibleProvider implements ModelProvider {
       }));
     const content = message?.content ?? '';
     if (!content && toolCalls.length === 0) {
-      throw new AgentError('PROVIDER_EMPTY_RESPONSE', 'provider returned no content');
+      // 带上 finish_reason：是 length（预算不够）还是别的，直接决定下一步怎么修
+      const reason = (data.choices?.[0] as { finish_reason?: string } | undefined)?.finish_reason;
+      throw new AgentError(
+        'PROVIDER_EMPTY_RESPONSE',
+        `provider returned no content (finish_reason=${reason ?? 'unknown'}, completion=${data.usage?.completion_tokens ?? '?'})`,
+      );
     }
     const usage: ChatUsage = {
       promptTokens: data.usage?.prompt_tokens ?? 0,

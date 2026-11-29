@@ -78,20 +78,27 @@ export async function verifyCommand(options: {
         readFileSync(join(options.projectDir, 'game/game.manifest.json'), 'utf8'),
       ),
     );
-    const integrityProblems = verifyProjectIntegrity(
+    const integrity = verifyProjectIntegrity(
       options.projectDir,
       lockfile,
       manifest,
     );
-    if (integrityProblems.length > 0) {
-      const shown = integrityProblems.slice(0, 3).join('; ');
-      const more = integrityProblems.length > 3
-        ? ` (+${integrityProblems.length - 3} more)`
+    if (integrity.problems.length > 0) {
+      const shown = integrity.problems.slice(0, 3).join('; ');
+      const more = integrity.problems.length > 3
+        ? ` (+${integrity.problems.length - 3} more)`
         : '';
       throw new Error(`integrity check failed: ${shown}${more}`);
     }
     markers = manifest.acceptance.markers;
-    gates.G1 = { status: 'pass' };
+    // 改过副本不是错误：modules/ 和 game/ 是这款游戏自己的代码。
+    // 只有结构性损坏（缺文件/缺模块）才判失败，上面已经拦掉了。
+    gates.G1 = integrity.edited.length > 0
+      ? {
+        status: 'pass',
+        message: `locally modified: ${integrity.edited.slice(0, 4).join(', ')}${integrity.edited.length > 4 ? ` (+${integrity.edited.length - 4} more)` : ''}`,
+      }
+      : { status: 'pass' };
   } catch (error) {
     gates.G1 = { status: 'fail', message: (error as Error).message };
     if (gates.G6) gates.G6 = { status: 'skip', message: 'not run: G1 failed' };
