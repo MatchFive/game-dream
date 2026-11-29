@@ -116,6 +116,7 @@ export {
 } from './art/describe.js';
 export {
   importTiles,
+  mergePicks,
   bestWindow,
   resample,
   type TilePicks,

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { PROP_KINDS, TERRAINS, type Terrain, type PropKind } from './tiles.js';
@@ -182,6 +182,23 @@ function crop(png: Png, box: { x: number; y: number; w: number; h: number }): Pn
  * 产物是**派生数据**（本地缓存，可重建），仓库里只留选取表——所以换素材、
  * 换题材都不用提交二进制文件。导出器按同名约定读取，两边不需要互相知道。
  */
+/**
+ * 合并两次选取表。
+ *
+ * `--key plaza` 只挑了石板，但选取表是"这套地形的完整决定"：
+ * 覆盖写会把 ground/road 的记录抹掉，之后既不能复现，也不能用
+ * `scene tiles import --picks` 重建（只能再花一次模型钱）。
+ * 换套件时则整份换掉——不同 kit 的选取不能混。
+ */
+export function mergePicks(previous: TilePicks | undefined, next: TilePicks): TilePicks {
+  if (!previous || previous.kitId !== next.kitId) return next;
+  return {
+    ...next,
+    terrain: { ...previous.terrain, ...next.terrain },
+    props: { ...previous.props, ...next.props },
+  };
+}
+
 export function importTiles(options: {
   source: string;
   artDir: string;
@@ -193,11 +210,22 @@ export function importTiles(options: {
   const kitDir = join(options.artDir, options.picks.kitId);
   if (!existsSync(options.source)) throw new Error(`asset library not found: ${options.source}`);
 
-  // 先清旧产物：只写不删的话，换了选取表之后旧文件会作为"额外变体"被读进去
-  // （上一版的地板混进这一版的石板路，而且极难看出是哪来的）。
-  for (const sub of ['tiles', 'props']) {
-    rmSync(join(kitDir, sub), { recursive: true, force: true });
-  }
+  // 只清"这次要重写的"那几张：只写不删的话，换选取表之后旧文件会作为额外变体
+  // 被读进去（上一版的地板混进这一版的石板路，极难看出是哪来的）；
+  // 但把整个目录清空同样错——`--key plaza` 会把 wall / road 一起删掉，
+  // 而它们是另一个 key 的产物，表现是"重挑石板之后城墙突然没了"。
+  const touchedTerrains = TERRAINS.filter((terrain) => (options.picks.terrain?.[terrain]?.length ?? 0) > 0);
+  const touchedProps = PROP_KINDS.filter((kind) => Boolean(options.picks.props?.[kind]));
+  const clearKey = (sub: string, keys: string[]): void => {
+    const dir = join(kitDir, sub);
+    if (!existsSync(dir)) return;
+    for (const file of readdirSync(dir)) {
+      if (!keys.some((key) => file === `${key}.png` || file.startsWith(`${key}-`))) continue;
+      rmSync(join(dir, file), { force: true });
+    }
+  };
+  clearKey('tiles', touchedTerrains);
+  clearKey('props', touchedProps);
 
   const cache = new Map<string, Png>();
   const load = (file: string): Png => {

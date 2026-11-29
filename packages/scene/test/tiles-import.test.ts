@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
-import { importTiles, bestWindow, resample } from '../src/export/tiles-import.js';
+import { importTiles, bestWindow, mergePicks, resample } from '../src/export/tiles-import.js';
 import { villageCnKit, villageEuroKit, findBuiltinKit } from '../src/kits.js';
 import { loadTileSource } from '../src/export/tile-art.js';
 import { renderTileAtlas } from '../src/export/tiles.js';
@@ -129,5 +129,53 @@ describe('builtin kits', () => {
     expect(villageCnKit.style).toBe('chinese-ancient');
     // 换的是画风与配色，不是建筑角色——酒馆还是酒馆
     expect(villageCnKit.palette.ground).not.toBe(villageEuroKit.palette.ground);
+  });
+});
+
+describe('partial tile import', () => {
+  it('keeps the other terrains when only one key is re-imported', () => {
+    // 真实踩到的：重挑 plaza 之后城墙突然消失——importTiles 一上来把 tiles/ 整个清空，
+    // 而 `--key plaza` 只写回 plaza.png。表现是"换了个地板，墙没了"，且没有任何报错。
+    const source = mkdtempSync(join(tmpdir(), 'gamedream partial src '));
+    const art = mkdtempSync(join(tmpdir(), 'gamedream partial art '));
+    const sheet = new PNG({ width: 96, height: 96 });
+    sheet.data.fill(150);
+    writeFileSync(join(source, 'sheet.png'), PNG.sync.write(sheet));
+
+    const both = {
+      cellSize: 96,
+      kitId: 'sect-arena',
+      terrain: {
+        ground: [{ file: 'sheet.png', cell: [0, 0] as [number, number] }],
+        wall: [{ file: 'sheet.png', cell: [1, 0] as [number, number] }],
+      },
+    };
+    importTiles({ source, artDir: art, picks: both, tileSize: 48 });
+    const wallFile = join(art, 'sect-arena', 'tiles', 'wall.png');
+    expect(existsSync(wallFile)).toBe(true);
+
+    // 只重导 ground：wall 必须还在
+    importTiles({
+      source,
+      artDir: art,
+      picks: { ...both, terrain: { ground: both.terrain.ground } },
+      tileSize: 48,
+    });
+    expect(existsSync(wallFile)).toBe(true);
+    expect(existsSync(join(art, 'sect-arena', 'tiles', 'ground.png'))).toBe(true);
+  });
+});
+
+describe('picks merge', () => {
+  it('keeps the keys it did not touch, and swaps wholesale for another kit', () => {
+    const ground = { file: 'a.png', cell: [0, 0] as [number, number] };
+    const plaza = { file: 'b.png', cell: [1, 1] as [number, number] };
+    const base = { kitId: 'sect-arena', cellSize: 96, terrain: { ground: [ground] } };
+    // 只重挑 plaza：ground 的记录不能丢，否则以后无法用 --picks 复现
+    const merged = mergePicks(base, { kitId: 'sect-arena', cellSize: 96, terrain: { plaza: [plaza] } });
+    expect(Object.keys(merged.terrain ?? {}).sort()).toEqual(['ground', 'plaza']);
+    // 换套件就整份换：不同 kit 的选取不能混在一起
+    const swapped = mergePicks(base, { kitId: 'village-cn', cellSize: 96, terrain: { plaza: [plaza] } });
+    expect(Object.keys(swapped.terrain ?? {})).toEqual(['plaza']);
   });
 });

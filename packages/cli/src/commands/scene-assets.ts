@@ -5,6 +5,7 @@ import {
   createOpenAIDescriber,
   decodePngImage,
   importTiles,
+  mergePicks,
   pickTerrain,
   type TilePicks,
   type Terrain,
@@ -199,10 +200,20 @@ export async function sceneAssetsTerrainCommand(
     }),
   });
 
-  // 选取表落盘：它是"agent 这一次的决定"，要能复现、能 diff
+  // 选取表落盘：它是"agent 这一次的决定"，要能复现、能 diff。
+  // **合并**而不是覆盖：`--key plaza` 只挑了石板，覆盖写会把 ground/road 的记录抹掉，
+  // 之后就再也没法用 `scene tiles import --picks` 复现整套地形（只能重花钱跑模型）。
   const picksFile = join(dirname(resolve(options.artDir)), 'terrain-picks.json');
   mkdirSync(dirname(picksFile), { recursive: true });
-  writeFileSync(picksFile, `${JSON.stringify(picked.picks, null, 2)}\n`, 'utf8');
+  const previous = ((): TilePicks | undefined => {
+    try {
+      return JSON.parse(readFileSync(picksFile, 'utf8')) as TilePicks;
+    } catch {
+      return undefined;
+    }
+  })();
+  const merged = mergePicks(previous, picked.picks);
+  writeFileSync(picksFile, `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
 
   const imported = importTiles({
     source: root,
