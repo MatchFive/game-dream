@@ -483,13 +483,14 @@ export function tileSetResource(
   lines.push('[sub_resource type="TileSetAtlasSource" id="tileset_source"]');
   lines.push('texture = ExtResource("1_tiles")');
   lines.push(`texture_region_size = Vector2i(${atlas.tileSize}, ${atlas.tileSize})`);
+  // 只注册地形瓦片。道具是 props.png 上的 Sprite2D（透明底、2×2 格），不在
+  // tiles.png 这张图集里；以前这里还按 propStart 补一遍，而 flat 导出拿不到
+  // propStart，结果写了七行重复的 `0:0/0`——TileSet 里同一个坐标算重复定义，
+  // 地编一打开调色板就看到七块叠在一起的"空气瓦片"。
   for (const terrain of TERRAINS) {
     for (let variant = 0; variant < atlas.variants[terrain]; variant += 1) {
       lines.push(`${atlas.start[terrain] + variant}:0/0 = 0`);
     }
-  }
-  for (const kind of PROP_KINDS) {
-    lines.push(`${atlas.propStart[kind]}:0/0 = 0`);
   }
   lines.push('');
   lines.push('[resource]');

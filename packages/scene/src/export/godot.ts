@@ -117,7 +117,13 @@ const CHECK_SCRIPT = [
   'extends Node2D',
   '',
   '## 由 GameDream 场景导出器生成：自检节点结构、瓦片层、导航可达性，然后退出。',
+  '##',
+  '## 这个脚本是"验收夹具"，不是场景内容。它挂在根节点上是为了无头跑一遍；',
+  '## 地编在编辑器里打开场景、按 F5 时**什么都不该发生**——以前这里会打印一堆标记',
+  '## 然后 get_tree().quit()，等于把人手里的场景关掉了。',
   'func _ready() -> void:',
+  '\tif not _is_headless_check():',
+  '\t\treturn',
   '\tvar buildings := get_node("Buildings").get_child_count()',
   '\tvar shapes := 0',
   '\tvar entrances := 0',
@@ -221,7 +227,103 @@ const CHECK_SCRIPT = [
   '\tprint("GAMEDREAM_SCENE_OK=1")',
   '\tget_tree().quit()',
   '',
+  '## --headless（CI / 冒烟脚本）或显式 GAMEDREAM_SCENE_CHECK=1 才跑自检。',
+  '## 编辑器里 F5 不满足任何一个条件，于是什么都不做。',
+  'func _is_headless_check() -> bool:',
+  '\tif OS.get_environment("GAMEDREAM_SCENE_CHECK") == "1":',
+  '\t\treturn true',
+  '\treturn DisplayServer.get_name() == "headless"',
+  '',
 ].join('\n');
+
+/**
+ * 交接说明。
+ *
+ * 这个导出器的产物不是"能玩的成品"，是"地编能直接接手的初稿"：
+ * 所以除了文件本身，还得把"哪里能改、改完怎么验、有什么取舍"写在目录里，
+ * 否则接手的人只能靠猜——猜错的代价是把已经跑通的导航和碰撞改坏。
+ */
+function handoffReadme(
+  layout: SceneLayout,
+  info: {
+    tileSize: number;
+    prefabs: string[];
+    ground: number;
+    roads: number;
+    props: number;
+    flat: boolean;
+    resRoot?: string;
+    /** prefab 的 Art 是真贴图还是色块占位——交接说明必须说实话 */
+    artIsPlaceholder: boolean;
+  },
+): string {
+  const width = layout.bounds.width;
+  const height = layout.bounds.height;
+  const sceneRes = info.flat && info.resRoot ? `res://${info.resRoot}/scene.tscn` : 'res://scene/scene.tscn';
+  const names = info.prefabs.slice().sort().map((id) => `\`${id}\``).join('、') || '（无）';
+  return [
+    `# ${layout.name} — 地编初稿`,
+    '',
+    '这是一份**初稿工程**，不是成品：布局、瓦片、碰撞、导航都已经能跑通，',
+    '剩下的是刷细节、换美术、调节奏。直接在这个目录里改，不用回到生成器。',
+    '',
+    '## 先看什么',
+    '',
+    `- \`scene.tscn\` 主场景（${sceneRes}）。根节点挂的 \`scene_check.gd\` 只是无头验收脚本，`,
+    '  编辑器里按 F5 不会做任何事——它只在 `--headless` 或设了 `GAMEDREAM_SCENE_CHECK=1` 时运行。',
+    '- `layout.json`：生成时的布局数据（建筑、道路、道具、锚点坐标）。',
+    '- `tilemap.json`：逐格地形，和引擎里的 `TileMapLayer.tile_map_data` 是同一份。',
+    '',
+    '## 尺寸',
+    '',
+    `- 格子 ${info.tileSize}×${info.tileSize} px，地图 ${width}×${height} 格 = ${width * info.tileSize}×${height * info.tileSize} px`,
+    `- 两层 TileMapLayer：Ground（${info.ground} 格）/ Roads（${info.roads} 格），图集 \`tiles.png\`，TileSet \`tiles.tres\``,
+    `- 建筑 ${layout.buildings.length} 栋（prefab：${names}），道具 ${info.props} 件，城门 ${layout.gates.length}，城墙 ${layout.walls.length}，崖壁 ${layout.cliffs.length}`,
+    '',
+    '## 能改的地方',
+    '',
+    '- **换地形**：刷完 Ground / Roads 之后，同层的 `Walls` / `TownWalls` / `Cliffs` 里的',
+    '  RectangleShape2D 要跟着改——碰撞是导出时算好的矩形，不会随瓦片自动更新。',
+    '- **换房子**：`prefabs/<id>.tscn` 是建筑本体，改 prefab 一次全图同类都变；',
+    '  只想改某一栋就右键 → 独立化（Make Local）。',
+    ...(info.artIsPlaceholder
+      ? [
+          '- **换美术**：`Art` 现在是 Polygon2D 色块，**占位用的，不是成品贴图**。',
+          '  给它设 `texture`（会按 polygon 拉伸），或把 `Art` 换成 Sprite2D 再贴图；',
+          '  footprint（位置、尺寸）和碰撞都在父级，不用重摆。',
+        ]
+      : [
+          '- **换美术**：prefab 里的 `Art` 是 Sprite2D，替换 texture 即可；',
+          '  footprint（位置、尺寸）和碰撞在父级，不用重摆。',
+        ]),    `- **加道具**：\`Props\` 下每件一个 Sprite2D，贴图来自 \`props.png\` 图集，按种类命名便于批量选。`,
+    '- **导航**：`Navigation` 区域已经烘焙好；改完地面或墙之后要重新 Bake NavigationPolygon。',
+    '',
+    '## 命名约定',
+    '',
+    '- 建筑实例：`<prefab>-<序号>`（如 `smithy-0`、`house-small-2`）',
+    '- 道具：`<种类>-<序号>`（如 `tree-0`、`crate-2`）',
+    '- 城门：`gate-<n>`（Marker2D）；出生点：`Anchors/Spawn0`；每栋房子门前的落点：`<实例>/Entrance`',
+    '',
+    '## 改完怎么验',
+    '',
+    '```',
+    '# 1) 先导入资源，否则贴图还没进 .godot/imported，场景会报 No loader found',
+    'godot --headless --path <工程根> --import',
+    '# 2) 再跑场景，读标记',
+    `godot --headless --path <工程根> ${sceneRes}`,
+    '```',
+    '',
+    '看到 `GAMEDREAM_SCENE_OK=1`，且 `GAMEDREAM_NAV_REACHED` 等于 `GAMEDREAM_NAV_TOTAL`，',
+    '就算走通：出生点到每栋房子的门都有路。这两条是我们对"布局合理、能走通"的定义。',
+    '',
+    '## 已知取舍',
+    '',
+    '- 道具是 Sprite2D 不是瓦片：能 y_sort、能单独调，但不会被 TileMap 的填充工具带上。',
+    '- 道路独立成层，别把路面刷进 Ground——两层叠放顺序会变。',
+    '- 建筑按底边对齐格底、向上溢出（billboard），视觉上会盖住上面一格，是刻意的。',
+    '',
+  ].join('\n');
+}
 
 /**
  * 导出成可直接用 Godot 4.4 打开的项目：
@@ -437,16 +539,20 @@ export function exportGodotScene(
   }
   // 道具实例：底边对齐格底、水平居中；2×2 的图自然向上溢出
   if (usesProps) {
-    layout.props.forEach((prop, index) => {
+    // 节点名带种类（tree-3 / crate-7）：地编在"大纲"里要能一眼挑出所有树，
+    // 只叫 prop-0..96 等于九十七个无名方块，想批量调都没法选。
+    const perType = new Map<string, number>();
+    layout.props.forEach((prop) => {
       const [x, y] = prop.at;
       const centreX = x * size + size / 2;
       const bottomY = (y + 1) * size;
-      lines.push(`[node name="${prop.id}" type="Sprite2D" parent="Props"]`);
+      const ordinal = perType.get(prop.type) ?? 0;
+      perType.set(prop.type, ordinal + 1);
+      lines.push(`[node name="${prop.type}-${ordinal}" type="Sprite2D" parent="Props"]`);
       lines.push(`position = Vector2(${centreX - propAtlas.cell / 2}, ${bottomY - propAtlas.cell})`);
       lines.push('centered = false');
       lines.push(`texture = SubResource("prop_${prop.type}")`);
       lines.push('');
-      void index;
     });
   }
 
@@ -502,14 +608,19 @@ export function exportGodotScene(
 
   // 按底边排序，靠下的盖住靠上的（billboard 溢出时尤其重要）
   const drawOrder = [...layout.buildings].sort((a, b) => (a.rect.y + a.rect.h) - (b.rect.y + b.rect.h));
+  // 实例名带 prefab 类型（smithy-0 / house-small-2）：地编接手的第一个动作往往是
+  // "把这排房子换成另一种"，名字里没有类型就只能一个个点开看。
+  const perPrefab = new Map<string, number>();
   drawOrder.forEach((building) => {
     const index = layout.buildings.indexOf(building);
     const px = building.rect.x * size;
     const py = building.rect.y * size;
     const spec = prefabSpecs.get(building.prefab) as PrefabSpec;
+    const ordinal = perPrefab.get(building.prefab) ?? 0;
+    perPrefab.set(building.prefab, ordinal + 1);
     lines.push(...instanceNodes(
       {
-        name: building.id,
+        name: `${building.prefab}-${ordinal}`,
         prefabId: building.prefab,
         x: px,
         y: py,
@@ -580,6 +691,22 @@ export function exportGodotScene(
   );
 
   writeFileSync(join(sceneDir, 'scene_check.gd'), CHECK_SCRIPT, 'utf8');
+  writeFileSync(
+    join(sceneDir, 'README.md'),
+    handoffReadme(layout, {
+      tileSize: size,
+      prefabs: [...prefabSpecs.keys()],
+      // 用真实的格子数，不是按地形分类的计数（后者含道路覆盖，和 TileMapLayer 里
+      // 能数出来的格数对不上，接手的人一验就发现说明是错的）
+      ground: layers.ground.length,
+      roads: layers.roads.length,
+      props: layout.props.length,
+      flat,
+      resRoot: options.resRoot,
+      artIsPlaceholder: artTextures.size === 0,
+    }),
+    'utf8',
+  );
 
   return {
     dir: outDir,
@@ -589,6 +716,7 @@ export function exportGodotScene(
       `${flat ? '' : 'scene/'}tiles.png`,
       `${flat ? '' : 'scene/'}tiles.tres`,
       `${flat ? '' : 'scene/'}scene_check.gd`,
+      `${flat ? '' : 'scene/'}README.md`,
       `${flat ? '' : 'scene/'}layout.json`,
       `${flat ? '' : 'scene/'}tilemap.json`,
       ...prefabFiles,

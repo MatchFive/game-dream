@@ -197,6 +197,71 @@ describe('godot export', () => {
     expect(raw.layers[0]!.cells.length).toBe(layout.bounds.width * layout.bounds.height);
   });
 
+  // 交接质量：产物要能直接交到地编手里，而不是一个"跑得通但没法改"的黑盒
+  it('ships a README that tells the level designer what to touch', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream handoff readme '));
+    exportGodotScene(layout, dir, { flat: true });
+
+    const readme = readFileSync(join(dir, 'README.md'), 'utf8');
+    expect(readme).toContain('地编初稿');
+    // 尺寸是接手的人第一件要知道的事（刷错 tileSize 等于全图错位）
+    expect(readme).toContain(`${layout.bounds.width}×${layout.bounds.height} 格`);
+    // 换 prefab / 换贴图 / 改碰撞后要重烘导航——这三条最容易改坏
+    expect(readme).toContain('prefabs/');
+    expect(readme).toContain('RectangleShape2D');
+    expect(readme).toContain('Bake');
+    // 没有美术时 Art 是 Polygon2D 色块：说明里必须承认这点，
+    // 否则接手的人按"替换 texture 即可"去操作，会发现根本没有 texture 可换
+    expect(readme).toContain('Polygon2D');
+    expect(readme).toContain('占位用的');
+    // 验收方式必须写进去，否则"能走通"只是我们自己的口头承诺
+    expect(readme).toContain('GAMEDREAM_SCENE_OK=1');
+    expect(readme).toContain('--import');
+  });
+
+  it('keeps the acceptance script out of the editor', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream handoff check guard '));
+    exportGodotScene(layout, dir, { flat: true });
+
+    const script = readFileSync(join(dir, 'scene_check.gd'), 'utf8');
+    // 地编按 F5 时脚本必须什么都不做：以前会打印标记 + quit()，等于把人手里的场景关掉
+    expect(script).toContain('_is_headless_check')
+    expect(script).toMatch(/if not _is_headless_check\(\):\n\t\treturn/);
+    // 无头跑的时候依然要跑：quit 还在，只是被守卫包住
+    expect(script).toContain('get_tree().quit()');
+  });
+
+  it('registers each atlas tile exactly once in the tileset', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream handoff tileset '));
+    exportGodotScene(layout, dir, { flat: true });
+
+    const tres = readFileSync(join(dir, 'tiles.tres'), 'utf8');
+    const coords = [...tres.matchAll(/^(\d+):(\d+)\/0 = \d+$/gm)].map((match) => `${match[1]}:${match[2]}`);
+    // 重复坐标在 TileSetAtlasSource 里是重复定义：调色板会多出叠在一起的空瓦片
+    expect(coords.length).toBe(new Set(coords).size);
+    expect(coords.length).toBeGreaterThan(0);
+  });
+
+  it('names instances and props by what they are', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream handoff names '));
+    exportGodotScene(layout, dir, { flat: true });
+    const tscn = readFileSync(join(dir, 'scene.tscn'), 'utf8');
+
+    // 建筑：<prefab>-<n>；道具：<种类>-<n>。别再有 building-0 / prop-37 这种无名编号
+    expect(tscn).not.toMatch(/\[node name="building-\d+"/);
+    expect(tscn).not.toMatch(/\[node name="prop-\d+"/);
+    for (const building of layout.buildings.slice(0, 5)) {
+      expect(tscn).toContain(`[node name="${building.prefab}-`);
+    }
+    for (const prop of layout.props.slice(0, 5)) {
+      expect(tscn).toContain(`[node name="${prop.type}-`);
+    }
+  });
+
   it('instances prefabs instead of baking every building into the scene', () => {
     const { layout } = buildSceneWithTrace(baseSpec, kit);
     const dir = mkdtempSync(join(tmpdir(), 'gamedream godot scene '));
@@ -663,14 +728,27 @@ describe('prefab nodes from the kit', () => {
     exportGodotScene(layout, dir);
     const tscn = readFileSync(join(dir, 'scene/scene.tscn'), 'utf8');
 
+    // 实例名现在是 `<prefab>-<序号>`，序号按绘制顺序分配，测试不该自己再算一遍；
+    // 直接从产物里按坐标反查节点名，顺便验证"每栋楼都在自己的格位上"。
+    const nameAt = new Map<string, string>();
+    for (const match of tscn.matchAll(
+      /\[node name="([^"]+)" parent="Buildings" instance=ExtResource\("prefab_([^"]+)"\)\]\nposition = Vector2\((-?[\d.]+), (-?[\d.]+)\)/g,
+    )) {
+      nameAt.set(`${match[3]},${match[4]}`, match[1] as string);
+    }
+
     // 每个带节点的 prefab 实例都要覆盖子节点位置；index 必须对上 prefab 里的顺序
     for (const building of layout.buildings) {
       const prefab = kit.prefabs.find((entry) => entry.id === building.prefab);
       const declared = prefab?.nodes ?? [];
+      const instanceName = nameAt.get(`${building.rect.x * 32},${building.rect.y * 32}`);
+      expect(instanceName, `no instance for ${building.id}`).toBeTruthy();
+      // 名字里带类型：地编接手时靠名字就知道这栋是什么
+      expect(instanceName!.startsWith(`${building.prefab}-`)).toBe(true);
       if (declared.length === 0) continue;
       for (const [offset, node] of declared.entries()) {
         const override = new RegExp(
-          `\\[node name="${node.name}" parent="Buildings/${building.id}" index="${offset + 2}"\\]\\nposition = Vector2\\(([-\\d.]+), ([-\\d.]+)\\)`,
+          `\\[node name="${node.name}" parent="Buildings/${instanceName}" index="${offset + 2}"\\]\\nposition = Vector2\\(([-\\d.]+), ([-\\d.]+)\\)`,
         );
         const match = tscn.match(override);
         expect(match).not.toBeNull();
