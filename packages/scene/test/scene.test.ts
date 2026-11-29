@@ -18,6 +18,7 @@ import {
   writeKitArtwork,
   buildScene,
   buildSceneWithTrace,
+  compareInstances,
   exportGodotScene,
   hashLayout,
   loadKit,
@@ -1194,6 +1195,7 @@ describe('handoff checks', () => {
       'names-readable',
       'prefabs-present',
       'script-guarded',
+      'instances-match',
       'walls-gated',
     ]);
     // 刚导出的东西必须全绿，否则这条闸门等于没有
@@ -1361,5 +1363,29 @@ describe('tile usability', () => {
       terrain: { wall: [{ width: 32, height: 32, data: new Uint8Array(black.data) }] },
     });
     expect(atlas.variants.wall).toBe(16);
+  });
+});
+
+describe('exported instances', () => {
+  it('catches a building that the scene does not actually contain', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream instance drift '));
+    const result = exportGodotScene(layout, dir, { flat: true });
+    const tscn = readFileSync(join(dir, 'scene.tscn'), 'utf8');
+
+    // 正常导出：每栋都在
+    const ok = compareInstances(layout, tscn);
+    expect(ok.missing).toEqual([]);
+    expect(result.handoff.find((check) => check.id === 'instances-match')?.pass).toBe(true);
+
+    // 删掉一栋的实例，检查必须点出是哪一栋——"场景里少了一栋房"就是这么漏的
+    const victim = layout.buildings[0];
+    const broken = tscn.replace(
+      new RegExp(`\\[node name="[^"]+" parent="Buildings" instance=ExtResource\\("prefab_${victim.prefab}"\\)\\]\\nposition = Vector2\\(${victim.rect.x * layout.tileSize}, ${victim.rect.y * layout.tileSize}\\)`),
+      '',
+    );
+    const drift = compareInstances(layout, broken);
+    expect(drift.missing.length).toBe(1);
+    expect(drift.missing[0]).toContain(victim.prefab);
   });
 });

@@ -54,6 +54,7 @@ export {
 } from './art.js';
 export { SCENE_SYSTEM_PROMPT, runSceneAgent, extractJsonObject, type SceneAgentOptions, type SceneAgentResult, type SceneAttempt } from './agent.js';
 export {
+  compareInstances,
   exportGodotScene,
   type GodotExportOptions,
   type GodotExportResult,

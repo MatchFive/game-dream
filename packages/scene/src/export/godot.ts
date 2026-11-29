@@ -253,6 +253,31 @@ const CHECK_SCRIPT = [
 ].join('\n');
 
 /**
+ * 对比"导出的实例"和"布局里的建筑"。
+ *
+ * 两边是独立的数据：布局是求解结果，tscn 是拼出来的文本。中间任何一步算错——
+ * 乘错 tileSize、坐标写反、排序丢了某栋——引擎里就是"房子整体偏移"或"少了一栋"，
+ * 而这种错不会让任何检查失败。所以按位置 + prefab 对一遍。
+ */
+export function compareInstances(
+  layout: SceneLayout,
+  tscn: string,
+): { missing: string[]; extra: number } {
+  const found = new Set<string>();
+  for (const match of tscn.matchAll(
+    /\[node name="[^"]+" parent="Buildings" instance=ExtResource\("prefab_([^"]+)"\)\]\nposition = Vector2\((-?[\d.]+), (-?[\d.]+)\)/g,
+  )) {
+    found.add(`${match[1]}@${Math.round(Number(match[2]))},${Math.round(Number(match[3]))}`);
+  }
+  const missing = layout.buildings
+    .filter((building) => !found.has(
+      `${building.prefab}@${building.rect.x * layout.tileSize},${building.rect.y * layout.tileSize}`,
+    ))
+    .map((building) => `${building.prefab}@${building.rect.x},${building.rect.y}`);
+  return { missing, extra: Math.max(0, found.size - layout.buildings.length) };
+}
+
+/**
  * 交接检查：把"地编能不能直接接手"拆成几条能判的。
  *
  * 这些和 `scene_check.gd` 的分工要说清：那边验的是**引擎里跑不跑得通**
@@ -359,6 +384,18 @@ function handoffReport(input: {
     label: '验收脚本不在编辑器里乱跑',
     pass: CHECK_SCRIPT.includes('_is_headless_check'),
     detail: '只在 --headless 下执行',
+  });
+
+  // 导出的实例位置必须和布局对得上：这一步防的是"布局对、写出来的场景整体偏了几格"，
+  // 那种错在引擎里看得见但查不出，而 tscn 和 layout.json 是两份独立的数据。
+  const drift = compareInstances(layout, tscn);
+  checks.push({
+    id: 'instances-match',
+    label: '实例位置和布局一致',
+    pass: drift.missing.length === 0,
+    detail: drift.missing.length === 0
+      ? `${layout.buildings.length} 栋全部对位`
+      : drift.missing.slice(0, 3).join(', '),
   });
 
   const sealed = layout.walls.length > 0 && layout.gates.length === 0;
