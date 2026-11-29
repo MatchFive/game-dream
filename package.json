@@ -19,10 +19,12 @@
     "smoke:scene-godot": "node scripts/scene-godot-smoke.mjs",
     "smoke:unity-release": "node scripts/unity-release-smoke.mjs",
     "typecheck": "corepack pnpm -r typecheck",
-    "release:accept": "node scripts/release-acceptance.mjs"
+    "release:accept": "node scripts/release-acceptance.mjs",
+    "shot": "node scripts/shot.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "playwright": "^1.65.1",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0"

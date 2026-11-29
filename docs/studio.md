@@ -665,3 +665,22 @@ expose it on a public interface.
 
 这么做是因为实测：一口气实现「计时器 + Boss + 境界 + HUD」时，模型会在一次回复里想完整套，
 输出预算烧在思考上、正文与工具调用都吐不出来；拆成清单后每步都小到能落笔。
+
+## 截一张真实渲染（看布局用）
+
+```bash
+pnpm shot http://127.0.0.1:52434/ tmp/ui.png --wait ".rail-list" --delay 800
+```
+
+`scripts/shot.mjs` 用 Playwright 的 Chromium，`--wait` 等某个选择器出现再截，`--size WxH`、`--full` 可选。
+
+三个坑已经踩过，不要再回去用 `chrome --headless --screenshot`：
+1. 必须给 `--user-data-dir`，否则会撞到正在运行的 Chrome 配置目录，直接失败；
+2. `--virtual-time-budget` 在这台机器上会让进程卡住被 SIGTERM；
+3. 它不等 SPA 渲染，React 刚挂载就截，图是空的。
+
+首次安装浏览器要带代理（下载走 CDN）：
+
+```bash
+HTTP_PROXY=http://127.0.0.1:7897 HTTPS_PROXY=http://127.0.0.1:7897 npx playwright install chromium
+```
