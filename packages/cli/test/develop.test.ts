@@ -427,11 +427,14 @@ describe('development case', () => {
       },
       async completeChatWithUsage() {
         turn += 1;
+        // 必须先真的改过文件（mutated），否则催收尾没有意义
         const step = turn === 1
           ? { name: 'todo_write', args: { items: [{ title: '只剩这一步', status: 'active' }] } }
           : turn === 2
-            ? { name: 'verify', args: {} }
-            : { name: 'list_files', args: { path: '.' } };
+            ? { name: 'write_file', args: { path: 'notes.txt', content: 'x\n' } }
+            : turn === 3
+              ? { name: 'verify', args: {} }
+              : { name: 'list_files', args: { path: '.' } };
         return {
           content: '',
           toolCalls: [{ id: `call_${turn}`, name: step.name, arguments: JSON.stringify(step.args) }],

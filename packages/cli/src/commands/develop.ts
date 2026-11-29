@@ -1342,10 +1342,12 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
   const closingPlugin: HarnessPlugin<DevelopContext> = {
     name: 'closing',
     onStepStart({ session, step }) {
-      if (closingNudged || !lastVerify) return;
+      if (closingNudged || !mutated) return;
       const budget = options.maxSteps ?? DEFAULT_MAX_STEPS;
-      if (step < Math.ceil(budget * 0.65)) return;
-      if (plan.remaining().length > 1) return;
+      const ratio = step / Math.max(1, budget);
+      // 65%：只剩最后一项就催；80%：不管剩几项都催（快没步数了）
+      if (ratio < 0.65) return;
+      if (ratio < 0.8 && plan.remaining().length > 1) return;
       closingNudged = true;
       session.appendUser(CLOSING_NUDGE);
     },
