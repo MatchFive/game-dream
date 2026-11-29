@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { PNG } from 'pngjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -1187,6 +1188,7 @@ describe('handoff checks', () => {
     expect(result.handoff.map((check) => check.id)).toEqual([
       'tiles-complete',
       'tileset-unique',
+      'tiles-native',
       'entrances-free',
       'names-readable',
       'prefabs-present',
@@ -1211,5 +1213,34 @@ describe('handoff checks', () => {
     const check = result.handoff.find((item) => item.id === 'entrances-free');
     expect(check?.pass).toBe(false);
     expect(check?.detail).toContain(guest.id);
+  });
+});
+
+describe('handoff: native tiles', () => {
+  it('flags tiles that were cut at a different size than the grid', () => {
+    // 素材是 96px 切的，场景是 16px 的格子：导出时会被重采样成一团糊。
+    // 这条检查就是为了让这种"看起来有美术"的产物别混过去。
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream tiles native '));
+    // 造一个 96px 的假地形图，场景格子是 32px
+    const artDir = join(dir, 'art');
+    mkdirSync(join(artDir, layout.kitId, 'tiles'), { recursive: true });
+    const big = new PNG({ width: 96, height: 96 });
+    big.data.fill(120);
+    writeFileSync(join(artDir, layout.kitId, 'tiles', 'ground.png'), PNG.sync.write(big));
+
+    const result = exportGodotScene(layout, join(dir, 'scene'), { flat: true, artDir });
+    const check = result.handoff.find((item) => item.id === 'tiles-native');
+    expect(check?.pass).toBe(false);
+    expect(check?.detail).toContain('ground');
+  });
+
+  it('passes when there is no art at all', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream tiles native none '));
+    const result = exportGodotScene(layout, dir, { flat: true });
+    const check = result.handoff.find((item) => item.id === 'tiles-native');
+    expect(check?.pass).toBe(true);
+    expect(check?.detail).toContain('色块');
   });
 });

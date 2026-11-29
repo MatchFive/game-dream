@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Kit, SceneLayout } from '../schema.js';
 import { findBuiltinKit } from '../kits.js';
 import { instanceNodes, prefabScene, type PrefabArt, type PrefabSpec } from './prefabs.js';
-import { buildTileLayers, encodeTileMapData, renderLightTexture, renderPropAtlas, renderTileAtlas, tileSetResource } from './tiles.js';
+import { buildTileLayers, encodeTileMapData, renderLightTexture, renderPropAtlas, renderTileAtlas, tileSetResource, type TileSource } from './tiles.js';
 import { describeTileSource, loadTileSource } from './tile-art.js';
 
 export interface GodotExportResult {
@@ -266,8 +266,9 @@ function handoffReport(input: {
   tileSet: string;
   groundCells: number;
   prefabFiles: string[];
+  tileSource?: TileSource;
 }): HandoffCheck[] {
-  const { layout, tscn, tileSet, groundCells, prefabFiles } = input;
+  const { layout, tscn, tileSet, groundCells, prefabFiles, tileSource } = input;
   const checks: HandoffCheck[] = [];
   const total = layout.bounds.width * layout.bounds.height;
 
@@ -296,6 +297,25 @@ function handoffReport(input: {
   const inside = (rect: { x: number; y: number; w: number; h: number }, at: [number, number]): boolean =>
     at[0] >= rect.x && at[0] < rect.x + rect.w && at[1] >= rect.y && at[1] < rect.y + rect.h;
   const blocked = layout.buildings.filter((building) => blocks.some((rect) => inside(rect, building.entrance)));
+  // 素材瓦片是按某个尺寸切出来的；场景格子尺寸不同就得重采样——
+  // 96px 的图缩到 16px 只剩一团糊，地编刷完会说"这不是美术，这是噪点"。
+  const terrains = tileSource?.terrain ?? {};
+  const usedTerrains = Object.keys(terrains);
+  const mismatched = usedTerrains.filter((terrain) => {
+    const image = terrains[terrain as keyof typeof terrains]?.[0];
+    return image ? (image.width !== layout.tileSize || image.height !== layout.tileSize) : false;
+  });
+  checks.push({
+    id: 'tiles-native',
+    label: '地形瓦片和格子同尺寸',
+    pass: mismatched.length === 0,
+    detail: usedTerrains.length === 0
+      ? '没有外部瓦片，用调色板色块'
+      : mismatched.length === 0
+        ? `${usedTerrains.length} 种地形，都是 ${layout.tileSize}px`
+        : `${mismatched.join(', ')} 不是 ${layout.tileSize}px`,
+  });
+
   checks.push({
     id: 'entrances-free',
     label: '每扇门前面都是空地',
@@ -819,6 +839,7 @@ export function exportGodotScene(
     tileSet: tileSetText,
     groundCells: layers.ground.length,
     prefabFiles,
+    tileSource,
   });
 
   return {
