@@ -1278,3 +1278,43 @@ describe('tile variants', () => {
     expect(px(1, 2, 2)).toBeLessThan(200);
   });
 });
+
+describe('terrain edges', () => {
+  it('shades only the sides the mask asks for', () => {
+    const { layout } = buildSceneWithTrace({ ...baseSpec, bounds: { width: 48, height: 44 } }, kit);
+    const atlas = renderTileAtlas(layout, {});
+    const png = PNG.sync.read(atlas.png);
+
+    // 每个地形按 16 个掩码排版；同一掩码内还有若干变体
+    expect(atlas.variants.plaza % 16).toBe(0);
+    const perMask = atlas.variants.plaza / 16;
+    const px = (tileIndex: number, x: number, y: number): number =>
+      png.data[(y * png.width + tileIndex * atlas.tileSize + x) * 4] as number;
+    const size = atlas.tileSize;
+    const tile = (mask: number): number => atlas.start.plaza + mask * perMask;
+
+    // 掩码 0（四面同地形）不该有暗边
+    const plainTop = px(tile(0), 1, 1);
+    // 北边压暗：只影响上沿
+    expect(px(tile(1), 1, 1)).toBeLessThan(plainTop);
+    expect(px(tile(1), 1, size - 2)).toBeCloseTo(px(tile(0), 1, size - 2), -1);
+    // 南边压暗：只影响下沿
+    expect(px(tile(4), 1, size - 2)).toBeLessThan(px(tile(0), 1, size - 2));
+    // 四面都是边界：四个角都比无边界时暗
+    expect(px(tile(15), 1, 1)).toBeLessThan(plainTop);
+  });
+
+  it('shades roads by the road network, not by the ground under them', async () => {
+    const { buildTileLayers } = await import('../src/export/tiles.js');
+    const { layout } = buildSceneWithTrace({ ...baseSpec, bounds: { width: 48, height: 44 } }, kit);
+    const atlas = renderTileAtlas(layout, {});
+    const layers = buildTileLayers(layout, atlas);
+    const perMask = atlas.variants.road / 16;
+    const masks = layers.roads.map((cell) => Math.floor((cell.atlas - atlas.start.road) / perMask));
+    // 整条路全成"四面边界"是最典型的错：路会变成深色梯子。
+    // 正确的分布里一定既有 0（路内部）又有非 0（路沿）。
+    expect(masks).toContain(0);
+    expect(masks.some((mask) => mask !== 0)).toBe(true);
+    expect(masks.filter((mask) => mask === 15).length).toBeLessThan(masks.length / 2);
+  });
+});

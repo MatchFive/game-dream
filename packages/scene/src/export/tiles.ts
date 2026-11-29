@@ -44,6 +44,48 @@ export interface TileSource {
 }
 
 /** 最近邻缩放贴图到 atlas 的 (dx, dy, dw, dh)；stretch=false 时保持等比。 */
+/**
+ * 四邻接边缘掩码：哪几条边挨着别的地形。
+ *
+ * 位序是 N=1 E=2 S=4 W=8。有了它，两块地形的交界处不会是一刀切——
+ * 每格在自己的边缘压一圈暗，读起来像"土压着草"，而不是贴纸拼图。
+ */
+export const EDGE_MASKS = 16;
+
+/**
+ * 在瓦片的一侧或多侧压一圈暗边。
+ *
+ * 不用专门的过渡素材：素材库里没有 47 张 autotile，只有单张瓦片。
+ * 压暗是廉价的替代方案，效果是"高差/脏边"，肉眼读得出地块边界。
+ */
+function applyEdgeShade(
+  rgba: Buffer,
+  width: number,
+  ox: number,
+  oy: number,
+  size: number,
+  mask: number,
+): void {
+  if (mask === 0) return;
+  const band = Math.max(2, Math.round(size * 0.12));
+  const strength = 0.3;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let shade = 0;
+      if (mask & 1) shade = Math.max(shade, 1 - y / band);
+      if (mask & 4) shade = Math.max(shade, 1 - (size - 1 - y) / band);
+      if (mask & 8) shade = Math.max(shade, 1 - x / band);
+      if (mask & 2) shade = Math.max(shade, 1 - (size - 1 - x) / band);
+      if (shade <= 0) continue;
+      const offset = ((oy + y) * width + ox + x) * 4;
+      const k = 1 - strength * shade;
+      rgba[offset] = Math.round(rgba[offset] * k);
+      rgba[offset + 1] = Math.round(rgba[offset + 1] * k);
+      rgba[offset + 2] = Math.round(rgba[offset + 2] * k);
+    }
+  }
+}
+
 /** 镜像方式：无缝瓦片做这三种变换后仍然无缝。 */
 const MIRROR_MODES = ['x', 'y', 'xy'] as const;
 
@@ -213,7 +255,10 @@ export function renderTileAtlas(layout: SceneLayout, source: TileSource = {}): T
   const variants = {} as Record<Terrain, number>;
   for (const terrain of TERRAINS) {
     const supplied = source.terrain?.[terrain]?.length ?? 0;
-    variants[terrain] = supplied > 0 ? Math.max(supplied, Math.min(VARIANTS[terrain], 4)) : VARIANTS[terrain];
+    // 每个地形按"四邻接边缘掩码 × 每掩码几张"排版：
+    // 掩码 16 种（哪几条边挨着别的地形），每掩码 2 张（原图 + 左右镜像）才有变化。
+    const perMask = supplied > 1 ? Math.min(supplied, 4) : supplied === 1 ? 2 : 1;
+    variants[terrain] = EDGE_MASKS * perMask;
   }
   const start = {} as Record<Terrain, number>;
   let cursor = 0;
@@ -244,16 +289,20 @@ export function renderTileAtlas(layout: SceneLayout, source: TileSource = {}): T
   for (const terrain of TERRAINS) {
     const base = hexToRgb(palette[terrain]);
     const supplied = source.terrain?.[terrain] ?? [];
+    const perMask = variants[terrain] / EDGE_MASKS;
     for (let variant = 0; variant < variants[terrain]; variant += 1) {
+      const mask = Math.floor(variant / perMask);
+      const slot = variant % perMask;
       const originX = (start[terrain] + variant) * tileSize;
       if (supplied.length > 0) {
         // 素材瓦片：最近邻缩放，不插值——像素风插值会糊成一团。
-        // 超出素材张数的变体用镜像补齐（见上面 variants 的说明）。
-        const base = supplied[variant % supplied.length];
-        const mirrored = variant < supplied.length
+        // 每掩码的第一张用原图，其余用镜像（无缝瓦片镜像后仍无缝）。
+        const base = supplied[slot % supplied.length];
+        const mirrored = slot === 0
           ? base
-          : flipImage(base, MIRROR_MODES[(variant - supplied.length) % MIRROR_MODES.length]);
+          : flipImage(base, MIRROR_MODES[(slot - 1) % MIRROR_MODES.length]);
         blitScaled(rgba, width, originX, 0, tileSize, tileSize, mirrored, false);
+        applyEdgeShade(rgba, width, originX, 0, tileSize, mask);
         continue;
       }
       for (let y = 0; y < tileSize; y += 1) {
@@ -322,6 +371,7 @@ export function renderTileAtlas(layout: SceneLayout, source: TileSource = {}): T
           put(originX + x, y, r, g, b);
         }
       }
+      applyEdgeShade(rgba, width, originX, 0, tileSize, mask);
     }
   }
 
@@ -627,10 +677,31 @@ export function buildTileLayers(layout: SceneLayout, atlas: TileAtlas): TileLaye
     }
   }
 
+  /**
+   * 这一格挨着几种别的地形（N=1 E=2 S=4 W=8）。
+   * 地图外面当作"和自己一样"：不然整张图会有一圈假边界。
+   */
+  const maskOf = (inside: (x: number, y: number) => boolean, x: number, y: number): number => {
+    let mask = 0;
+    if (y > 0 && !inside(x, y - 1)) mask |= 1;
+    if (x < W - 1 && !inside(x + 1, y)) mask |= 2;
+    if (y < H - 1 && !inside(x, y + 1)) mask |= 4;
+    if (x > 0 && !inside(x - 1, y)) mask |= 8;
+    return mask;
+  };
+
+  const roadInside = (x: number, y: number): boolean => roads.has(idx(x, y));
+
   const atlasOf = (terrain: Terrain, x: number, y: number): number => {
-    const variants = atlas.variants[terrain];
-    const pick = variants === 1 ? 0 : (x * 7 + y * 13) % variants;
-    return atlas.start[terrain] + pick;
+    const perMask = Math.max(1, Math.round(atlas.variants[terrain] / EDGE_MASKS));
+    // 路面是独立一层：它的边缘要看"邻居是不是也是路"，
+    // 不能拿地面地形比——那样每一格路都成了四面边界，整条路变深色梯子。
+    const mask = terrain === 'road'
+      ? maskOf(roadInside, x, y)
+      : maskOf((nx, ny) => under[idx(nx, ny)] === terrain, x, y);
+    // 同一掩码内的变体由坐标散列决定：笔刷在交界处连成一条线，不会跳格
+    const slot = perMask === 1 ? 0 : (x * 7 + y * 13) % perMask;
+    return atlas.start[terrain] + mask * perMask + slot;
   };
 
   const counts: Record<Terrain, number> = {
