@@ -15,6 +15,8 @@ export interface PlanPluginOptions {
   save?: (items: PlanItem[]) => void;
   /** 跑到第几步还没有计划就提醒一次。默认 3。 */
   nudgeAfterSteps?: number;
+  /** 哪些工具算"改代码"（用来判断某个 active 步是不是已经做完了） */
+  mutatingTools?: string[];
 }
 
 export interface PlanController<TContext> {
@@ -24,6 +26,10 @@ export interface PlanController<TContext> {
   isComplete: () => boolean;
   render: () => string;
 }
+
+const PROGRESS_NUDGE =
+  'You have landed several edits on this step. If it is actually implemented, mark it done in todo_write '
+  + 'and set the next step active before continuing; do not leave a finished step hanging as active.';
 
 const PLAN_NUDGE =
   'You have not written a plan yet. Before touching any file, call todo_write with 3-8 concrete steps '
@@ -80,6 +86,10 @@ export function createPlanPlugin<TContext>(
   let items: PlanItem[] = normalize(options.load?.() ?? []);
   let nudged = false;
   const nudgeAfterSteps = options.nudgeAfterSteps ?? 3;
+  const mutating = new Set(options.mutatingTools ?? ['write_file', 'edit_file', 'patch', 'compose']);
+  // 当前 active 步已经改了几次文件；勾掉或换步就清零
+  let editsOnActive = 0;
+  let nudgedForActive = '';
 
   const tool: HarnessTool<TContext> = {
     name: 'todo_write',
@@ -114,7 +124,11 @@ export function createPlanPlugin<TContext>(
         // 空写入不覆盖旧计划：模型偶尔会先发一次空数组探路
         return { ok: false, output: 'plan is empty: give at least one titled step' };
       }
+      const changedActive =
+        items.find((item) => item.status === 'active')?.title
+        !== next.find((item) => item.status === 'active')?.title;
       items = next;
+      if (changedActive) editsOnActive = 0;
       options.save?.(items);
       const active = items.find((item) => item.status === 'active');
       return {
@@ -131,6 +145,19 @@ export function createPlanPlugin<TContext>(
       if (nudged || items.length > 0 || step < nudgeAfterSteps) return;
       nudged = true;
       session.appendUser(PLAN_NUDGE);
+    },
+    onToolResult({ session, tool }) {
+      if (tool === 'todo_write') {
+        editsOnActive = 0;
+        nudgedForActive = '';
+        return;
+      }
+      if (!mutating.has(tool)) return;
+      editsOnActive += 1;
+      const active = items.find((item) => item.status === 'active');
+      if (editsOnActive < 5 || !active || nudgedForActive === active.title) return;
+      nudgedForActive = active.title;
+      session.appendUser(PROGRESS_NUDGE);
     },
   };
 

@@ -63,6 +63,31 @@ describe('plan plugin', () => {
     expect(nudges).toHaveLength(1);
   });
 
+  it('asks to tick the step after several edits without a todo_write', async () => {
+    const plan = createPlanPlugin<Record<string, never>>();
+    const tool = plan.plugin.tools![0];
+    await tool.execute({ items: [{ title: 'a', status: 'active' }, { title: 'b' }] }, {});
+    const session = new AgentSession();
+    const edit = { ok: true, output: 'edited' };
+    for (let step = 1; step <= 5; step += 1) {
+      await plan.plugin.onToolResult?.({ session, step, context: {}, tool: 'edit_file', result: edit });
+    }
+    const nudges = () =>
+      session.messages.filter((message) => (message.content ?? '').includes('mark it done in todo_write'));
+    expect(nudges()).toHaveLength(1);
+    // 同一个 active 步只催一次
+    for (let step = 6; step <= 10; step += 1) {
+      await plan.plugin.onToolResult?.({ session, step, context: {}, tool: 'edit_file', result: edit });
+    }
+    expect(nudges()).toHaveLength(1);
+    // 勾掉之后计数清零，下一步的编辑会重新计数
+    await tool.execute({ items: [{ title: 'a', status: 'done' }, { title: 'b', status: 'active' }] }, {});
+    for (let step = 11; step <= 15; step += 1) {
+      await plan.plugin.onToolResult?.({ session, step, context: {}, tool: 'edit_file', result: edit });
+    }
+    expect(nudges()).toHaveLength(2);
+  });
+
   it('resumes a stored plan and rejects empty writes', async () => {
     const plan = createPlanPlugin<Record<string, never>>({
       load: () => [{ title: 'left over', status: 'active' }],
