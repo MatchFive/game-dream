@@ -753,6 +753,44 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'run_game',
+    description:
+      'Run the project headless for N frames and return what it printed: exit code, every GAMEDREAM_* marker, '
+      + 'and the tail of stdout. Acceptance like "the output contains GAMEDREAM_X_OK" can only be proven here — '
+      + 'reading source code is not proof.',
+    async run(args, context) {
+      const godot = await detectGodot({ env: context.env, runner: context.runner });
+      if (!godot) return { ok: false, output: 'Godot 4.4+ not found' };
+      const frames = Math.min(3000, Math.max(60, Number(args.frames ?? 400) || 400));
+      const runner = context.runner ?? runCommand;
+      let result;
+      try {
+        result = await runner.run(
+          godot.bin,
+          ['--headless', '--path', context.outDir, '--quit-after', String(frames)],
+          { timeoutMs: 120_000 },
+        );
+      } catch (error) {
+        return { ok: false, output: `run failed: ${(error as Error).message}` };
+      }
+      const stdout = result.stdout ?? '';
+      const markers = [...new Set(stdout.match(/GAMEDREAM_[A-Z0-9_]+/g) ?? [])].sort();
+      const tail = stdout.trim().split(/\r?\n/).slice(-25).join('\n');
+      const stderrTail = (result.stderr ?? '').trim().split(/\r?\n/).slice(-10).join('\n');
+      return {
+        ok: result.exitCode === 0,
+        output: [
+          `exit=${result.exitCode} frames=${frames}`,
+          `markers (${markers.length}): ${markers.join(' ') || '(none)'}`,
+          'stdout tail:',
+          tail || '(no output)',
+          stderrTail ? `stderr tail://n${stderrTail}` : '',
+        ].filter(Boolean).join('\n'),
+        data: { markers, exitCode: result.exitCode },
+      };
+    },
+  },
+  {
     name: 'finish',
     description: 'Finish development after verification passes.',
     async run(args) {
@@ -853,6 +891,7 @@ function systemPrompt(
     'Read what you need (2-5 files), then write. The work counts only when files change.',
     'Call finish only when verification passes AND every acceptance item in the request is met.',
     'finish takes {"summary","acceptance":[{"item","evidence"}]}: one entry per acceptance item, evidence names the file/marker/gate that proves it. It is rejected otherwise.',
+    'Prove runtime acceptance with run_game (it returns the printed GAMEDREAM_* markers). Do not read log files to guess what the game printed.',
     '',
     'Selected skill:',
     skillText,
@@ -1192,8 +1231,9 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
   let planSignature = '';
   const currentPlanSignature = (): string =>
     plan.items().map((item) => `${item.status}:${item.title}`).join('|');
+  // run_game 是只读的诊断：跑一次游戏读 stdout，不改文件，重规划闸不该拦它
   const READ_ONLY_TOOLS = new Set([
-    'read_file', 'list_files', 'read_skill', 'verify', 'check_script', 'todo_write',
+    'read_file', 'list_files', 'read_skill', 'verify', 'check_script', 'run_game', 'todo_write',
   ]);
   const replanDenied = (tool: string): HarnessToolResult | null => {
     if (!repair.needReplan || READ_ONLY_TOOLS.has(tool)) return null;

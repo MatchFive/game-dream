@@ -320,6 +320,53 @@ describe('development case', () => {
     expect(writes[1]?.ok).toBe(true);
   }, 30_000);
 
+  it('runs the game headless and reports the markers it printed', async () => {
+    const outDir = join(makeTempDir('gamedream run-game '), 'survivor-demo');
+    let output = '';
+    const provider: ModelProvider = {
+      name: 'run-game-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        // 先写计划，再跑一次游戏读标记，最后收工
+        const calls = [
+          { name: 'todo_write', arguments: JSON.stringify({ items: [{ title: '跑一次看标记', status: 'active' }] }) },
+          { name: 'run_game', arguments: JSON.stringify({ frames: 200 }) },
+          { name: 'finish', arguments: JSON.stringify({ summary: 'done', acceptance: [] }) },
+        ];
+        const call = calls[Math.min(callCount, calls.length - 1)];
+        callCount += 1;
+        return {
+          content: '',
+          toolCalls: [{ id: `call_${callCount}`, name: call.name, arguments: call.arguments }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    let callCount = 0;
+    await developCommand({
+      prompt: '确认标记都在',
+      outDir,
+      skillsDir: join(root, 'skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: { GODOT_BIN: 'godot' },
+      runner: fakeGodot,
+      maxSteps: 3,
+      allowMissingEngine: true,
+    });
+    const events = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; tool?: string; ok?: boolean; content?: string });
+    output = events.find((event) => event.type === 'tool/result' && event.tool === 'run_game')?.content ?? '';
+    expect(output).toContain('markers (');
+    expect(output).toContain('GAMEDREAM_BOOT_OK');
+    expect(output).toContain('GAMEDREAM_SURVIVOR_SPAWN');
+  }, 30_000);
+
   it('stops a development run when the token budget is exceeded', async () => {
     const developmentCase = loadDevelopmentCase(
       join(root, 'cases/development/survivor-demo.json'),
