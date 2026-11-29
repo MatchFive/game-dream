@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useAgentFeed, useProjectSnapshot } from '../api/hooks';
-import { AgentPanel } from '../components/AgentPanel';
+import { RequestRail } from '../components/RequestRail';
 import { gateStatusClass, gateStatusKey } from '../lib/gates';
 import { Icon } from '../components/Sprite';
 import { useToast } from '../components/Toast';
@@ -147,8 +147,6 @@ export function MissionPage() {
   const shotAvailable = Boolean(shotMeta.data?.available);
   const requests = requestsQuery.data?.requests ?? [];
   const [requestId, setRequestId] = useState<string>();
-  const [draft, setDraft] = useState('');
-  const [composing, setComposing] = useState(false);
   const activeRequest: RequestSummary | undefined =
     requests.find((item) => item.id === requestId) ?? requests[0];
 
@@ -207,18 +205,17 @@ export function MissionPage() {
     }
   }
 
-  async function createRequest() {
-    const prompt = draft.trim();
-    if (!prompt) return;
+  async function createRequest(prompt: string) {
+    const text = prompt.trim();
+    if (!text) return;
     try {
-      const created = await api.createRequest({ prompt });
-      setDraft('');
-      setComposing(false);
+      const created = await api.createRequest({ prompt: text });
       setRequestId(created.request.id);
       await queryClient.invalidateQueries({ queryKey: ['studio', 'requests'] });
       toast.push(t('studio.requestCreated'));
     } catch (error) {
       toast.push((error as Error).message, 'error');
+      throw error;
     }
   }
 
@@ -323,70 +320,22 @@ export function MissionPage() {
 
   return (
     <>
-      <div className="request-strip">
-        <div className="request-list" role="tablist" aria-label={t('studio.requests')}>
-          {requests.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={item.id === activeRequest?.id}
-              className={`request-chip ${item.id === activeRequest?.id ? 'is-active' : ''}`}
-              title={item.prompt}
-              onClick={() => {
-                setRequestId(item.id);
-                setSelectedBuilding(undefined);
-                setSource('scene');
-              }}
-            >
-              <span className={`request-dot ${item.status}`} />
-              <span className="request-chip-title">{item.title}</span>
-              <span className="request-chip-meta">
-                {item.stats.passed}/{item.stats.scenes}
-              </span>
-            </button>
-          ))}
-          {requests.length === 0 && <span className="context-path">{t('studio.requestNone')}</span>}
-        </div>
-        {composing ? (
-          <form
-            className="request-compose"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void createRequest();
-            }}
-          >
-            <input
-              autoFocus
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              placeholder={t('studio.requestPromptPlaceholder')}
-              aria-label={t('studio.newRequest')}
-            />
-            <button className="button primary" type="submit">
-              {t('settings.create')}
-            </button>
-            <button className="button secondary" type="button" onClick={() => setComposing(false)}>
-              {t('studio.cancel')}
-            </button>
-          </form>
-        ) : (
-          <button className="button secondary request-new" type="button" onClick={() => setComposing(true)}>
-            <Icon name="plus" /> {t('studio.newRequest')}
-          </button>
-        )}
-      </div>
-
       <main className="mission-grid">
-        <aside className="mission-col mission-col-task" aria-label={t('studio.agent')}>
-          <AgentPanel
-            snapshot={agent.data}
-            connected={agent.connected}
-            onChanged={() => {
-              void queryClient.invalidateQueries({ queryKey: ['studio'] });
-            }}
-          />
-        </aside>
+        <RequestRail
+          requests={requests}
+          activeId={activeRequest?.id}
+          plan={activity?.plan}
+          agent={agent.data}
+          connected={agent.connected}
+          onSelect={(id) => {
+            setRequestId(id);
+            setSelectedBuilding(undefined);
+            setSource('scene');
+          }}
+          onCreate={createRequest}
+          onChanged={() => void queryClient.invalidateQueries({ queryKey: ['studio'] })}
+        />
+
 
         <section className="mission-col mission-col-stage" aria-label={t('studio.stage')}>
           <div className="stage-bar">

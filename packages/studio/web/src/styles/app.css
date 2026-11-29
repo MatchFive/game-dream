@@ -1494,3 +1494,147 @@
   color: var(--lime);
   font: 10px/1.6 var(--mono);
 }
+
+/* ---- 左栏：需求列表 ------------------------------------------------------
+   这里原来挂的是批次面板（develop 出候选、挑一个应用），对"一条需求一次执行"
+   的流程是死的。换成需求列表后，左栏回答"做到哪了"。 */
+
+.mission-grid { grid-template-columns: 276px minmax(0, 1fr) 300px; }
+
+.mission-col-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-inline-end: 1px solid var(--line);
+}
+
+.rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.rail-title-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.rail-title-label small {
+  color: var(--dim);
+  font: 10px/1 var(--mono);
+}
+
+.rail-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.rail-new:hover { color: var(--lime); border-color: var(--lime); }
+.rail-new .icon { width: 12px; height: 12px; }
+.rail-new:focus-visible { outline: 2px solid var(--lime); outline-offset: 1px; }
+
+.rail-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.rail-compose textarea {
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1.5 var(--sans);
+  resize: vertical;
+}
+
+.rail-compose textarea:focus { border-color: var(--lime); outline: none; }
+
+.rail-compose-actions { display: flex; gap: 6px; }
+.rail-compose-actions .button { flex: 1; height: 30px; border-radius: 8px; font-size: 11px; }
+
+.rail-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 8px 12px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.rail-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.rail-item:hover { background: var(--panel); color: var(--text); }
+.rail-item.is-active { border-color: rgba(199, 244, 100, 0.45); background: rgba(199, 244, 100, 0.07); color: var(--text); }
+.rail-item:focus-visible { outline: 2px solid var(--lime); outline-offset: 1px; }
+
+.rail-item-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-item-meta { flex: 0 0 auto; color: var(--dim); font: 10px/1 var(--mono); }
+
+.rail-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 2px 0 6px 22px;
+  padding: 0;
+  list-style: none;
+}
+
+.rail-plan li { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; }
+.rail-plan .plan-title { color: var(--dim); }
+.rail-plan .plan-active .plan-title { color: var(--amber); }
+.rail-plan .plan-done .plan-title { color: var(--line-strong); text-decoration: line-through; }
+.rail-plan-more { color: var(--dim); font: 10px/1.4 var(--mono); }
+
+.rail-empty { padding: 10px 8px; color: var(--dim); font-size: 11px; line-height: 1.6; }
+
+.rail-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.rail-advanced summary { color: var(--dim); font-size: 11px; cursor: pointer; }
+.rail-advanced summary:hover { color: var(--text); }
+.rail-advanced-body { margin-top: 8px; max-height: 46vh; overflow-y: auto; }
