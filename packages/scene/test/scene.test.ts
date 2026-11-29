@@ -150,6 +150,38 @@ describe('trace dataset', () => {
 });
 
 describe('godot export', () => {
+  it('writes tilemap.json so the page and the engine read the same grid', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    const dir = mkdtempSync(join(tmpdir(), 'gamedream tilemap json '));
+    exportGodotScene(layout, dir);
+
+    const raw = JSON.parse(readFileSync(join(dir, 'scene/tilemap.json'), 'utf8')) as {
+      schema: number;
+      tileSize: number;
+      atlas: string;
+      layers: Array<{ name: string; cells: Array<{ x: number; y: number; atlas: number }> }>;
+      counts: Record<string, number>;
+    };
+    expect(raw.schema).toBe(1);
+    expect(raw.atlas).toBe('tiles.png');
+    expect(raw.tileSize).toBeGreaterThan(0);
+    // 场景页和引擎用的是同一组格子：地面层铺满 bounds，道路层是子集
+    const ground = raw.layers.find((layer) => layer.name === 'Ground');
+    const roads = raw.layers.find((layer) => layer.name === 'Roads');
+    expect(ground?.cells.length).toBe(layout.bounds.width * layout.bounds.height);
+    expect(roads?.cells.length ?? 0).toBeGreaterThan(0);
+    expect(Object.keys(raw.counts).length).toBeGreaterThan(0);
+
+    // .tscn 里的 tile_map_data 与 JSON 的格子数必须一致，否则两边会显示不同的场景
+    const tscn = readFileSync(join(dir, 'scene/scene.tscn'), 'utf8');
+    const blobs = [...tscn.matchAll(/tile_map_data = PackedByteArray\(([^)]*)\)/g)];
+    expect(blobs).toHaveLength(2);
+    const cellsIn = (blob: string): number =>
+      (blob.split(',').filter((part) => part.trim().length > 0).length - 2) / 12;
+    expect(cellsIn(blobs[0]![1]!)).toBe(ground!.cells.length);
+    expect(cellsIn(blobs[1]![1]!)).toBe(roads!.cells.length);
+  });
+
   it('instances prefabs instead of baking every building into the scene', () => {
     const { layout } = buildSceneWithTrace(baseSpec, kit);
     const dir = mkdtempSync(join(tmpdir(), 'gamedream godot scene '));
