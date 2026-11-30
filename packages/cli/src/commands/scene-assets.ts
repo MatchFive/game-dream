@@ -74,6 +74,8 @@ export interface SceneAssetsIndexResult {
   added: number;
   /** 因为已经在文件里而跳过的图集数（断点续跑） */
   skipped: number;
+  /** 这次没有任何新增，索引文件保持原样（没被清空） */
+  unchanged?: boolean;
 }
 
 /**
@@ -125,6 +127,18 @@ export async function sceneAssetsIndexCommand(
     match: options.match,
     onProgress: options.onProgress,
   });
+  // 一张都没索引到就**不写**：`--match` 打错字、`--limit 0`、或者本来就跑完了，
+  // 都不该把已有的索引清空。这个坑很隐蔽——写完才发现素材库空了。
+  if (index.sheets.length === 0 && previous) {
+    return {
+      index: previous,
+      file: outPath,
+      stats: indexStats(previous),
+      added: 0,
+      skipped: done.size,
+      unchanged: true,
+    };
+  }
   // 合并：旧的在前面，新的接上去。同一张图集以新结果为准。
   const merged = mergeIndexes(previous, index);
   const file = writeIndex(outPath, merged);

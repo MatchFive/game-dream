@@ -721,6 +721,7 @@ export function createProgram(): Command {
       async (options: {
         cases: string;
         out?: string;
+      project?: string;
         modules: string;
         templates: string;
         provider: string;
@@ -1580,8 +1581,12 @@ export function createProgram(): Command {
     .description('Slice every sheet and ask a vision model what each sprite is')
     .requiredOption('--source <dir>', 'art library root (one folder of sheets)')
     .option(
+      '--project <dir>',
+      'project whose Studio library will read this index (default: current directory)',
+    )
+    .option(
       '--out <file>',
-      "where to write the index JSON (default: <workspace>/.gamedream/studio/art-index.json — "
+      'where to write the index JSON (default: <project>/.gamedream/studio/art-index.json — '
       + "the exact path Studio's 素材库 page reads)",
     )
     .option('--only <name...>', 'only these sheet file names')
@@ -1589,12 +1594,13 @@ export function createProgram(): Command {
     .option('--match <words>', 'only sheets whose name contains any of these (comma separated)')
     .option('--batch <n>', 'sprites per model call', (value) => Number(value), 16)
     .option('--kit <id>', 'restrict suggested prefabs to this kit')
-    .option('--workspace <dir>', 'read model settings from this project')
+    .option('--workspace <dir>', 'read model/ComfyUI settings from this project (default: cwd)')
     .option('--model <name>', 'override the vision model')
     .option('--json', 'print JSON')
     .action(async (options: {
       source: string;
-      out: string;
+      out?: string;
+      project?: string;
       only?: string[];
       limit?: number;
       match?: string;
@@ -1605,10 +1611,12 @@ export function createProgram(): Command {
       json?: boolean;
     }) => {
       try {
-        // 不指定就写进项目：Studio 素材库读的就是这个文件，
-        // 写到别处的话页面永远显示"还没有素材"（我自己踩过）。
+        // 不指定就写进**项目**：Studio 素材库读的就是这个文件，写到别处页面永远是空的。
+        // 注意 project 和 workspace 是两个东西：workspace 是"配置（模型/ComfyUI）从哪读"，
+        // project 是"索引写到哪个项目里"。混成一个参数时，
+        // 配置在 A、项目在 B 的情况下必然写错地方。
         const defaultOut = join(
-          options.workspace ?? process.cwd(),
+          options.project ?? process.cwd(),
           '.gamedream',
           'studio',
           'art-index.json',
@@ -1639,6 +1647,11 @@ export function createProgram(): Command {
           return;
         }
         printLine(summarizeIndex(result.index));
+        if (result.unchanged) {
+          printLine(`Nothing new to index (${result.skipped} sheets already there) — file left untouched.`);
+          printLine(`Index: ${result.file}`);
+          return;
+        }
         // 断点续跑要让人看见"这次真的没花钱"：跳过 N 张就是省下 N 张的钱
         if (result.skipped > 0) {
           printLine(`Resumed: +${result.added} new, ${result.skipped} already indexed (skipped)`);
