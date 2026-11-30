@@ -54,13 +54,13 @@ export interface DevelopmentCase {
 
 /** 与 Studio 侧对齐：24 步（读 → 改 → 验 → 修） */
 /**
- * 一个 turn 的步数上限。
+ * **熔断**，不是业务上限。
  *
- * 原来是 24，实测正好在"读完环境、还没开始改"这一步用光——现场是 24 步、
- * 52 次工具调用、0 处修改，turn/end 写的是 finished:false。这种收尾对用户来说
- * 就是"报错之后停了"，但其实一个字都没写。
+ * 步数不再限制"能干多久"：判环交给 `LoopGuard`（同参重复/周期环/无进展）。
+ * 这个值只是防止代码 bug 造成真死循环把额度烧光；正常任务不该跑到这里。
+ * 触发时 `turn/end` 记 `reason: 'max-steps'`，前端按异常显示。
  */
-export const DEFAULT_MAX_STEPS = 60;
+export const DEFAULT_MAX_STEPS = 400;
 
 export interface DevelopOptions {
   prompt: string;

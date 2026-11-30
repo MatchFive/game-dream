@@ -1,4 +1,5 @@
 import { AgentSession } from './session.js';
+import { LoopGuard } from './guard.js';
 import type { AgentPluginTree } from './plugins.js';
 import { extractJson } from '../intake/extract-json.js';
 import type {
@@ -39,8 +40,30 @@ const READ_LIMIT_MESSAGE =
   `Read budget exhausted for this turn: ${READ_LIMIT}+ steps of reading without a single edit. `
   + 'Do not read more. Use write_file or patch on the file named in the request, then verify.';
 
+/** 守卫拦下之后给模型的一句说明（会作为 user 消息追加） */
+function describeGuard(event: { kind: string; tool: string; step: number; refStep?: number }): string {
+  if (event.kind === 'dup-call') {
+    return `第 ${event.step} 步的 ${event.tool} 与第 ${event.refStep} 步参数完全相同，已直接返回上次结果，没有再次执行。`
+      + '换参数、换工具，或者基于已有结果往下做。';
+  }
+  if (event.kind === 'cycle') {
+    return `检测到循环：${event.tool} 让动作序列回到了之前的状态。换别的信息源，或直接开始实现。`;
+  }
+  return `已经拦下第 ${event.step} 步的 ${event.tool}：同样的调用重复太多次，结果不会变。`;
+}
+
 /** 哪些工具算"只看不改" */
 const READ_ONLY = new Set(['read_file', 'list_files', 'read_skill', 'search', 'grep', 'list_art', 'find_art']);
+
+/**
+ * 这些工具重复调用是**正常流程**，不该被判成环：
+ * 轮询要一直问同一个 job、改完要再跑一次 verify、写文件失败要重写。
+ */
+const REPEATABLE = new Set([
+  'wait', 'poll', 'poll_job', 'job_status', 'verify', 'run', 'compose', 'finish',
+  'write_file', 'patch', 'edit_file', 'apply_patch', 'delete_file',
+  'todo_write', 'list_tools',
+]);
 
 const FINISH_NUDGE =
   'Verification is clean. Check every acceptance item in the request: if they are all met, call finish; '
@@ -241,6 +264,11 @@ export class AgentLoop<TContext> {
       && options.canFinish().ok
       && steps >= Math.max(3, Math.ceil(options.maxSteps * 0.4));
 
+    // 判环守卫：不设业务轮数上限，靠"重复/循环/无进展"三种判定兜底
+    const guard = new LoopGuard({
+      isRepeatable: (tool) => REPEATABLE.has(tool),
+    });
+
     try {
       while (steps < options.maxSteps) {
         budgetExceeded = checkBudget();
@@ -303,12 +331,14 @@ export class AgentLoop<TContext> {
           for (const call of nativeCalls) {
             actions.push(call.name);
             const tool = tools.find((entry) => entry.name === call.name);
+            // 这三个要在 if (!tool) 外面声明：结果处理和守卫都在下面的公共段里用
             let result: HarnessToolResult;
+            let guardNote: string | undefined;
+            let parseError: string | undefined;
+            let args: Record<string, unknown> = {};
             if (!tool) {
               result = { ok: false, output: `Unknown tool ${call.name}` };
             } else {
-              let args: Record<string, unknown> = {};
-              let parseError: string | undefined;
               try {
                 const parsed = JSON.parse(call.arguments || '{}') as unknown;
                 if (typeof parsed === 'object' && parsed !== null) {
@@ -317,15 +347,35 @@ export class AgentLoop<TContext> {
               } catch (error) {
                 parseError = `Invalid arguments for ${call.name}: ${(error as Error).message}`;
               }
-              if (!parseError && READ_ONLY.has(call.name) && idleReads >= READ_LIMIT) {
-                result = { ok: false, output: READ_LIMIT_MESSAGE };
+              if (parseError) {
+                result = { ok: false, output: parseError };
               } else {
-                result = parseError
-                  ? { ok: false, output: parseError }
-                  : await tool.execute(args, options.context);
+                const verdict = guard.before(steps, call.name, args);
+                if (verdict.action !== 'allow') {
+                  // 重复/循环：不执行工具，把判定结果当成工具结果回给模型
+                  result = { ok: verdict.action === 'replay' ? verdict.ok : false, output: verdict.output };
+                  guardNote = describeGuard(verdict.event);
+                  session.recordGuard(verdict.event.kind, steps, {
+                    tool: verdict.event.tool,
+                    ...(verdict.event.refStep ? { refStep: verdict.event.refStep } : {}),
+                  });
+                } else if (READ_ONLY.has(call.name) && idleReads >= READ_LIMIT) {
+                  result = { ok: false, output: READ_LIMIT_MESSAGE };
+                } else {
+                  result = await tool.execute(args, options.context);
+                }
               }
             }
             session.appendTool(result.output.slice(0, MAX_TOOL_OUTPUT), call.name, result.ok, call.id);
+            if (guardNote) session.appendUser(guardNote);
+            if (tool && !parseError && !guardNote) {
+              // 结果重复太多次（换着花样做无用功）也要说一句
+              const injected = guard.after(steps, call.name, args, result);
+              if (injected) {
+                session.appendUser(injected);
+                session.recordGuard('no-progress', steps, { tool: call.name });
+              }
+            }
             options.onToolResult?.(call.name, result, session);
             await options.pluginTree?.onToolResult({
               ...pluginContext(steps),
@@ -382,11 +432,31 @@ export class AgentLoop<TContext> {
           continue;
         }
 
-        const result = READ_ONLY.has(action.tool) && idleReads >= READ_LIMIT
-          ? { ok: false, output: READ_LIMIT_MESSAGE }
-          : await tool.execute(action.args, options.context);
+        const verdict = guard.before(steps, action.tool, action.args);
+        let guardNote: string | undefined;
+        let result: HarnessToolResult;
+        if (verdict.action !== 'allow') {
+          result = { ok: verdict.action === 'replay' ? verdict.ok : false, output: verdict.output };
+          guardNote = describeGuard(verdict.event);
+          session.recordGuard(verdict.event.kind, steps, {
+            tool: verdict.event.tool,
+            ...(verdict.event.refStep ? { refStep: verdict.event.refStep } : {}),
+          });
+        } else {
+          result = READ_ONLY.has(action.tool) && idleReads >= READ_LIMIT
+            ? { ok: false, output: READ_LIMIT_MESSAGE }
+            : await tool.execute(action.args, options.context);
+        }
         session.appendAssistant(raw);
         session.appendTool(result.output.slice(0, MAX_TOOL_OUTPUT), action.tool, result.ok);
+        if (guardNote) session.appendUser(guardNote);
+        if (!guardNote) {
+          const injected = guard.after(steps, action.tool, action.args, result);
+          if (injected) {
+            session.appendUser(injected);
+            session.recordGuard('no-progress', steps, { tool: action.tool });
+          }
+        }
         options.onToolResult?.(action.tool, result, session);
         await options.pluginTree?.onToolResult({
           ...pluginContext(steps),

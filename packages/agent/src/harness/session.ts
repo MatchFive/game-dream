@@ -9,8 +9,10 @@ export type SessionEvent =
   | { type: 'turn/start'; step: number }
   | { type: 'step/start'; step: number }
   | { type: 'step/end'; step: number }
-  | { type: 'turn/end'; finished: boolean; steps: number }
-  | { type: 'session/compact'; messages: ChatMessage[] };
+  | { type: 'turn/end'; finished: boolean; steps: number; reason?: string }
+  | { type: 'session/compact'; messages: ChatMessage[] }
+  /** 循环守卫拦下的动作：留档给前端，也方便事后解释"它为什么停了" */
+  | { type: 'guard/fire'; kind: string; step: number; tool?: string; refStep?: number };
 
 export interface SessionCheckpoint {
   id: string;
@@ -127,6 +129,16 @@ export class AgentSession {
    * - `max-steps`：步数用尽（**不代表失败，也不代表做完**，是最需要人看的情况）
    * - `budget`：token/调用预算用尽
    */
+  /**
+   * 记一条"守卫拦下了什么"。
+   *
+   * 必须落盘：否则用户只看到它卡住，不知道是被保护机制拦了。
+   * 前端把它显示成一条黄色提示。
+   */
+  recordGuard(kind: string, step: number, detail: Record<string, unknown> = {}): void {
+    this.push({ type: 'guard/fire', kind, step, ...detail });
+  }
+
   recordTurnEnd(finished: boolean, steps: number, reason?: string): void {
     this.push({ type: 'turn/end', finished, steps, ...(reason ? { reason } : {}) });
   }

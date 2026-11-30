@@ -281,6 +281,20 @@ export function readSessionTranscript(root: string, limit = 200): SessionTranscr
       }
       continue;
     }
+    if (type === 'guard/fire') {
+      // 被守卫拦下：这是"它为什么停/为什么换动作"的直接解释，必须给用户看见
+      const kind = String(event.kind ?? '');
+      const tool = String(event.tool ?? '');
+      const label = kind === 'dup-call'
+        ? `拦截 · ${tool} 与第 ${Number(event.refStep ?? 0)} 步参数相同，已返回上次结果`
+        : kind === 'dup-reject'
+          ? `拒绝 · ${tool} 同参数重复太多次，已直接判错`
+          : kind === 'cycle'
+            ? `拦截 · 检测到循环（${tool}）`
+            : `提醒 · 连续多步没有新信息（${tool}）`;
+      entries.push({ kind: 'notice', text: label });
+      continue;
+    }
     if (type === 'session/compact') {
       entries.push({ kind: 'notice', text: '上下文过长，历史已压缩（后面的步骤看不到前面的细节）' });
       continue;

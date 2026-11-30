@@ -3,8 +3,9 @@
 **目标**：取消"跑满 N 步就停"这种粗暴收尾，让 agent 能一直干到真的做完；
 同时保证它**不会原地打转**——打转比跑不完更糟，因为它既烧钱又给出"我在忙"的错觉。
 
-现状的两个数：`DEFAULT_MAX_STEPS = 60`、`READ_LIMIT = 10`（只读闸门）。
-前者是轮数上限，**这一版去掉**；后者不是轮数上限，是"连读 10 步不写就不能再读"的行为约束，保留。
+现状的两个数：`DEFAULT_MAX_STEPS`、`READ_LIMIT = 10`（只读闸门）。
+前者**已经从 60 提到 400**，语义从"业务上限"改成"熔断"（防代码 bug，不防模型）；
+后者不是轮数上限，是"连读 10 步不写就不能再读"的行为约束，保留。
 
 ## 1. 为什么不设上限也不会失控
 
@@ -71,11 +72,13 @@ const window: CallKey[] = [];          // 只保留最近 24 条
 不猜语义，只看**结果的新鲜度**：
 
 ```ts
-resultFingerprint = sha1(toolName + canonicalJson(args) + normalize(result.output))
+resultFingerprint = sha1(normalize(output))     // 只看内容，不拼 tool/args
 ```
 
-`normalize`：去掉行号前缀、时间戳、绝对路径里的盘符差异——这些每次都变，
-不归一化的话"什么都没变"会被算成"变了"。
+`normalize`：去掉行号前缀、连续空白——这些每次都变，不归一化的话"什么都没变"会被算成"变了"。
+
+**为什么不能把 `tool`/`args` 拼进指纹**：一拼，"`list_files a/` 和 `list_files b/` 都返回空列表"
+就成了两个不同结果，而这正是无进展最典型的形态。实现时第一版就是这么写的，被测试抓住。
 
 维护一个 `seenResults: Set<fingerprint>`，只在本 turn 内有效。
 
@@ -140,6 +143,7 @@ resultFingerprint = sha1(toolName + canonicalJson(args) + normalize(result.outpu
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
 | `dupWindow` | 30 步 | 多早以前的同参调用还算"重复" |
+| `maxInjections` | 3 次 | 一个 turn 内最多注入几次（注入也占上下文） |
 | `cycleK` | 4 | 周期环的长度（检测 A→B→A→B） |
 | `noProgressWindow` | 6 步 | 连续无新信息多少步算打转 |
 | `dupCallHardLimit` | 3 | 第几次起硬拒 |
