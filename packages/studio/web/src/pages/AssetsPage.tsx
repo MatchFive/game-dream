@@ -34,6 +34,9 @@ export function AssetsPage() {
   const [prompt, setPrompt] = useState('');
   const [count, setCount] = useState(1);
   const [transparent, setTransparent] = useState(true);
+  // 尺寸留空就用工作流里写死的 1024；步数固定在图里（25），不开给用户
+  const [width, setWidth] = useState('');
+  const [height, setHeight] = useState('');
   type Mode = 'image' | 'animation' | 'audio' | 'sfx';
   const [mode, setMode] = useState<Mode>('image');
   const [fps, setFps] = useState(8);
@@ -201,6 +204,8 @@ export function AssetsPage() {
           sfx: mode === 'sfx',
           duration: mode === 'image' ? undefined : duration,
           workflowId: mode === 'image' || mode === 'audio' ? workflowId || undefined : undefined,
+          ...(mode === 'image' && width.trim() ? { width: Number(width) } : {}),
+          ...(mode === 'image' && height.trim() ? { height: Number(height) } : {}),
         });
         const jobId = result.job?.id;
         if (jobId) await pollJob(jobId);
@@ -579,6 +584,34 @@ export function AssetsPage() {
                     <input type="checkbox" checked={transparent} onChange={(event) => setTransparent(event.target.checked)} />{' '}
                     <span>{t('assets.transparent')}</span>
                   </label>
+                  {mode === 'image' && (
+                    <>
+                      <label className="studio-agent-count">
+                        <span>{t('assets.width')}</span>
+                        <input
+                          type="number"
+                          min={256}
+                          max={2048}
+                          step={64}
+                          value={width}
+                          placeholder="1024"
+                          onChange={(event) => setWidth(event.target.value)}
+                        />
+                      </label>
+                      <label className="studio-agent-count">
+                        <span>{t('assets.height')}</span>
+                        <input
+                          type="number"
+                          min={256}
+                          max={2048}
+                          step={64}
+                          value={height}
+                          placeholder="1024"
+                          onChange={(event) => setHeight(event.target.value)}
+                        />
+                      </label>
+                    </>
+                  )}
                   <label className="studio-agent-count">
                     <span>{mode === 'animation' ? t('assets.frames') : t('assets.count')}</span>
                     <select
@@ -610,6 +643,7 @@ export function AssetsPage() {
               </button>
             </div>
             {mode === 'sfx' && <p className="dock-note">{t('assets.sfxProceduralHint')}</p>}
+            {mode === 'image' && <p className="dock-note">{t('assets.sizeHint')}</p>}
           </div>
         </section>
 
