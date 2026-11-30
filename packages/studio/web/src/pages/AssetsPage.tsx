@@ -7,7 +7,7 @@ import { Icon } from '../components/Sprite';
 import { PageHeader, PageTabs } from '../components/PageHeader';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
-import type { CanvasNode, StudioAsset } from '../api/types';
+import type { CanvasNode, ComfyJob, StudioAsset } from '../api/types';
 
 const KINDS = ['all', 'concept', 'sprite', 'screenshot', 'audio'] as const;
 type Kind = (typeof KINDS)[number];
@@ -153,66 +153,106 @@ export function AssetsPage() {
   );
 
   /**
-   * 把一张生成的图放到画布上，并记下它的来历。
+   * 把一批生成的图放到画布上，并记下每一张的来历。
    *
-   * 从某个节点重生成时给 parentId：画布上会连成树，能一眼看出谁是谁的后代；
-   * 没有父节点就摆在新的一列，不压到已有内容上。
+   * 一次生成多张时它们共享同一个 parentId、横向排成兄弟——这样"同一次生成的变体"
+   * 在画布上是一个横排，而不是散落到各处看不出关系。
    */
-  const addGeneratedNode = useCallback(
+  const addGeneratedNodes = useCallback(
     (
-      assetId: string,
-      lineage: {
+      items: Array<{
+        assetId: string;
         prompt?: string;
         negative?: string;
         params?: CanvasNode['params'];
         parentId?: string;
         workflowId?: string;
-        width?: number;
-        height?: number;
-      },
+      }>,
     ) => {
-      const parent = lineage.parentId
-        ? nodes.find((node) => node.id === lineage.parentId)
+      if (items.length === 0) return;
+      const parent = items[0].parentId
+        ? nodes.find((node) => node.id === items[0].parentId)
         : undefined;
-      const width = lineage.width ?? 240;
-      const height = lineage.height;
-      // 没有父节点就放在**当前视口中心**：生成完要能立刻看见它。
-      // 之前用"最右节点 + 96"，连生几张就一路跑出画布了。
+      const width = 240;
+      const gap = 24;
+      const totalWidth = items.length * width + (items.length - 1) * gap;
+      // 没有父节点就摆在视口中心（连生几张会跑出画布，这里按整排居中）
       const rect = canvasRef.current?.getBoundingClientRect();
-      const center = {
-        x: rect ? Math.round((rect.width / 2 - transform.x) / transform.scale - width / 2) : 200,
-        y: rect ? Math.round((rect.height / 2 - transform.y) / transform.scale - 120) : 200,
-      };
-      // 轻微错位，避免连点几次完全叠在一起
+      const centerX = rect ? (rect.width / 2 - transform.x) / transform.scale : 240;
+      const centerY = rect ? (rect.height / 2 - transform.y) / transform.scale : 200;
       const stagger = (nodes.length % 4) * 26;
-      const x = parent ? parent.x + (parent.width - width) / 2 : center.x + stagger;
-      const y = parent ? parent.y + nodeHeight(parent) + 96 : center.y + stagger;
-      const node: CanvasNode = {
-        id: `gen-${assetId}-${Date.now().toString(36)}`,
-        kind: 'asset',
-        assetId,
-        x: Math.max(80, x),
-        y: Math.max(80, y),
+      const baseX = parent
+        ? parent.x + (parent.width - totalWidth) / 2
+        : centerX - totalWidth / 2 + stagger;
+      const baseY = parent ? parent.y + nodeHeight(parent) + 96 : centerY - 120 + stagger;
+
+      const created: CanvasNode[] = items.map((item, index) => ({
+        id: `gen-${item.assetId}-${Date.now().toString(36)}-${index}`,
+        kind: 'asset' as const,
+        assetId: item.assetId,
+        x: Math.max(80, Math.round(baseX + index * (width + gap))),
+        y: Math.max(80, Math.round(baseY)),
         width,
-        ...(height ? { height: Math.round((width * height) / (lineage.width ?? width)) } : {}),
-        ...(lineage.prompt ? { prompt: lineage.prompt } : {}),
-        ...(lineage.negative ? { negative: lineage.negative } : {}),
-        ...(lineage.params ? { params: lineage.params } : {}),
-        ...(lineage.parentId ? { parentId: lineage.parentId } : {}),
-        ...(lineage.workflowId ? { workflowId: lineage.workflowId } : {}),
+        ...(item.prompt ? { prompt: item.prompt } : {}),
+        ...(item.negative ? { negative: item.negative } : {}),
+        ...(item.params ? { params: item.params } : {}),
+        ...(item.parentId ? { parentId: item.parentId } : {}),
+        ...(item.workflowId ? { workflowId: item.workflowId } : {}),
         status: 'done' as const,
         createdAt: new Date().toISOString(),
-      };
+      }));
+
       setNodes((current) => {
-        const next = [...current, node];
+        const next = [...current, ...created];
         persist(next);
         return next;
       });
-      setSelectedNodeId(node.id);
-      return node;
+      setSelectedNodeId(created[created.length - 1].id);
     },
     [nodes, nodeHeight, persist, transform],
   );
+
+  /**
+   * 按"代际"整理画布：没有父节点的排第一排，它们的子节点排第二排，依此类推。
+   *
+   * 不做严格树布局（那要算每棵子树的宽度），代际分排已经足够回答
+   * "这些图是怎么一批批长出来的"——这正是画布现在缺的东西。
+   */
+  function layoutCanvas() {
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    const depthOf = (node: CanvasNode, seen = new Set<string>()): number => {
+      if (!node.parentId || seen.has(node.id)) return 0;
+      seen.add(node.id);
+      const parent = byId.get(node.parentId);
+      return parent ? depthOf(parent, seen) + 1 : 0;
+    };
+    const levels = new Map<number, CanvasNode[]>();
+    for (const node of nodes) {
+      const depth = depthOf(node);
+      const row = levels.get(depth) ?? [];
+      row.push(node);
+      levels.set(depth, row);
+    }
+    const gap = 48;
+    const rowGap = 110;
+    let y = 160;
+    const next: CanvasNode[] = [];
+    for (const depth of [...levels.keys()].sort((a, b) => a - b)) {
+      const row = (levels.get(depth) ?? []).sort((a, b) => a.x - b.x);
+      // 每层都从同一个 x 起排：各代左对齐，层与层之间的关系一眼能对上
+      let x = 200;
+      let tallest = 0;
+      for (const node of row) {
+        next.push({ ...node, x: Math.round(x), y: Math.round(y) });
+        x += node.width + gap;
+        tallest = Math.max(tallest, nodeHeight(node));
+      }
+      y += tallest + rowGap;
+    }
+    setNodes(next);
+    persist(next);
+    window.setTimeout(() => fitView(next), 60);
+  }
 
   function moveNode(id: string, x: number, y: number) {
     setNodes((current) => {
@@ -298,26 +338,33 @@ export function AssetsPage() {
             ? { height: Number(override?.height ?? height) }
             : {}),
         });
-        const jobId = result.job?.id;
-        const job = jobId ? await pollJob(jobId) : undefined;
+        // 一次可能提交多个 job（count > 1），全部等完再一起落画布
+        const queued = result.jobs?.length ? result.jobs : result.job ? [result.job] : [];
+        const done = queued.length > 1
+          ? await Promise.all(queued.map((item) => pollJob(item.id, true)))
+          : queued.length === 1
+            ? [await pollJob(queued[0].id)]
+            : [];
         await queryClient.invalidateQueries({ queryKey: ['studio'] });
-        if (job?.assetId) {
-          // 生成结果直接落到画布上，带着这次的 prompt/尺寸和父节点——
-          // 否则它只是左侧列表里的又一张图，看不出跟谁有关系。
-          addGeneratedNode(job.assetId, {
-            prompt: activePrompt,
-            params: {
-              ...((override?.width ?? width).trim()
-                ? { width: Number(override?.width ?? width) }
-                : {}),
-              ...((override?.height ?? height).trim()
-                ? { height: Number(override?.height ?? height) }
-                : {}),
-              ...(mode === 'image' ? { transparent } : {}),
-            },
-            parentId: override?.parentId ?? selectedNodeId ?? undefined,
-            workflowId: job.workflowId,
-          });
+        const finished = done.filter((item): item is ComfyJob => Boolean(item?.assetId));
+        if (finished.length > 0) {
+          addGeneratedNodes(
+            finished.map((item) => ({
+              assetId: item.assetId as string,
+              prompt: activePrompt,
+              params: {
+                ...((override?.width ?? width).trim()
+                  ? { width: Number(override?.width ?? width) }
+                  : {}),
+                ...((override?.height ?? height).trim()
+                  ? { height: Number(override?.height ?? height) }
+                  : {}),
+                ...(mode === 'image' ? { transparent } : {}),
+              },
+              parentId: override?.parentId ?? selectedNodeId ?? undefined,
+              workflowId: item.workflowId,
+            })),
+          );
           return;
         }
       }
@@ -566,6 +613,15 @@ export function AssetsPage() {
               </button>
               <button className="icon-btn" type="button" aria-label="fit" onClick={() => fitView(nodes)}>
                 <Icon name="fit" />
+              </button>
+              <button
+                className="icon-btn"
+                type="button"
+                aria-label={t('assets.autoLayout')}
+                title={t('assets.autoLayout')}
+                onClick={layoutCanvas}
+              >
+                <Icon name="layers" />
               </button>
             </div>
           </div>
