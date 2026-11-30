@@ -112,8 +112,13 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
   if (ring) {
     // 环形道：把中心台向外扩一圈，四条边各铺一条。放射甬道横穿它，
     // 所以内外是通的；建筑摆在这圈之外（rectFree 会拒绝 road），自然围成一圈院墙。
-    const gap = clamp(Math.round(shortSide * 0.1), 4, 8);
-    const ringW = clamp(avenueW - 1, 2, 5);
+    //
+    // 两个比例是看截图调出来的：
+    // - 间距只留 6 格时，台和环在缩略图里糊成一整块灰（两者材质又接近）；
+    //   拉开到短边的 1/8，中间的夯土带才读得出来。
+    // - 环宽比主甬道窄两格：环道的语义是"绕着跑的路"，铺到 3 格宽更像平台。
+    const gap = clamp(Math.round(shortSide * 0.125), 5, 10);
+    const ringW = clamp(avenueW - 2, 2, 4);
     const x0 = plaza.x - gap;
     const y0 = plaza.y - gap;
     const x1 = plaza.x + plaza.w + gap;
