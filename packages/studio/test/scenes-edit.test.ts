@@ -151,6 +151,29 @@ describe('scene edit', () => {
       .toThrow(/水面/);
   });
 
+  it('refuses a move that blocks another building\'s door', () => {
+    /**
+     * 最典型的人为失误：把房子挪到别人门口。几何上都合法（不重叠、不在水里），
+     * 但那栋楼的门就被堵死了——允许它落盘等于让人手动把场景改坏还看不出来。
+     */
+    const root = freshRoot();
+    seed(root);
+    expect(() => editScene(root, 'demo', { op: 'move', buildingId: 'b1', x: 12, y: 11 }))
+      .toThrow(/门走不到/);
+  });
+
+  it('re-runs the gate after a valid edit and stores the fresh result', () => {
+    const root = freshRoot();
+    seed(root);
+    const scene = editScene(root, 'demo', { op: 'move', buildingId: 'b1', x: 5, y: 13 });
+    // 挪开之后门仍然走得到：校验是真跑过的，不是把旧结果抄一遍
+    expect(scene.validation.pass).toBe(true);
+    expect(scene.validation.issues).toEqual([]);
+    expect(scene.edited?.ops).toBe(1);
+    const reloaded = loadScene(root, 'demo')!;
+    expect(reloaded.validation.pass).toBe(true);
+  });
+
   it('keeps the original layout when an edit is rejected', () => {
     const root = freshRoot();
     seed(root);

@@ -331,8 +331,14 @@ export function MissionStage({
       {tab === 'scene' && (
         <>
           {scene?.edited && (
-            <p className="stage-stale">
-              {t('studio.editedStale', { at: scene.edited.at.slice(0, 16).replace('T', ' ') })}
+            <p className={`stage-stale ${scene.validation.pass ? '' : 'is-bad'}`}>
+              {t(
+                scene.validation.pass ? 'studio.editedOk' : 'studio.editedBad',
+                {
+                  at: scene.edited.at.slice(0, 16).replace('T', ' '),
+                  issues: scene.validation.issues.map((issue) => issue.code).join(' · '),
+                },
+              )}
             </p>
           )}
           <div className="stage-stats">

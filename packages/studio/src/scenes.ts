@@ -21,6 +21,7 @@ import {
   parseSceneSpec,
   pickKitForPrompt,
   renderSceneSvg,
+  revalidateLayout,
   runSceneAgent,
   writeKitArtwork,
   villageEuroKit,
@@ -645,11 +646,28 @@ export function editScene(root: string, id: string, edit: SceneEdit): StoredScen
     interaction.at = [building.entrance[0], building.entrance[1]];
   }
 
+  /**
+   * 改完立刻重跑闸门（栅格从 layout 反推，见 scene 包的 revalidate）。
+   *
+   * 只拦"新增的走不到"：本来就有的问题不该让这次编辑背锅，而"把谁的门堵死"
+   * 是最典型的人为失误——允许它落盘，等于让人手动把场景改坏还看不出来。
+   */
+  const next = revalidateLayout(layout, scene.spec);
+  const REACH_CODES = new Set(['blocked-entrance', 'unreachable', 'interaction-blocked']);
+  const before = new Set(scene.validation.issues.map((issue) => issue.code));
+  const introduced = next.issues.filter((issue) => REACH_CODES.has(issue.code) && !before.has(issue.code));
+  if (introduced.length > 0) {
+    throw new Error(
+      `这一步会让门走不到：${introduced.map((issue) => issue.detail).join(' / ')}（换个位置再试）`,
+    );
+  }
+
   scene.svg = renderSceneSvg(layout, {
     artUrl: artUrlFor(root, layout.kitId, layout.buildings.map((item) => item.prefab)),
     artSize: artSizeFor(root, layout.kitId),
     artStyle: 'billboard',
   });
+  scene.validation = next;
   scene.edited = { at: now, ops: (scene.edited?.ops ?? 0) + 1 };
   saveScene(root, scene);
 
@@ -662,8 +680,8 @@ export function editScene(root: string, id: string, edit: SceneEdit): StoredScen
     spec: scene.spec,
     kit: { id: layout.kitId, hash: 'human-edit' },
     steps: [{ at: now, phase: 'revise', summary, data: edit as unknown as Record<string, unknown> }],
-    // 校验结果没重跑，保留原值；`edited` 字段负责说明它已经过期
-    validation: scene.validation,
+    // 重跑过的闸门结果：人改完之后的真实状态
+    validation: next,
     output: {
       layoutHash: hashLayout(layout),
       buildings: layout.buildings.length,

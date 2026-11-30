@@ -16,6 +16,13 @@ export {
   villageEuroKit,
 } from './kits.js';
 export { Grid } from './grid.js';
+export {
+  floodFrom,
+  rebuildWalkableGrid,
+  revalidateLayout,
+  startCell,
+  type Revalidation,
+} from './revalidate.js';
 export { createRng, weightedPick } from './rng.js';
 export { buildScene, type SceneBuildResult } from './layout.js';
 export {

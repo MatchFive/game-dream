@@ -2043,6 +2043,11 @@
   background: color-mix(in srgb, var(--warn, #b8862f) 10%, transparent);
   color: var(--warn, #b8862f); font: 10px/1.5 var(--sans);
 }
+.stage-stale.is-bad {
+  border-color: var(--danger, #a4442f);
+  background: color-mix(in srgb, var(--danger, #a4442f) 10%, transparent);
+  color: var(--danger, #a4442f);
+}
 /* 拖动中的 hitbox 要能压住邻居，不然拖过去就被盖住看不见 */
 .hitbox { touch-action: none; }
 .hitbox:active { z-index: 3; }

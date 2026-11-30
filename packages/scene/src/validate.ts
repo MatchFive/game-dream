@@ -123,7 +123,9 @@ export function validateScene(
 
   // 需求覆盖
   const placedPrefabs = new Set(layout.buildings.map((building) => building.prefab));
-  const missing = spec.required.filter((prefab) => !placedPrefabs.has(prefab));
+  // 手写的/半截的 spec 可能没有 required：校验不该因为缺字段就崩
+  const required = Array.isArray(spec.required) ? spec.required : [];
+  const missing = required.filter((prefab) => !placedPrefabs.has(prefab));
   if (missing.length > 0) {
     issues.push({ code: 'missing-required', detail: missing.join(', ') });
   }
