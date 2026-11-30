@@ -77,6 +77,7 @@ export {
   buildArtIndex,
   findSprites,
   indexStats,
+  mergeIndexes,
   allowKindsForPrefab,
   pickPrefabArt,
   pickPropArt,

@@ -54,6 +54,8 @@ dream scene assets terrain --source "…/01_通用图块" \
 dream scene assets index --source "…/02_独立图块" \
   --only Ancient_Chinese_Martial_Arts_School_01.png \
   --out art-index.json --kit sect-arena --batch 8 --workspace .
+# 跑大批量时可以随时中断再接着跑：--out 已存在的索引会作为起点，
+# 已索引的图集直接跳过（打印 `Resumed: +N new, M already indexed`）
 dream scene assets apply --index art-index.json --source "…/02_独立图块" \
   --out <project>/.gamedream/studio/art --kit sect-arena
 

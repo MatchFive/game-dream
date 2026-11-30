@@ -8,6 +8,7 @@ import {
   findSprites,
   indexStats,
   allowKindsForPrefab,
+  mergeIndexes,
   pickPrefabArt,
   pickPropArt,
   readIndex,
@@ -338,5 +339,46 @@ describe('prefab art eligibility', () => {
     expect(picks).toHaveLength(1);
     expect(picks[0].sprite.label).toBe('丹药阁');
     expect(picks[0].shapeFallback).toBe(true);
+  });
+});
+
+describe('resumable index', () => {
+  it('skips sheets that are already in the index and never calls the model for them', async () => {
+    // 现场：216 张要跑两小时，中途断了要重来——所以只跑了 4 张。
+    // 断点续跑的核心就是"已经索引过的一张都不再问模型"。
+    const source = mkdtempSync(join(tmpdir(), 'gamedream resume src '));
+    const png = new PNG({ width: 96, height: 96 });
+    png.data.fill(120);
+    writeFileSync(join(source, 'a.png'), PNG.sync.write(png));
+    writeFileSync(join(source, 'b.png'), PNG.sync.write(png));
+
+    const describer: ImageDescriber = {
+      name: 'must-not-be-called',
+      async describe() {
+        throw new Error('model was called for an already-indexed sheet');
+      },
+    };
+    const result = await buildArtIndex({ source, describer, skip: ['a.png', 'b.png'] });
+    expect(result.sheets).toEqual([]);
+  });
+
+  it('merges new sheets after the old ones and lets a re-index replace its own sheet', () => {
+    const sheet = (file: string, label: string) => ({
+      file,
+      width: 96,
+      height: 96,
+      model: 'm',
+      sprites: [{
+        id: `${file}#1`, sheet: file, x: 0, y: 0, w: 96, h: 96, area: 9216, index: 1,
+        kind: 'building' as const, label, tags: [], prefab: null, tileable: false,
+      }],
+    });
+    const previous = { version: 1 as const, createdAt: 't0', model: 'm', source: 'lib', sheets: [sheet('a.png', '旧A'), sheet('b.png', 'B')] };
+    const next = { version: 1 as const, createdAt: 't1', model: 'm', source: 'lib', sheets: [sheet('a.png', '新A'), sheet('c.png', 'C')] };
+
+    const merged = mergeIndexes(previous, next);
+    expect(merged.sheets.map((item) => item.file)).toEqual(['a.png', 'b.png', 'c.png']);
+    // 同名图集以新一轮为准，不能留着旧标签
+    expect(merged.sheets[0].sprites[0].label).toBe('新A');
   });
 });

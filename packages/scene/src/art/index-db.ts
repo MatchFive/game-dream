@@ -29,6 +29,8 @@ export interface SheetIndex {
   file: string;
   width: number;
   height: number;
+  /** 这张图集是哪个模型标的；合并多轮索引后要能追得回来 */
+  model?: string;
   sprites: IndexedSprite[];
 }
 
@@ -52,7 +54,27 @@ export interface BuildIndexOptions {
   describer: ImageDescriber;
   /** 允许模型建议的 prefab id（来自 kit） */
   prefabs?: string[];
+  /**
+   * 已经索引过的图集文件名。断点续跑用：跳过它们，不重复花模型钱。
+   *
+   * 200 多张图集要跑一两个小时，中途断一次就全白费——这是 212 张没跑完的
+   * 真正原因（不是模型慢，是没人敢开一个两小时不能停的任务）。
+   */
+  skip?: string[];
   onProgress?: (event: { sheet: string; done: number; total: number; batch: number; batches: number }) => void;
+}
+
+/**
+ * 把新一轮索引并进旧索引。
+ *
+ * 断点续跑靠它：旧图集原样保留，新图集覆盖同名项。
+ * 顺序上旧的在前面——索引文件的阅读顺序因此是"按首次索引时间"，不会跳来跳去。
+ */
+export function mergeIndexes(previous: ArtIndex | undefined, next: ArtIndex): ArtIndex {
+  if (!previous) return next;
+  const byFile = new Map(previous.sheets.map((sheet) => [sheet.file, sheet]));
+  for (const sheet of next.sheets) byFile.set(sheet.file, sheet);
+  return { ...next, sheets: [...byFile.values()] };
 }
 
 /**
@@ -67,7 +89,9 @@ export async function buildArtIndex(options: BuildIndexOptions): Promise<ArtInde
   const batchSize = options.batch ?? DEFAULT_BATCH;
   const prefabs = options.prefabs ?? [];
   const all = readdirSync(options.source).filter((file) => file.endsWith('.png')).sort();
+  const skip = new Set(options.skip ?? []);
   const files = (options.files && options.files.length > 0 ? options.files : all)
+    .filter((file) => !skip.has(file))
     .slice(0, options.limit ?? all.length);
 
   const sheets: SheetIndex[] = [];
@@ -101,7 +125,7 @@ export async function buildArtIndex(options: BuildIndexOptions): Promise<ArtInde
         batches,
       });
     }
-    sheets.push({ file, width: png.width, height: png.height, sprites: labelled });
+    sheets.push({ file, width: png.width, height: png.height, model: options.describer.name, sprites: labelled });
   }
 
   return {

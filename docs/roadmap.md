@@ -189,6 +189,7 @@
 | T2c | Studio 素材库页（`/library`）：类型/语义/图集过滤 + 缩略图网格 + 详情，选中与筛选进 URL；`GET /api/library`、`/api/library/thumb/<sheet>/<n>.png`（现场裁图）、`POST /api/library/prefab` 人工改写建议并落盘；素材库路径失效显式提示 | Done |
 | T2 | 素材理解与索引：`dream scene assets index/find/apply`——连通域切片 + 带编号拼版 + 视觉模型逐块分类（kind/label/tags/prefab/tileable），产出 `art-index.json`；`apply` 按形态匹配给 prefab 配立绘（名字亲和度 + 候选不足时按名字补捞 + 不重复取图），挑不到留空。顺手修掉 `spec.kitId` 被静默忽略（按欧式建中式场景） | Done（**现 3 张图集 / 260 精灵**；全量 216 张见 T2b） |
 | T4 | 地形边缘可读：每地形按 **16 种四邻接掩码**（N=1/E=2/S=4/W=8）× 每掩码变体排版，导出时按邻居在对应侧压暗内侧（band 12%、强度 0.3、向内渐隐）；路面掩码看"邻居是不是路"而非底下地形（否则整条路变 16 面边界、成深色梯子）；单张素材镜像出 4 个变体降重复感 | Done（近似：压暗代替真 autotile；47 张过渡素材未做） |
+| T2b | 素材索引断点续跑：`buildArtIndex` 收 `skip`（已索引图集不问模型）；`mergeIndexes()` 旧在前、同名覆盖；`SheetIndex.model` 记每张图集是谁标的（合并多轮后可追溯）；`--out` 指向另一个素材库时直接报错不合并 | Done（跑量本身未做完） |
 | S14 | 聚落布局骨架：`preset: grid`（十字主路 + 次级街网，原行为）/ `highstreet`（只留一条贯穿主街，横向降为两格窄巷，不补次级街）；`presetFitsKind()` 按 kind 分组校验（arena 认 center/twin/ring，聚落认 grid/highstreet）；场景页下拉用 optgroup 分「演武场骨架 / 聚落骨架」；`fieldCells` 田块尺寸改随机（3–6 格）避免复制感 | Done |
 | T7 | 道具按视觉占地避让：`layout.props.footprint` 记 `[2,2]`，求解器按 **2 宽 × 3 高**占位（贴图底边贴 `y+1` 格底、向上溢出到 `y-1`，所以 `at=y` 和 `y+1` 两件一定叠）；聚落与 arena 两处 addProp 都改；田垄化后每块田按面积出 1–2 棵树 | Done |
 | T9 | 选取表按 kit 分文件（`terrain-picks/<kit>.json` / `prefab-picks/<kit>.json`）：修掉两套 kit 共写一份、后跑的整份覆盖前一个（`sect-arena` 六条地形记录因此丢失，而 `art/*.png` 还在）；新增 `scene assets describe` 对已有 png 打标签写 `<art>/<kit>/tiles.json`（标签与产物同源，不依赖 picks）；`verify` 增加 `unlabeled`，没标签的项显示 `?` 未审计而不是静默 ✓ | Done |

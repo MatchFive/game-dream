@@ -1613,10 +1613,20 @@ export function createProgram(): Command {
           },
         });
         if (options.json) {
-          printJson({ file: result.file, stats: result.stats, model: result.index.model });
+          printJson({
+            file: result.file,
+            stats: result.stats,
+            model: result.index.model,
+            added: result.added,
+            skipped: result.skipped,
+          });
           return;
         }
         printLine(summarizeIndex(result.index));
+        // 断点续跑要让人看见"这次真的没花钱"：跳过 N 张就是省下 N 张的钱
+        if (result.skipped > 0) {
+          printLine(`Resumed: +${result.added} new, ${result.skipped} already indexed (skipped)`);
+        }
         printLine(`Index: ${result.file}`);
       } catch (error) {
         const formatted = formatCliError(error);

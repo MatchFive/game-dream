@@ -11,6 +11,7 @@ import {
   type Terrain,
   findSprites,
   indexStats,
+  mergeIndexes,
   pickPrefabArt,
   pickPropArt,
   readIndex,
@@ -67,6 +68,10 @@ export interface SceneAssetsIndexResult {
   index: ArtIndex;
   file: string;
   stats: ReturnType<typeof indexStats>;
+  /** 这次新索引的图集数 */
+  added: number;
+  /** 因为已经在文件里而跳过的图集数（断点续跑） */
+  skipped: number;
 }
 
 /**
@@ -95,6 +100,18 @@ export async function sceneAssetsIndexCommand(
     model,
     fetchImpl: options.fetchImpl,
   });
+  const outPath = resolve(options.outPath);
+  // 断点续跑：`--out` 已经有索引用它当起点，跳过已索引的图集。
+  // 一张图集要 3–6 分钟，200 多张就是两小时——不允许中断的话，没人敢开这个任务
+  // （这正是 216 张只跑了 4 张的原因）。
+  const previous = existsSync(outPath) ? readIndex(outPath) : undefined;
+  if (previous && resolve(previous.source) !== resolve(options.source)) {
+    throw new Error(
+      `index file was built from another library: ${previous.source}\n`
+      + 'point --out somewhere else, or delete it to start over',
+    );
+  }
+  const done = new Set(previous?.sheets.map((sheet) => sheet.file) ?? []);
   const index = await buildArtIndex({
     source: resolve(options.source),
     files: options.only,
@@ -102,10 +119,20 @@ export async function sceneAssetsIndexCommand(
     batch: options.batch,
     describer,
     prefabs: kit?.prefabs.map((prefab) => prefab.id) ?? [],
+    skip: [...done],
     onProgress: options.onProgress,
   });
-  const file = writeIndex(resolve(options.outPath), index);
-  return { index, file, stats: indexStats(index) };
+  // 合并：旧的在前面，新的接上去。同一张图集以新结果为准。
+  const merged = mergeIndexes(previous, index);
+  const file = writeIndex(outPath, merged);
+  return {
+    index: merged,
+    file,
+    stats: indexStats(merged),
+    /** 这次新索引了几张、跳过几张 */
+    added: index.sheets.length,
+    skipped: done.size,
+  };
 }
 
 /**
