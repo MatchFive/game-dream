@@ -65,7 +65,7 @@ describe('request rail', () => {
     expect(screen.getAllByText('1/2')).toHaveLength(2);
   });
 
-  it('shows plan progress for the active request only', () => {
+  it('shows plan progress for the active request, without repeating the steps', () => {
     const requests = [request('a', '丹田格', 'done'), request('b', '五行灵脉', 'running')];
     render(
       <I18nProvider>
@@ -82,8 +82,10 @@ describe('request rail', () => {
         />
       </I18nProvider>,
     );
+    // 进度数留在列表里（一眼看做到第几步），但**不展开步骤**：
+    // 右栏已经有一份完整的计划，同一份东西出现两次会让人怀疑哪份是新的
     expect(screen.getByText('1/3')).toBeTruthy();
-    expect(screen.getByText('相生链')).toBeTruthy();
+    expect(screen.queryByText('相生链')).toBeNull();
   });
 
   it('selects a request and creates one from the composer', async () => {

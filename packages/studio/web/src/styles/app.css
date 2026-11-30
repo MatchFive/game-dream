@@ -254,7 +254,7 @@
 .session-turn-dot.warn { background: var(--warn, #b8862f); }
 .session-turn-reason.is-ok { color: var(--ok, #5c8a4a); }
 .session-turn-reason.is-warn { color: var(--warn, #b8862f); }
-.session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .session-row { font: 11px/1.55 var(--sans); }
 .session-row p { margin: 0; white-space: pre-wrap; }
 .session-row-user p { color: var(--text); }
@@ -265,15 +265,16 @@
 .session-row-assistant p { color: var(--muted); }
 .session-row-notice { color: var(--dim); font: 10px/1.5 var(--mono); }
 /* 工具调用：一行一条，点开看输出 */
+/* 一行一条，不要每条都套个盒子：50 多条边框会让人没法扫读 */
 .session-tool {
-  display: flex; align-items: center; gap: 7px; width: 100%; padding: 4px 7px;
-  border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2);
-  color: var(--text); text-align: left; cursor: pointer; font: 10px/1.4 var(--mono);
+  display: flex; align-items: center; gap: 7px; width: 100%; padding: 2px 6px;
+  border: 1px solid transparent; border-radius: 5px; background: transparent;
+  color: var(--text); text-align: left; cursor: pointer; font: 10px/1.5 var(--mono);
 }
-.session-tool:hover:not(:disabled) { border-color: var(--line-strong); }
+.session-tool:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line); }
 .session-tool:disabled { cursor: default; }
-.session-tool.is-open { border-color: var(--line-strong); background: var(--panel-3); }
-.session-tool.is-fail { border-color: var(--danger, #a4442f); }
+.session-tool.is-open { background: var(--panel-2); border-color: var(--line-strong); }
+.session-tool.is-fail { color: var(--danger, #a4442f); }
 .session-tool-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok, #5c8a4a); flex: none; }
 .session-tool.is-fail .session-tool-dot { background: var(--danger, #a4442f); }
 .session-tool-name { color: var(--text); flex: none; }
@@ -1238,6 +1239,23 @@
 .stage-dot.ok { background: var(--lime); }
 .stage-dot.bad { background: var(--coral); }
 
+/* 中栏两个视图：运行记录（默认）/ 预览 */
+.stage-tabs { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.stage-tab {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border: none; border-radius: 6px; background: transparent;
+  color: var(--dim); font: 11px/1.2 var(--sans); cursor: pointer; white-space: nowrap;
+}
+.stage-tab:hover { color: var(--text); }
+.stage-tab.is-active { background: var(--panel); color: var(--text); box-shadow: var(--shadow-1); }
+.stage-tab-count {
+  padding: 0 5px; border-radius: 999px; background: var(--panel-3);
+  color: var(--muted); font: 9px/1.6 var(--mono);
+}
+/* 运行记录占满中栏剩余高度 */
+.stage-run { flex: 1; min-height: 0; display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.stage-run .session-view { padding-top: 6px; }
+
 .stage-actions { display: flex; align-items: center; gap: 4px; }
 .stage-actions .icon-btn { width: 32px; height: 32px; border-radius: 8px; }
 
@@ -1690,6 +1708,11 @@
 .activity-fail { margin: 0; color: var(--coral); font-size: 11px; line-height: 1.5; }
 
 .activity-markers { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.activity-plan-list { max-height: 220px; overflow: auto; }
+.marker-chip.is-open { border-color: var(--line-strong); background: var(--panel-3); color: var(--text); }
+.marker-count { margin-left: 5px; color: var(--dim); font: 9px/1 var(--mono); }
+.marker-detail { margin: 6px 0 0; color: var(--muted); font: 10px/1.6 var(--mono); word-break: break-all; }
 
 .marker-chip {
   padding: 2px 7px;

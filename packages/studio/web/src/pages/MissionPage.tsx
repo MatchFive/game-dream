@@ -139,14 +139,38 @@ export function MissionPage() {
     // 跑的时候要能跟上，不动就没法看进度
     refetchInterval: 4000,
   });
-  /** 中栏下半部分：默认看执行过程，需要时再切到验证日志 */
-  const [logTab, setLogTab] = useState<'session' | 'verify'>('session');
+  /**
+   * 中栏看什么：运行记录 / 预览。
+   *
+   * 默认给运行记录——任务页第一眼看的是"它做到哪了"，
+   * 而不是一张还没更新的截图。要核对画面时再切过去。
+   */
+  const [stageTab, setStageTab] = useState<'run' | 'preview'>('run');
   const activityQuery = useQuery({
     queryKey: ['studio', 'activity'],
     queryFn: api.activity,
     refetchInterval: 4000,
   });
   const activity = activityQuery.data;
+
+  /** 验收标记按前缀分组：GAMEDREAM_ARENA_ART_OK → ARENA_ART */
+  const markerGroups = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const marker of activity?.markers ?? []) {
+      const body = marker.replace(/^GAMEDREAM_/, '');
+      // 按第一段分组：两段前缀几乎每条都不同（ARENA_ART_DECOR / ARENA_ART_FAIL…），
+      // 那样 91 个标记还是 76 个组，等于没分组
+      const prefix = body.split('_')[0] || body;
+      const list = map.get(prefix) ?? [];
+      list.push(body);
+      map.set(prefix, list);
+    }
+    return [...map.entries()]
+      .map(([prefix, items]) => ({ prefix, items }))
+      .sort((left, right) => right.items.length - left.items.length);
+  }, [activity?.markers]);
+  const [openMarker, setOpenMarker] = useState<string>();
+
   // 产物：游戏自己的一帧截图。没有场景的工程（用 request run 做的）靠它显示"东西是什么样"
   const shotMeta = useQuery({
     queryKey: ['studio', 'shot'],
@@ -353,6 +377,27 @@ export function MissionPage() {
               <strong>{stageName}</strong>
               <small>{stageMeta}</small>
             </div>
+            <div className="stage-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={stageTab === 'run'}
+                className={`stage-tab ${stageTab === 'run' ? 'is-active' : ''}`}
+                onClick={() => setStageTab('run')}
+              >
+                {t('studio.sessionTitle')}
+                <span className="stage-tab-count">{sessionQuery.data?.entries.length ?? 0}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={stageTab === 'preview'}
+                className={`stage-tab ${stageTab === 'preview' ? 'is-active' : ''}`}
+                onClick={() => setStageTab('preview')}
+              >
+                {t('studio.stage')}
+              </button>
+            </div>
             <div className="stage-actions">
               <button className="icon-btn" type="button" title={t('studio.play')} onClick={() => void startPlaytest()}>
                 <Icon name="play" />
@@ -386,6 +431,13 @@ export function MissionPage() {
             </div>
           </div>
 
+          {stageTab === 'run' ? (
+            // 看任务时最该看的是"它做了什么"，所以运行记录是默认页，占满整栏
+            <section className="stage-run">
+              <SessionView data={sessionQuery.data} />
+            </section>
+          ) : (
+            <>
           <div className={`stage-canvas ${showScene ? 'is-scene' : ''}`} ref={canvasRef}>
             {playUrl ? (
               <iframe className="play-frame" title={t('studio.play')} src={playUrl} />
@@ -478,40 +530,15 @@ export function MissionPage() {
             )}
           </div>
 
-          <section className="studio-log" aria-label={t('studio.sessionTitle')}>
+          <section className="studio-log" aria-label={t('studio.latestVerification')}>
             <div className="studio-log-head">
-              <div className="studio-log-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={logTab === 'session'}
-                  className={`studio-log-tab ${logTab === 'session' ? 'is-active' : ''}`}
-                  onClick={() => setLogTab('session')}
-                >
-                  {t('studio.sessionTitle')}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={logTab === 'verify'}
-                  className={`studio-log-tab ${logTab === 'verify' ? 'is-active' : ''}`}
-                  onClick={() => setLogTab('verify')}
-                >
-                  {t('studio.latestVerification')}
-                </button>
-              </div>
-              <span>
-                {logTab === 'verify'
-                  ? (latest ? (latest.ok ? t('common.pass') : t('common.fail')) : t('studio.notRun'))
-                  : `${sessionQuery.data?.entries.length ?? 0}`}
-              </span>
+              <span>{t('studio.latestVerification')}</span>
+              <span>{latest ? (latest.ok ? t('common.pass') : t('common.fail')) : t('studio.notRun')}</span>
             </div>
-            {logTab === 'session' ? (
-              <SessionView data={sessionQuery.data} />
-            ) : (
-              <pre>{latest?.output ?? t('studio.noVerifyLog')}</pre>
-            )}
+            <pre>{latest?.output ?? t('studio.noVerifyLog')}</pre>
           </section>
+            </>
+          )}
         </section>
 
         <aside className="mission-col mission-col-inspector" aria-label={t('studio.inspector')}>
@@ -533,7 +560,7 @@ export function MissionPage() {
                     <span>{t('studio.planSteps')}</span>
                   </div>
                   <ul className="activity-plan-list">
-                    {activity.plan.slice(0, 5).map((item) => (
+                    {activity.plan.map((item) => (
                       <li key={item.title} className={`plan-${item.status}`}>
                         <span className="plan-dot" />
                         <span className="plan-title">{item.title}</span>
@@ -543,43 +570,30 @@ export function MissionPage() {
                 </div>
               ) : null}
 
-              {activity.run ? (
-                <div className="activity-run">
-                  <div className="activity-run-head">
-                    <span className={`stage-dot ${activity.run.finished ? 'ok' : 'bad'}`} />
-                    <strong>{t('studio.lastRunTitle')}</strong>
-                    <small>
-                      {activity.run.steps} {t('studio.stepCount')}
-                      {activity.run.lastEventAt
-                        ? ` · ${formatDate(activity.run.lastEventAt, locale)}`
-                        : ''}
-                    </small>
-                  </div>
-                  <div className="activity-tools">
-                    {activity.run.tools.slice(0, 4).map((tool) => (
-                      <span key={tool.tool} className="activity-tool">
-                        {tool.tool} ×{tool.count}
-                      </span>
-                    ))}
-                  </div>
-                  {activity.run.failures.length > 0 ? (
-                    <p className="activity-fail">
-                      {t('studio.failedTools')}: {activity.run.failures.join(' / ')}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
+              {/* 运行状态在中间那张表的表头里（步数/失败数/结束原因），
+                  这里不再重复一遍；右栏只回答"计划做到哪、留下了什么证据" */}
 
-              {activity.markers.length > 0 ? (
+              {markerGroups.length > 0 ? (
                 <div className="activity-markers">
-                  {activity.markers.slice(0, 8).map((marker) => (
-                    <span key={marker} className="marker-chip" title={marker}>
-                      {marker.replace('GAMEDREAM_', '')}
-                    </span>
+                  {markerGroups.map((group) => (
+                    // 90 个标记平铺没有信息量，按前缀分组后还剩多少一目了然；
+                    // 点一下再看具体是哪几个
+                    <button
+                      key={group.prefix}
+                      type="button"
+                      className={`marker-chip ${openMarker === group.prefix ? 'is-open' : ''}`}
+                      title={group.items.join('\n')}
+                      onClick={() => setOpenMarker(openMarker === group.prefix ? undefined : group.prefix)}
+                    >
+                      {group.prefix}
+                      <span className="marker-count">{group.items.length}</span>
+                    </button>
                   ))}
-                  {activity.markers.length > 8 ? (
-                    <span className="marker-chip">+{activity.markers.length - 8}</span>
-                  ) : null}
+                  {openMarker && (
+                    <p className="marker-detail">
+                      {markerGroups.find((group) => group.prefix === openMarker)?.items.join(' · ')}
+                    </p>
+                  )}
                 </div>
               ) : null}
             </section>

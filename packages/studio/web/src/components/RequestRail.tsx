@@ -7,7 +7,10 @@ import { Icon } from './Sprite';
 interface RequestRailProps {
   requests: RequestSummary[];
   activeId?: string;
-  /** 当前需求的计划（只有当前这条有：plan.json 是项目级的） */
+  /**
+   * 当前需求的计划，**只用来算"3/6"这个进度**。
+   * 不在左栏展开：右栏已经有一份完整的计划列表。
+   */
   plan?: ActivityPlanItem[];
   agent?: AgentSnapshots;
   connected?: boolean;
@@ -135,19 +138,8 @@ export function RequestRail({
                 <span className="rail-item-title">{item.title}</span>
                 <span className="rail-item-meta">{meta}</span>
               </button>
-              {active && plan && plan.length > 0 ? (
-                <ul className="rail-plan">
-                  {plan.slice(0, 4).map((step) => (
-                    <li key={step.title} className={`plan-${step.status}`}>
-                      <span className="plan-dot" />
-                      <span className="plan-title">{step.title}</span>
-                    </li>
-                  ))}
-                  {plan.length > 4 ? (
-                    <li className="rail-plan-more">+{plan.length - 4}</li>
-                  ) : null}
-                </ul>
-              ) : null}
+              {/* 计划不在左栏展开：右栏已经有一份完整的，同一份东西出现两次
+                  只会让人怀疑哪份才是最新的 */}
             </li>
           );
         })}
