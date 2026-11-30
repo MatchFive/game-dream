@@ -118,4 +118,6 @@ export interface ComfyJob {
   height?: number;
   steps?: number;
   cfg?: number;
+  /** 图生图的输入图：上传到 ComfyUI 后得到的文件名 */
+  image?: string;
 }

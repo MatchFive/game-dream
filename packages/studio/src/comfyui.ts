@@ -316,6 +316,29 @@ export class ComfyWorkflowRunner {
     return this.registry.hasImageWorkflow();
   }
 
+  /**
+   * 把本地图片传到 ComfyUI，返回它认的文件名。
+   *
+   * 图生图工作流的 LoadImage 只认服务器上的文件，不能直接喂 base64——
+   * 所以「用这张图再生成」必须先上传一次。
+   */
+  async uploadImage(filePath: string): Promise<string> {
+    const buffer = readFileSync(filePath);
+    const form = new FormData();
+    form.append('image', new Blob([new Uint8Array(buffer)], { type: 'image/png' }), basename(filePath));
+    form.append('overwrite', 'true');
+    const response = await fetch(`${this.url.replace(/\/$/, '')}/upload/image`, {
+      method: 'POST',
+      body: form,
+    });
+    if (!response.ok) {
+      throw new Error(`ComfyUI upload failed: ${response.status} ${await response.text().catch(() => '')}`);
+    }
+    const payload = (await response.json()) as { name?: string; subfolder?: string };
+    if (!payload.name) throw new Error('ComfyUI upload returned no filename');
+    return payload.subfolder ? `${payload.subfolder}/${payload.name}` : payload.name;
+  }
+
   start(input: {
     prompt: string;
     transparent: boolean;
@@ -332,6 +355,8 @@ export class ComfyWorkflowRunner {
     steps?: number;
     cfg?: number;
     seed?: number;
+    /** 图生图：已经上传到 ComfyUI 的文件名 */
+    image?: string;
   }): ComfyJob {
     const workflowId = input.workflowId ?? this.registry.defaultId('image');
     if (!workflowId) throw new Error('no ComfyUI workflow is available');
@@ -360,6 +385,7 @@ export class ComfyWorkflowRunner {
       ...(input.height !== undefined ? { height: input.height } : {}),
       ...(input.steps !== undefined ? { steps: input.steps } : {}),
       ...(input.cfg !== undefined ? { cfg: input.cfg } : {}),
+      ...(input.image ? { image: input.image } : {}),
     };
     this.jobs.set(job.id, job);
     void this.run(job, descriptor, input.lyrics ?? '');
@@ -379,6 +405,7 @@ export class ComfyWorkflowRunner {
       steps?: number;
       cfg?: number;
       seed?: number;
+      image?: string;
     } = {},
   ): ComfyJob[] {
     const requested = Number.isFinite(count) ? Math.trunc(count) : 1;
@@ -476,6 +503,7 @@ export class ComfyWorkflowRunner {
       // 只写"绑定了的口子"且"这次给了值"的：没给的保持图里的原值，
       // 这样固定图的行为不会被"没传参"悄悄改掉。
       const optional: Array<[keyof typeof descriptor.bindings, unknown]> = [
+        ['image', job.image],
         ['negative', job.negative],
         ['width', job.width],
         ['height', job.height],

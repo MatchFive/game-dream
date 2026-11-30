@@ -2239,6 +2239,8 @@ async function handleApi(
       width?: unknown;
       height?: unknown;
       steps?: unknown;
+      /** 图生图：以这张素材为输入（会先上传到 ComfyUI） */
+      imageAssetId?: unknown;
     };
     try {
       body = (await readJson(request)) as typeof body;
@@ -2296,7 +2298,10 @@ async function handleApi(
       json(response, 202, { job, jobs: [job] });
       return;
     }
-    const selectedWorkflow = requestedWorkflow || runner.defaultWorkflow('image');
+    const imageAssetId = typeof body.imageAssetId === 'string' ? body.imageAssetId : '';
+    // 带输入图时默认走图生图那条图，否则模型会拿着一张参考图去"凭空生成"
+    const selectedWorkflow = requestedWorkflow
+      || (imageAssetId ? 'builtin-qwen-image-edit' : runner.defaultWorkflow('image'));
     if (!selectedWorkflow) {
       json(response, 503, { error: `ComfyUI workflow not found: ${comfyui.workflow}` });
       return;
@@ -2324,9 +2329,27 @@ async function handleApi(
       ...(num(body.height, 256, 2048) !== undefined ? { height: num(body.height, 256, 2048) } : {}),
       ...(num(body.steps, 4, 60) !== undefined ? { steps: num(body.steps, 4, 60) } : {}),
     };
+    let sourceImage: string | undefined;
+    if (imageAssetId) {
+      const asset = scanAssets(root, []).find((item) => item.id === imageAssetId);
+      if (!asset) {
+        json(response, 404, { error: `asset not found: ${imageAssetId}` });
+        return;
+      }
+      try {
+        // LoadImage 只认 ComfyUI 服务器上的文件，先传一次
+        sourceImage = await runner.uploadImage(join(root, asset.file));
+      } catch (error) {
+        json(response, 502, { error: (error as Error).message });
+        return;
+      }
+    }
     const jobs = body.animation === true
       ? runner.startAnimation(prompt, body.transparent === true, count, selectedWorkflow)
-      : runner.startBatch(prompt, body.transparent === true, count, selectedWorkflow, knobs);
+      : runner.startBatch(prompt, body.transparent === true, count, selectedWorkflow, {
+          ...knobs,
+          ...(sourceImage ? { image: sourceImage } : {}),
+        });
     json(response, 202, {
       job: jobs[0],
       jobs,

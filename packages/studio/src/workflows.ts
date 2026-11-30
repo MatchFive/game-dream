@@ -50,6 +50,8 @@ export interface WorkflowDescriptor {
   bindings: {
     prompt?: WorkflowBinding | WorkflowBinding[];
     negative?: WorkflowBinding | WorkflowBinding[];
+    /** 输入图片（图生图/去背景）：值由系统上传到 ComfyUI 后填进去 */
+    image?: WorkflowBinding | WorkflowBinding[];
     seed?: WorkflowBinding | WorkflowBinding[];
     steps?: WorkflowBinding | WorkflowBinding[];
     width?: WorkflowBinding | WorkflowBinding[];
@@ -204,6 +206,7 @@ function parseDescriptor(
     bindings: {
       ...(bindings.prompt !== undefined ? { prompt: parseBindings(bindings.prompt) } : {}),
       ...(bindings.negative !== undefined ? { negative: parseBindings(bindings.negative) } : {}),
+      ...(bindings.image !== undefined ? { image: parseBindings(bindings.image) } : {}),
       ...(bindings.seed !== undefined ? { seed: parseBindings(bindings.seed) } : {}),
       ...(bindings.steps !== undefined ? { steps: parseBindings(bindings.steps) } : {}),
       ...(bindings.width !== undefined ? { width: parseBindings(bindings.width) } : {}),
@@ -349,6 +352,17 @@ function builtinQwenT2I(): WorkflowDescriptor | undefined {
   }
 }
 
+/** 内置的图生图工作流：以一张参考图为输入做编辑（也能用来去背景）。 */
+function builtinQwenEdit(): WorkflowDescriptor | undefined {
+  try {
+    const file = fileURLToPath(new URL('../assets/workflows/qwen-image-edit.json', import.meta.url));
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    return parseDescriptor(raw, 'builtin-qwen-image-edit', 'builtin');
+  } catch {
+    return undefined;
+  }
+}
+
 function builtinBgm(): WorkflowDescriptor {
   return {
     id: 'builtin-bgm',
@@ -472,6 +486,21 @@ export class WorkflowRegistry {
           valid: true,
         },
         descriptor: image,
+      });
+    }
+    const edit = builtinQwenEdit();
+    if (edit && !seen.has(edit.id)) {
+      seen.add(edit.id);
+      loaded.push({
+        info: {
+          id: edit.id,
+          name: edit.name,
+          description: edit.description,
+          kind: edit.kind,
+          source: 'builtin',
+          valid: true,
+        },
+        descriptor: edit,
       });
     }
     const bgm = builtinBgm();

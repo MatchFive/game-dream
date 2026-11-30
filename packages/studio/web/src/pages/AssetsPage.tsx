@@ -72,6 +72,8 @@ export function AssetsPage() {
   );
   // 在 inspector 里改 prompt 只影响"重生成"，不动节点上已有的记录
   const [nodePrompt, setNodePrompt] = useState('');
+  // 用选中素材当输入图做编辑（图生图/去背景）
+  const [editPrompt, setEditPrompt] = useState('');
   useEffect(() => {
     if (selectedNode?.prompt) setNodePrompt(selectedNode.prompt);
   }, [selectedNode?.id, selectedNode?.prompt]);
@@ -312,6 +314,8 @@ export function AssetsPage() {
     width?: string;
     height?: string;
     parentId?: string;
+    /** 图生图：以这张素材为输入 */
+    imageAssetId?: string;
   }) {
     const activePrompt = (override?.prompt ?? prompt).trim();
     if (!activePrompt) {
@@ -331,6 +335,7 @@ export function AssetsPage() {
           sfx: mode === 'sfx',
           duration: mode === 'image' ? undefined : duration,
           workflowId: mode === 'image' || mode === 'audio' ? workflowId || undefined : undefined,
+          ...(override?.imageAssetId ? { imageAssetId: override.imageAssetId } : {}),
           ...(mode === 'image' && (override?.width ?? width).trim()
             ? { width: Number(override?.width ?? width) }
             : {}),
@@ -969,6 +974,51 @@ export function AssetsPage() {
                       }
                     >
                       <Icon name="spark" /> {t('assets.regenerateFrom')}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {selected.kind !== 'audio' && (
+                <div className="inspector-lineage">
+                  <label className="settings-field">
+                    <span>{t('assets.editWithThis')}</span>
+                    <textarea
+                      rows={2}
+                      value={editPrompt}
+                      placeholder={t('assets.editPromptPlaceholder')}
+                      onChange={(event) => setEditPrompt(event.target.value)}
+                    />
+                  </label>
+                  <div className="inspector-actions">
+                    <button
+                      className="button primary"
+                      type="button"
+                      disabled={generating || !editPrompt.trim()}
+                      onClick={() =>
+                        void generate({
+                          prompt: editPrompt,
+                          imageAssetId: selected.id,
+                          parentId: selectedNodeId,
+                        })
+                      }
+                    >
+                      <Icon name="spark" /> {t('assets.applyEdit')}
+                    </button>
+                    <button
+                      className="button secondary"
+                      type="button"
+                      disabled={generating}
+                      onClick={() => {
+                        const preset = t('assets.removeBgPrompt');
+                        setEditPrompt(preset);
+                        void generate({
+                          prompt: preset,
+                          imageAssetId: selected.id,
+                          parentId: selectedNodeId,
+                        });
+                      }}
+                    >
+                      {t('assets.removeBg')}
                     </button>
                   </div>
                 </div>
