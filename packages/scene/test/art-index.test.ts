@@ -10,6 +10,7 @@ import {
   allowKindsForPrefab,
   mergeIndexes,
   selectSheets,
+  pickSprites,
   pickPrefabArt,
   pickPropArt,
   readIndex,
@@ -18,7 +19,7 @@ import {
   type ArtIndex,
 } from '../src/art/index-db.js';
 import { contactSheet, decodePngImage, encodePngImage, sliceSheet } from '../src/art/slice-sheet.js';
-import type { ImageDescriber } from '../src/art/describe.js';
+import { labelPrompt, type ImageDescriber } from '../src/art/describe.js';
 
 /** 造一张 200×100 的"图集"：左边 60×60 的块、右边 60×40 的块，中间透明。 */
 function twoSprites(): PNG {
@@ -435,5 +436,55 @@ describe('shape fallback refuses open-air structures', () => {
     const picks = pickPrefabArt(index, [{ id: 'smithy', aspect: 1, allowKinds: ['building'] }]);
     expect(picks).toHaveLength(1);
     expect(picks[0].sprite.label).toBe('丹药阁');
+  });
+});
+
+describe('ingest-friendly indexing', () => {
+  const paint = (size: number, dark: (x: number, y: number) => boolean) => {
+    const png = new PNG({ width: size, height: size });
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const o = (y * size + x) * 4;
+        const inside = dark(x, y);
+        png.data[o] = 40;
+        png.data[o + 1] = 40;
+        png.data[o + 2] = 40;
+        png.data[o + 3] = inside ? 255 : 0;
+      }
+    }
+    return png;
+  };
+
+  it('falls back to the whole image when slicing only produces fragments', () => {
+    // 单件贴纸：主体 + 一圈断开的高光，连通域会切成两半；最大块占绝大部分前景
+    const png = paint(120, (x, y) => {
+      const inBody = x > 20 && x < 100 && y > 20 && y < 100;
+      const inHighlight = x > 101 && x < 105 && y > 20 && y < 100;
+      return inBody || inHighlight;
+    });
+    const sprites = pickSprites(png, 'auto');
+    expect(sprites).toHaveLength(1);
+    // 退回整张时按透明边裁过：包围盒应该覆盖主体+高光
+    expect(sprites[0].w).toBeGreaterThanOrEqual(79);
+  });
+
+  it('keeps separate objects separate', () => {
+    // 两个等大的物件：不该被合并成一张
+    const png = paint(120, (x, y) =>
+      (x > 10 && x < 50 && y > 10 && y < 50) || (x > 65 && x < 105 && y > 65 && y < 105));
+    expect(pickSprites(png, 'auto')).toHaveLength(2);
+    expect(pickSprites(png, 'whole')).toHaveLength(1);
+  });
+
+  it('tells the model to trust pixels over the hint', () => {
+    // 提示写"江南民居"，切出来可能只是个屋檐——直接把 prompt 当标签就全错了
+    const prompt = labelPrompt({
+      sheetName: 'ingested/abc.png',
+      indices: [1],
+      prefabs: [],
+      hint: '这张图的来源：名称：青瓦民居',
+    });
+    expect(prompt).toContain('青瓦民居');
+    expect(prompt).toContain('trust the pixels');
   });
 });

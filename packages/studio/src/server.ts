@@ -17,6 +17,8 @@ import { AssetAgentManager } from './asset-agent.js';
 import { isLoopbackAddress, pickPath, type DialogRequest } from './dialog.js';
 import { createAnimationAtlas } from './animation-atlas.js';
 import { readActivity, readSessionTranscript } from './activity.js';
+import { assertLibraryUsable, ingestAssets } from './ingest.js';
+import { createOpenAIDescriber } from '@gamedream/scene';
 import {
   createRequest,
   findRequestForScene,
@@ -2097,6 +2099,56 @@ async function handleApi(
     // 一轮对话的完整过程：谁说了什么、调了哪些工具、结果是什么、为什么结束。
     // 只给统计（工具 ×N）看不出"24 步全在读同一个文件"这种事。
     json(response, 200, readSessionTranscript(root));
+    return;
+  }
+
+  if (method === 'POST' && pathname === '/api/library/ingest') {
+    // 把画布上的图收进素材库：复制 → 切分 → 打标签 → 合并索引
+    let body: { assetIds?: unknown; force?: unknown };
+    try {
+      body = (await readJson(request)) as { assetIds?: unknown; force?: unknown };
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+      return;
+    }
+    const assetIds = Array.isArray(body.assetIds)
+      ? body.assetIds.filter((id): id is string => typeof id === 'string')
+      : [];
+    if (assetIds.length === 0) {
+      json(response, 400, { error: '没有选中任何素材' });
+      return;
+    }
+    const settings = runtime.getSettings();
+    try {
+      assertLibraryUsable(settings.art.library);
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+      return;
+    }
+    // 打标签要视觉模型；没配就别让人等一轮再报错
+    const visionModel = process.env.GAMEDREAM_VISION_MODEL ?? settings.model.model;
+    if (!settings.model.apiKey) {
+      json(response, 400, {
+        error: '视觉模型未配置：设置 → 模型里填 API Key（或设 GAMEDREAM_VISION_MODEL）',
+      });
+      return;
+    }
+    try {
+      const result = await ingestAssets({
+        root,
+        libraryDir: settings.art.library,
+        assetIds,
+        force: body.force === true,
+        describer: createOpenAIDescriber({
+          apiKey: settings.model.apiKey,
+          baseUrl: settings.model.baseUrl,
+          model: visionModel,
+        }),
+      });
+      json(response, 200, result);
+    } catch (error) {
+      json(response, 500, { error: (error as Error).message });
+    }
     return;
   }
 

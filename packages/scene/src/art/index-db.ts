@@ -69,6 +69,20 @@ export interface BuildIndexOptions {
    * 与其"全都跑一遍求心安"，不如按题材推进。
    */
   match?: string;
+  /**
+   * 每张图的"来源说明"，拼进打标签的提示词。
+   *
+   * 素材入库时用：画布节点的名字/prompt/操作历史是**消歧**信息，
+   * 让模型判断"这是屋檐还是墙"，而不是直接当标签。
+   */
+  hints?: Record<string, string>;
+  /**
+   * 切分方式。
+   * - `auto`（默认）：先按连通域切；如果切出多块但最大一块占了绝大部分前景，
+   *   说明是描边/高光断开的碎片，退回整张；
+   * - `whole`：整张当一个精灵（AI 生成的单件贴纸）。
+   */
+  sliceMode?: 'auto' | 'whole';
   onProgress?: (event: { sheet: string; done: number; total: number; batch: number; batches: number }) => void;
 }
 
@@ -107,6 +121,48 @@ export function mergeIndexes(previous: ArtIndex | undefined, next: ArtIndex): Ar
   return { ...next, sheets: [...byFile.values()] };
 }
 
+/** 整张图去掉透明边之后的包围盒，当作一个精灵 */
+function wholeSprite(png: Png): Sprite {
+  let minX = png.width;
+  let minY = png.height;
+  let maxX = -1;
+  let maxY = -1;
+  let area = 0;
+  for (let y = 0; y < png.height; y += 1) {
+    for (let x = 0; x < png.width; x += 1) {
+      if (png.data[(y * png.width + x) * 4 + 3] <= 16) continue;
+      area += 1;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < 0) return { x: 0, y: 0, w: png.width, h: png.height, index: 1, area: 0 };
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, index: 1, area };
+}
+
+/**
+ * 这张图该怎么切。
+ *
+ * AI 生成的单件素材常有"描边/高光断开"的毛病：连通域会切成主体 + 一圈碎片，
+ * 送进模型后编号里一半是碎片，标签也就跟着碎。所以当最大一块已经占掉
+ * 绝大部分前景时，认定它是碎片拆分，退回整张。
+ *
+ * 阈值 0.75：真有两个物件的图，最大那块通常不到七成
+ * （`青瓦木柱铺面` 那种 180×88 的店面 + 招牌是会分开的）。
+ */
+export function pickSprites(png: Png, mode: 'auto' | 'whole' = 'auto'): Sprite[] {
+  if (mode === 'whole') return [wholeSprite(png)];
+  const sprites = sliceSheet(png);
+  if (sprites.length === 0) return [wholeSprite(png)];
+  if (sprites.length === 1) return sprites;
+  const whole = wholeSprite(png);
+  const largest = sprites.reduce((left, right) => (left.area >= right.area ? left : right));
+  if (whole.area > 0 && largest.area / whole.area > 0.75) return [whole];
+  return sprites;
+}
+
 /**
  * 切图 + 让视觉模型认每一块，落成可查询的索引。
  *
@@ -127,12 +183,12 @@ export async function buildArtIndex(options: BuildIndexOptions): Promise<ArtInde
   const sheets: SheetIndex[] = [];
   for (const file of files) {
     const png = decodePngImage(readFileSync(join(options.source, file)));
-    const sprites = sliceSheet(png);
+    const sprites = pickSprites(png, options.sliceMode ?? 'auto');
     const labelled: IndexedSprite[] = [];
     const batches = Math.ceil(sprites.length / batchSize);
     for (let start = 0; start < sprites.length; start += batchSize) {
       const chunk = sprites.slice(start, start + batchSize);
-      const labels = await labelChunk(png, file, chunk, prefabs, options.describer);
+      const labels = await labelChunk(png, file, chunk, prefabs, options.describer, options.hints?.[file]);
       const byIndex = new Map(labels.map((label) => [label.index, label]));
       for (const sprite of chunk) {
         const label = byIndex.get(sprite.index);
@@ -180,12 +236,13 @@ async function labelChunk(
   chunk: Sprite[],
   prefabs: string[],
   describer: ImageDescriber,
+  hint?: string,
 ): Promise<SpriteLabel[]> {
   const sheetPng = contactSheet(png, chunk, { cols: 4, cell: 168 });
   const response = await describer.describe({
     imageBase64: encodePngImage(sheetPng).toString('base64'),
     system: LABEL_SYSTEM_PROMPT,
-    user: labelPrompt({ sheetName: file, indices: chunk.map((sprite) => sprite.index), prefabs }),
+    user: labelPrompt({ sheetName: file, indices: chunk.map((sprite) => sprite.index), prefabs, hint }),
   });
   try {
     const labels = parseLabelResponse(response);
@@ -195,8 +252,8 @@ async function labelChunk(
     if (chunk.length > 4) {
       const half = Math.ceil(chunk.length / 2);
       return [
-        ...(await labelChunk(png, file, chunk.slice(0, half), prefabs, describer)),
-        ...(await labelChunk(png, file, chunk.slice(half), prefabs, describer)),
+        ...(await labelChunk(png, file, chunk.slice(0, half), prefabs, describer, hint)),
+        ...(await labelChunk(png, file, chunk.slice(half), prefabs, describer, hint)),
       ];
     }
     throw new Error(

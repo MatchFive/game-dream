@@ -119,11 +119,20 @@ export function labelPrompt(options: {
   sheetName: string;
   indices: number[];
   prefabs: string[];
+  /**
+   * 来源说明（画布节点的名字/prompt/操作）。
+   *
+   * 只用来**消歧**，不能当标签：一句"江南民居"的 prompt 切出来可能只是一个屋檐，
+   * 直接把 prompt 当标签，标签就全是"江南民居"。
+   */
+  hint?: string;
 }): string {
   return [
     `Sheet: ${options.sheetName}`,
+    ...(options.hint ? [options.hint] : []),
     `The contact sheet contains exactly these sprite indices (numbers printed in the cells): ${options.indices.join(', ')}.`,
     `Allowed prefab ids: ${options.prefabs.length > 0 ? options.prefabs.join(', ') : '(none)'}.`,
+    'Label what you actually see in each cell. If a hint above conflicts with the pixels, trust the pixels.',
     'Return one entry per index listed above, in ascending order.',
   ].join('\n');
 }
