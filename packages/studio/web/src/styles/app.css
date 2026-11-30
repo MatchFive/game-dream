@@ -1939,6 +1939,12 @@
 .chat-progress-bar { flex: 1; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .chat-progress-fill { display: block; height: 100%; background: var(--line-strong); }
 .chat-turn { color: var(--muted); }
+/* 轮次选择：宽度跟着内容走，别把标题行挤没了 */
+.chat-round {
+  width: 100%; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel-2); color: var(--muted); font: 10px/1.4 var(--mono);
+}
+.chat-round:hover { color: var(--text); border-color: var(--line-strong); }
 
 .chat-menu { position: relative; }
 .chat-menu > summary {

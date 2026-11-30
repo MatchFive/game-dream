@@ -129,3 +129,11 @@ export {
   type SessionTranscript,
   type SessionTurn,
 } from './activity.js';
+
+export {
+  listRounds,
+  readRound,
+  sessionFileFor,
+  writeRoundMeta,
+  type SessionRound,
+} from './sessions.js';

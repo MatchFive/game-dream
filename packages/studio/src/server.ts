@@ -17,6 +17,7 @@ import { AssetAgentManager } from './asset-agent.js';
 import { isLoopbackAddress, pickPath, type DialogRequest } from './dialog.js';
 import { createAnimationAtlas } from './animation-atlas.js';
 import { readActivity, readSessionTranscript } from './activity.js';
+import { listRounds, readRound } from './sessions.js';
 import { assertLibraryUsable, ingestAssets } from './ingest.js';
 import { createOpenAIDescriber } from '@gamedream/scene';
 import {
@@ -1627,6 +1628,7 @@ async function handleApi(
       const requestId = typeof body.requestId === 'string' ? body.requestId : '';
       const batch = await agent.start({
         prompt: typeof body.prompt === 'string' ? body.prompt : '',
+        ...(requestId ? { requestId } : {}),
         provider: body.provider === 'fake' ? 'fake' : 'auto',
         skill: typeof body.skill === 'string' ? body.skill : undefined,
         maxSteps: typeof body.maxSteps === 'number' ? body.maxSteps : undefined,
@@ -2096,9 +2098,24 @@ async function handleApi(
   }
 
   if (method === 'GET' && pathname === '/api/session') {
-    // 一轮对话的完整过程：谁说了什么、调了哪些工具、结果是什么、为什么结束。
-    // 只给统计（工具 ×N）看不出"24 步全在读同一个文件"这种事。
-    json(response, 200, readSessionTranscript(root));
+    /**
+     * 一轮对话的完整过程：谁说了什么、调了哪些工具、结果是什么、为什么结束。
+     * 只给统计（工具 ×N）看不出"24 步全在读同一个文件"这种事。
+     *
+     * `?request=<id>` 看这条需求的轮次列表；`?round=<id>` 看某一轮。
+     * 都不给时给"最近的轮次"，兼容老前端。
+     */
+    const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+    const requestId = url.searchParams.get('request') ?? undefined;
+    const roundId = url.searchParams.get('round') ?? undefined;
+    const rounds = listRounds(root, requestId);
+    const selected = roundId ? rounds.find((round) => round.id === roundId) : rounds[0];
+    if (!selected) {
+      // 还没有按轮归档过（老工程）：退回项目里那份单文件
+      json(response, 200, { ...readSessionTranscript(root), rounds: [] });
+      return;
+    }
+    json(response, 200, { ...readRound(root, selected.id), rounds, roundId: selected.id });
     return;
   }
 

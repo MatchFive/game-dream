@@ -276,6 +276,10 @@ export function createProgram(): Command {
       '--art-index <file>',
       'art index JSON (default: <library>/.gamedream-index.json if present, else <out>/.gamedream/art-index.json)',
     )
+    .option(
+      '--session-out <file>',
+      'where to write the session JSON (default <out>/.gamedream/session.json); Studio writes one file per round',
+    )
     .option('--mcp-config <files>', 'MCP config files, comma-separated')
     .option('--mcp-server <names>', 'MCP server names, comma-separated')
     .option('--resume', 'resume the saved session in --out')
@@ -309,6 +313,7 @@ export function createProgram(): Command {
           workspace?: string;
           artDir?: string;
           artIndex?: string;
+          sessionOut?: string;
           mcpConfig?: string;
           mcpServer: string;
           resume?: boolean;
@@ -360,6 +365,7 @@ export function createProgram(): Command {
             workspaceDir: options.workspace,
             artDir: options.artDir,
             artIndex: options.artIndex,
+            sessionOut: options.sessionOut,
             mcpConfig: options.mcpConfig,
             mcpConfigs: options.mcpConfig
               ?.split(',')

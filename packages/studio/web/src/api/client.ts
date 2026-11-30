@@ -25,6 +25,7 @@ import type {
   SettingsPayload,
   StudioState,
   VerifyRun,
+  SessionRound,
   SessionTranscript,
   WorkflowInfo,
 } from './types';
@@ -129,7 +130,19 @@ export const api = {
       '/api/workflows',
     ),
   activity: () => request<ProjectActivity>('/api/activity'),
-  session: () => request<SessionTranscript>('/api/session'),
+  /**
+   * 会话记录：`request` 限定哪条需求，`round` 指定哪一轮。
+   * 都不给就是"最近的轮次"（老工程没有按轮归档时退回单文件）。
+   */
+  session: (params: { request?: string; round?: string } = {}) => {
+    const search = new URLSearchParams();
+    if (params.request) search.set('request', params.request);
+    if (params.round) search.set('round', params.round);
+    const suffix = search.toString();
+    return request<SessionTranscript & { rounds?: SessionRound[]; roundId?: string }>(
+      `/api/session${suffix ? `?${suffix}` : ''}`,
+    );
+  },
   gameShotMeta: () => request<GameShotMeta>('/api/game/shot/meta'),
   captureGameShot: () =>
     post<{ ok: boolean; at?: string; bytes?: number; error?: string }>('/api/game/shot', {}),

@@ -226,8 +226,8 @@ function summarizeArguments(raw: string): string {
   }
 }
 
-export function readSessionTranscript(root: string, limit = 200): SessionTranscript {
-  const file = join(root, '.gamedream', 'session.jsonl');
+/** 读某一轮的会话文件（Studio 每轮一份，见 sessions.ts） */
+export function readSessionFile(file: string, limit = 200): SessionTranscript {
   if (!existsSync(file)) return { entries: [] };
   let lines: string[];
   try {
@@ -314,4 +314,9 @@ export function readSessionTranscript(root: string, limit = 200): SessionTranscr
   }
 
   return { entries: entries.slice(-limit), ...(turn ? { turn } : {}) };
+}
+
+/** 老路径：`<root>/.gamedream/session.jsonl`（没有按轮分文件时的兜底） */
+export function readSessionTranscript(root: string, limit = 200): SessionTranscript {
+  return readSessionFile(join(root, '.gamedream', 'session.jsonl'), limit);
 }

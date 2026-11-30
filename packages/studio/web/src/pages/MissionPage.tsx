@@ -47,12 +47,6 @@ export function MissionPage() {
   /** 最近一轮还在跑：决定发送键是"发送"还是"停止" */
   const running = agent.data?.active?.status === 'running' || agent.data?.active?.status === 'queued';
 
-  const sessionQuery = useQuery({
-    queryKey: ['studio', 'session'],
-    queryFn: api.session,
-    // 跑的时候要跟上，不跑时慢一点就够——这个文件会随轮次变长
-    refetchInterval: running ? 1500 : 6000,
-  });
   const activityQuery = useQuery({
     queryKey: ['studio', 'activity'],
     queryFn: api.activity,
@@ -71,6 +65,25 @@ export function MissionPage() {
   const requests = requestsQuery.data?.requests ?? [];
   const activeRequest: RequestSummary | undefined =
     requests.find((item) => item.id === requestId) ?? requests[0];
+
+  /**
+   * 看哪一轮：空 = 最新一轮（跑起来会自动跟到新的那一轮）。
+   *
+   * 每轮一个会话文件（`.gamedream/studio/sessions/<runId>.json`），
+   * 之前是所有轮共写一份、下一次执行直接覆盖——历史根本存不住。
+   */
+  const [roundId, setRoundId] = useState<string>();
+  const sessionQuery = useQuery({
+    queryKey: ['studio', 'session', activeRequest?.id ?? '', roundId ?? ''],
+    queryFn: () =>
+      api.session({
+        ...(activeRequest?.id ? { request: activeRequest.id } : {}),
+        ...(roundId ? { round: roundId } : {}),
+      }),
+    // 跑的时候要跟上，不跑时慢一点就够——单轮记录也可能几百 KB
+    refetchInterval: running ? 1500 : 6000,
+  });
+  const rounds = sessionQuery.data?.rounds ?? [];
 
   const scenesQuery = useQuery({ queryKey: ['studio', 'scenes'], queryFn: api.scenes });
   const allScenes = scenesQuery.data?.scenes ?? [];
@@ -118,6 +131,8 @@ export function MissionPage() {
         setRequestId(id);
       }
       await api.startAgent({ prompt, requestId: id });
+      // 新的一轮开始了，视图跟到最新，而不是停在看的那一轮
+      setRoundId(undefined);
       // 立刻把会话拉一次，否则要等到下一次轮询才看见自己那句话
       await queryClient.invalidateQueries({ queryKey: ['studio', 'session'] });
       await refreshAll();
@@ -268,6 +283,9 @@ export function MissionPage() {
         agent={agent.data}
         connected={agent.connected}
         session={sessionQuery.data}
+        rounds={rounds}
+        roundId={roundId}
+        onRound={setRoundId}
         model={settingsQuery.data?.settings.model.model ?? ''}
         busy={busy}
         running={Boolean(running)}
@@ -275,6 +293,7 @@ export function MissionPage() {
         onStop={() => void stop()}
         onSelectRequest={(id) => {
           setRequestId(id);
+          setRoundId(undefined);
           setSceneId(undefined);
           setSelectedBuilding(undefined);
         }}

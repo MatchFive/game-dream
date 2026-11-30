@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { copyPath } from '@gamedream/core';
+import { sessionFileFor, writeRoundMeta } from './sessions.js';
 
 export type AgentRunStatus =
   | 'queued'
@@ -167,10 +168,13 @@ export interface AgentBatch {
   retryOf?: string;
   lastBackup?: AgentBackup;
   permissions?: string;
+  /** 这一批是为哪条需求跑的：会话文件按需求归档要靠它 */
+  requestId?: string;
 }
 
 interface AgentStartInput {
   prompt: string;
+  requestId?: string;
   provider?: string;
   skill?: string;
   maxSteps?: number;
@@ -535,6 +539,7 @@ export class AgentManager {
       approvalTools,
       resume: input.resume === true,
       permissions: hasPolicy ? policyPath : undefined,
+      ...(input.requestId ? { requestId: input.requestId } : {}),
     };
     this.batches.set(id, batch);
     this.queue.push(id);
@@ -806,6 +811,27 @@ export class AgentManager {
       '--ask-tool',
       approvalTools.join(','),
     ];
+    /**
+     * 每轮一个会话文件。
+     *
+     * 之前所有轮次共写 `<root>/.gamedream/session.json`，下一次执行直接覆盖——
+     * "接着改一句话"在存储层等于"从头开始"，页面上的对话流只是最后一次运行的残影。
+     * 文件按 run.id 命名（确定性），resume 时还找得回来。
+     */
+    const roundSession = sessionFileFor(this.root, run.id);
+    try {
+      mkdirSync(dirname(roundSession), { recursive: true });
+      writeRoundMeta(this.root, {
+        id: run.id,
+        ...(batch.requestId ? { requestId: batch.requestId } : {}),
+        prompt: batch.prompt,
+        startedAt: run.startedAt,
+        ...(run.outDir ? { outDir: run.outDir } : {}),
+      });
+    } catch {
+      // 归档失败不能让执行跑不起来：最坏情况是这一轮不出现在对话历史里
+    }
+    args.push('--session-out', roundSession);
     if (mcpConfigs.length > 0) args.push('--mcp-config', mcpConfigs.join(','));
     /**
      * 素材库：只把目录传下去就够了，索引路径由 CLI 自己找（库根那份共享索引优先）。

@@ -3,6 +3,7 @@ import type {
   ActivityPlanItem,
   AgentSnapshots,
   RequestSummary,
+  SessionRound,
   SessionTranscript,
 } from '../api/types';
 import { useI18n } from '../i18n';
@@ -23,6 +24,11 @@ interface MissionChatProps {
   agent?: AgentSnapshots;
   connected: boolean;
   session?: SessionTranscript;
+  /** 这条需求的执行轮次（新的在前） */
+  rounds: SessionRound[];
+  /** 正在看哪一轮；不给就是最新一轮 */
+  roundId?: string;
+  onRound: (roundId?: string) => void;
   /** 设置里配的模型名，只显示（改模型在设置页，不做假下拉） */
   model: string;
   /** 正在提交发送 */
@@ -52,6 +58,9 @@ export function MissionChat({
   agent,
   connected,
   session,
+  rounds,
+  roundId,
+  onRound,
   model,
   busy,
   running,
@@ -168,6 +177,24 @@ export function MissionChat({
             </span>
           )}
         </div>
+        {/* 多轮之后才需要选择器；一轮的时候多一个下拉只是噪音 */}
+        {rounds.length > 1 && (
+          <select
+            className="chat-round"
+            aria-label={t('studio.rounds')}
+            value={roundId ?? ''}
+            onChange={(event) => onRound(event.target.value || undefined)}
+          >
+            <option value="">{t('studio.roundLatest')}</option>
+            {rounds.map((round, index) => (
+              <option key={round.id} value={round.id} title={round.prompt}>
+                {t('studio.roundN', { n: rounds.length - index })}
+                {' · '}
+                {round.prompt.replace(/\s+/g, ' ').slice(0, 18)}
+              </option>
+            ))}
+          </select>
+        )}
       </header>
 
       {editing && (

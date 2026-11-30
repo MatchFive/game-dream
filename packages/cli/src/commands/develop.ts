@@ -108,6 +108,13 @@ export interface DevelopOptions {
   artDir?: string;
   /** 素材索引 JSON（默认 <outDir>/.gamedream/art-index.json） */
   artIndex?: string;
+  /**
+   * 会话文件写哪儿（默认 `<outDir>/.gamedream/session.json`）。
+   *
+   * Studio 按"需求 + 轮次"各存一份：同一份 session.json 被下一次执行覆盖，
+   * 之前几轮说过什么就没了——多轮对话在存储层根本存不住。
+   */
+  sessionOut?: string;
 }
 
 const ENGINE_MISSING_ERROR =
@@ -1334,7 +1341,9 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
   const planLanguage = /[\u4e00-\u9fa5]/.test(options.prompt) ? 'Chinese (中文)' : 'English';
   const system = `${systemPrompt(skillText, sortedMcpTools, nativeTools)}\n`
     + `Write todo_write step titles in ${planLanguage}: that is the language the person wrote the request in.`;
-  const sessionPath = join(options.outDir, '.gamedream', 'session.json');
+  const sessionPath = options.sessionOut
+    ? resolve(options.sessionOut)
+    : join(options.outDir, '.gamedream', 'session.json');
   let resumed = false;
   let forked: string | undefined;
   let session: AgentSession;

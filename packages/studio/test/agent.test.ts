@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -23,6 +23,7 @@ const approvalDir = arg('approval-dir');
 const runId = arg('run-id');
 const outDir = arg('out');
 const artDir = arg('art-dir');
+const sessionOut = arg('session-out');
 const resume = process.argv.includes('--resume');
 const maxTokens = arg('max-tokens');
 const maxCost = arg('max-cost');
@@ -30,7 +31,7 @@ let seq = Number(arg('event-seq-start', '0')) || 0;
 const write = (event) => appendFileSync(eventsFile, JSON.stringify({ seq: ++seq, at: new Date().toISOString(), runId, ...event }) + '\\n', 'utf8');
 const separator = process.argv.indexOf('--');
 const prompt = separator >= 0 ? process.argv.slice(separator + 1).join(' ') : '';
-write({ type: 'run/start', prompt, artDir });
+write({ type: 'run/start', prompt, artDir, sessionOut });
 if (maxCost) {
   const limit = Number(maxCost);
   write({ type: 'run/budget', kind: 'cost', limit, used: limit + 0.01 });
@@ -662,6 +663,46 @@ it('tells the agent where the art library lives', async () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   expect(runStart?.artDir).toBe(artDir);
+});
+
+it('files every round under its own session file', async () => {
+  /**
+   * 所有轮次共写一份 session.json 时，下一次执行直接覆盖——"接着改一句"在存储层
+   * 等于"从头开始"。现在每轮一个文件，旁边一份 meta 记它属于哪条需求。
+   */
+  const root = mkdtempSync(join(tmpdir(), 'gamedream-studio-agent-round-'));
+  const cliEntry = fakeAgent(root);
+  studio = await startStudioServer({ projectDir: root, workspaceDir: root, port: 0, cliEntry });
+  const started = await fetch(`${studio.url}/api/agent/start`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt: '第二轮：加一个 HUD', requestId: 'arena', candidates: 1 }),
+  });
+  expect(started.status).toBe(202);
+
+  let runStart: { sessionOut?: string } | undefined;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const data = await getAgent(studio.url);
+    runStart = data.batches[0]?.candidates[0]?.events.find(
+      (event) => event.type === 'run/start',
+    ) as { sessionOut?: string } | undefined;
+    if (runStart?.sessionOut) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const sessionOut = runStart?.sessionOut ?? '';
+  expect(sessionOut.startsWith(join(root, '.gamedream', 'studio', 'sessions'))).toBe(true);
+  expect(sessionOut.endsWith('.json')).toBe(true);
+
+  // meta 落在同一个目录，带着 requestId：列轮次时不用读整份会话
+  const metaFiles = readdirSync(join(root, '.gamedream', 'studio', 'sessions')).filter((name) =>
+    name.endsWith('.meta.json'),
+  );
+  expect(metaFiles).toHaveLength(1);
+  const meta = JSON.parse(
+    readFileSync(join(root, '.gamedream', 'studio', 'sessions', metaFiles[0]!), 'utf8'),
+  ) as { requestId?: string; prompt?: string };
+  expect(meta.requestId).toBe('arena');
+  expect(meta.prompt).toBe('第二轮：加一个 HUD');
 });
 
 it('passes option-like prompts after --', async () => {
