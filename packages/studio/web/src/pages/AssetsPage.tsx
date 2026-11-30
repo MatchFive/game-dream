@@ -327,15 +327,19 @@ export function AssetsPage() {
     persist(next);
   }
 
-  function deleteNode(id: string) {
-    const next = nodes.filter((node) => node.id !== id);
+  /** 删一批节点：一次过滤、一次落盘（逐个删会用同一份闭包互相覆盖） */
+  function deleteNodes(ids: string[]) {
+    if (ids.length === 0) return;
+    const gone = new Set(ids);
+    const next = nodes.filter((node) => !gone.has(node.id));
     // 子节点不能留着一个指向已删除父节点的 parentId——连线会指向空气
     const cleaned = next.map((node) =>
-      node.parentId === id ? { ...node, parentId: undefined } : node,
+      node.parentId && gone.has(node.parentId) ? { ...node, parentId: undefined } : node,
     );
     setNodes(cleaned);
     persist(cleaned);
-    setSelectedIds((current) => current.filter((item) => item !== id));
+    setSelectedIds((current) => current.filter((item) => !gone.has(item)));
+    setSelectedId((current) => (current && cleaned.some((node) => node.assetId === current) ? current : undefined));
   }
 
   /** 用节点自己的 prompt 重生成，新图以它为父节点落下 */
@@ -935,7 +939,8 @@ export function AssetsPage() {
               setSelectedId(node?.assetId ?? node?.assetIds?.[0]);
             }}
             onMove={moveNode}
-            onDelete={deleteNode}
+            onDelete={(id) => deleteNodes([id])}
+            onDeleteMany={deleteNodes}
             onEdit={editNode}
             onRemoveBackground={removeNodeBackground}
             onResize={resizeNode}

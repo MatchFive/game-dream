@@ -324,6 +324,7 @@ function FlowCanvasInner({
   onSelectionChange,
   onMove,
   onDelete,
+  onDeleteMany,
   onEdit,
   onRemoveBackground,
   onResize,
@@ -345,6 +346,13 @@ function FlowCanvasInner({
   onSelectionChange: (ids: string[]) => void;
   onMove: (id: string, x: number, y: number) => void;
   onDelete: (id: string) => void;
+  /**
+   * 批量删除（Delete 键 / 框选后删）。
+   *
+   * 不能拿 onDelete 循环调用：每次 deleteNode 都基于同一份 `nodes` 闭包做过滤，
+   * 连删两个的结果是"删了第二个、第一个又回来了"。顺序改由页面一次处理。
+   */
+  onDeleteMany: (ids: string[]) => void;
   onEdit: (node: CanvasNode, prompt: string) => void;
   onRemoveBackground: (node: CanvasNode) => void;
   onResize: (id: string, width: number) => void;
@@ -590,9 +598,7 @@ function FlowCanvasInner({
             setEditingId(undefined);
             setRenamingId(undefined);
           }}
-          onNodesDelete={(deleted) => {
-            for (const node of deleted) onDelete(node.id);
-          }}
+          onNodesDelete={(deleted) => onDeleteMany(deleted.map((node) => node.id))}
           fitView
           minZoom={0.15}
           maxZoom={2.4}
