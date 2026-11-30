@@ -7,6 +7,7 @@ import {
   buildArtIndex,
   findSprites,
   indexStats,
+  allowKindsForPrefab,
   pickPrefabArt,
   pickPropArt,
   readIndex,
@@ -296,5 +297,46 @@ describe('prefab art is not cloned', () => {
     ]);
     expect(picks).toHaveLength(2);
     expect(picks[0].sprite.id).not.toBe(picks[1].sprite.id);
+  });
+});
+
+describe('prefab art eligibility', () => {
+  const sprite = (id: string, kind: string, label: string, w: number, h: number, prefab: string | null, tags: string[] = []) => ({
+    id, sheet: 'sheet.png', x: 0, y: 0, w, h, area: w * h, index: Number(id.split('#')[1]),
+    kind: kind as 'building', label, tags, prefab, tileable: false,
+  });
+
+  it('gives a house-sized workshop only building art, never a prop', () => {
+    // 现场：铁匠铺是 6×6 的房子，role=workshop；只按 role 放开 prop，
+    // 它拿到了 tags 带"染坊"的素帛晾晒架（一个挂白布的架子）。
+    expect(allowKindsForPrefab({ role: 'workshop', footprint: { minWidth: 6, minHeight: 6 } })).toEqual(['building']);
+    // 3×3 的兵器架才是道具位
+    expect(allowKindsForPrefab({ role: 'workshop', footprint: { minWidth: 3, minHeight: 3 } })).toContain('prop');
+    // 山门=牌坊，素材库单独归了 gate
+    expect(allowKindsForPrefab({ role: 'landmark', footprint: { minWidth: 6, minHeight: 4 } })).toContain('gate');
+  });
+
+  it('falls back to buildings when the only candidate is a mislabelled prop', () => {
+    // 模型把"素帛晾晒架"标成了 smithy。候选非空但名字一个都对不上，
+    // 应当整批作废、换成建筑兜底，而不是把架子当房子用。
+    const index: ArtIndex = {
+      version: 1,
+      createdAt: '2026-11-30T00:00:00.000Z',
+      model: 'test',
+      source: 'lib',
+      sheets: [{
+        file: 'sheet.png',
+        width: 768,
+        height: 768,
+        sprites: [
+          sprite('sheet.png#1', 'prop', '素帛晾晒架', 90, 91, 'smithy', ['染坊', '丝织']),
+          sprite('sheet.png#2', 'building', '丹药阁', 92, 88, null),
+        ],
+      }],
+    };
+    const picks = pickPrefabArt(index, [{ id: 'smithy', aspect: 1, allowKinds: ['building'] }]);
+    expect(picks).toHaveLength(1);
+    expect(picks[0].sprite.label).toBe('丹药阁');
+    expect(picks[0].shapeFallback).toBe(true);
   });
 });

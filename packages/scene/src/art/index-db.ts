@@ -211,6 +211,24 @@ export interface PrefabArtPick {
   sprite: IndexedSprite;
   /** 同一 prefab 的其他候选，导出时可以用来做变体 */
   alternatives: IndexedSprite[];
+  /** 名字对不上、按体量兜底选的：图能用，但语义没匹配上 */
+  shapeFallback?: boolean;
+}
+
+/**
+ * 一个 prefab 能接受哪类素材。
+ *
+ * 按**占地**而不是角色：村子里的铁匠铺是 6×6（房子），演武场的兵器架是 3×3（道具），
+ * 两者 role 都是 workshop。只按 role 放开 prop，铁匠铺会拿到 tags 带"染坊"的素帛晾晒架——
+ * 体量对了，但那是件家具。房子大小的 prefab 只该接受建筑立绘。
+ */
+export function allowKindsForPrefab(prefab: {
+  role: string;
+  footprint: { minWidth: number; minHeight: number };
+}): SpriteLabel['kind'][] {
+  if (prefab.role === 'landmark') return ['building', 'gate'];
+  const buildingSized = prefab.footprint.minWidth >= 5 && prefab.footprint.minHeight >= 5;
+  return buildingSized ? ['building'] : ['building', 'prop', 'decoration'];
 }
 
 /**
@@ -235,10 +253,12 @@ const PREFAB_HINTS: Record<string, string[]> = {
   viewing: ['观', '看台', 'viewing'],
   disciple: ['弟子', '学徒', 'disciple'],
   // 村落套件的角色词：同一套素材要能给"古镇"也挑出图，不然只有演武场有美术
-  tavern: ['酒', '茶', '客栈', 'tea', 'inn', 'tavern'],
+  // '铺面/店面' 是这批图集里对'临街店铺'的叫法（酒馆正好是这一类）；
+  // 只用 '铺' 会和 market 抢，所以收窄
+  tavern: ['酒', '茶', '客栈', 'tea', 'inn', 'tavern', '铺面', '店面', '店'],
   market: ['市', '摊', '集', '铺', 'market', 'stall'],
   chapel: ['祠', '庙', '堂', '观', 'chapel', 'shrine'],
-  smithy: ['铁', '匠', '炉', '锻', 'smithy', 'forge'],
+  smithy: ['铁', '匠', '炉', '锻', 'smithy', 'forge', '坊'],
   small: ['小', 'small'],
   long: ['长', '连排', 'long'],
 };
@@ -284,6 +304,29 @@ export function pickPrefabArt(
         .filter((sprite) => bigEnough(sprite) && labelAffinity(prefab.id, sprite) > 0);
       candidates = [...new Map([...candidates, ...byName].map((sprite) => [sprite.id, sprite])).values()];
     }
+    // 名字一个都对不上、模型也没标过（比如"铁匠铺"——这套图里根本没有）：
+    // 退一步按**形态**兜底，但**只在建筑里找**。
+    // 试过放开到所有 allowed（workshop 允许 prop），结果铁匠铺拿到了"素帛晾晒架"——
+    // 一个挂白布的架子。它比色块更糟：色块诚实地表示"有建筑但没图"，
+    // 空架子会让人以为布局错了。兜底结果打标记，免得被当成语义匹配。
+    // 候选里一个名字对得上的都没有，同样判为不可信：
+    // 模型会把"素帛晾晒架"标成 smithy（和当初把市集摊位标成 spar-platform 一样），
+    // 这时 candidates 非空但全是错的，跟空没区别。
+    const namedCandidate = candidates.some((sprite) => labelAffinity(prefab.id, sprite) > 0);
+    let shapeFallback = false;
+    if (!namedCandidate) {
+      const buildingsOnly = allowed.filter((kind) => kind === 'building' || kind === 'gate');
+      // 兜底只用**还没被占用**的建筑：把同一栋楼借给第二个 prefab，
+      // 等于"两栋房长一样"——比留空更难发现（留空一眼就知道缺图）。
+      // 池子空了就老实留空，让导出时退回色块。
+      const pool = (buildingsOnly.length > 0 ? buildingsOnly : ['building' as const])
+        .flatMap((kind) => findSprites(index, { kind }))
+        .filter((sprite) => bigEnough(sprite) && !used.has(sprite.id));
+      if (pool.length > 0) {
+        candidates = pool;
+        shapeFallback = true;
+      }
+    }
     if (candidates.length === 0) continue;
     const shapeDistance = (sprite: IndexedSprite) =>
       Math.abs(Math.log((sprite.w / sprite.h) / prefab.aspect));
@@ -306,7 +349,12 @@ export function pickPrefabArt(
     // 有没用过的候选就换一个，实在只有一张就共用（诚实，但会在 picks 里看得出来）。
     const fresh = sorted.find((sprite) => !used.has(sprite.id)) ?? sorted[0];
     used.add(fresh.id);
-    picks.push({ prefab: prefab.id, sprite: fresh, alternatives: sorted.filter((sprite) => sprite !== fresh).slice(0, 4) });
+    picks.push({
+      prefab: prefab.id,
+      sprite: fresh,
+      alternatives: sorted.filter((sprite) => sprite !== fresh).slice(0, 4),
+      ...(shapeFallback ? { shapeFallback: true } : {}),
+    });
   }
   return picks;
 }

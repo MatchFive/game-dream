@@ -162,7 +162,7 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 | T8 | `wall` 缺可用素材 | 连续三次重挑裁出的窗口亮度都是 4（被导入守卫拒），城墙一直是调色板砖纹。`water` 试过两次：一次挑到灰岩石、一次挑到蓝色瓷砖（harmony 0.39），都已退回程序化。**这是素材库缺内容，不是代码问题** | 换素材源或换 key 表，`verify --kit sect-arena` 的 wall 行有图且语义通过 | T6 | S |
 | S13 | 演武场建筑带宽度与 billboard 互压 | 建筑带宽度是常数（`setback`/`MARGIN`），`ring` 把建筑压进"环与墙之间"的窄带，立绘向上溢出后相邻两栋互相遮挡（顶排/底排最明显） | arena 支持 `bandWidth`（或按 preset 分配）；三种骨架下相邻立绘重叠不超过可接受阈值，人工看图确认顶排不互压 | — | M |
 | T7 | 道具的占地与遮挡 | 视觉上是 2×2，逻辑上只占 1 格：两棵树贴一起树冠重叠、紧邻房屋时 y_sort 偶尔错位一帧（与 S13 同族，S13 管建筑、T7 管道具） | `layout.props` 记占地格数与遮挡基准；求解器按 2 格避让 | T3 | S |
-| T2b | 跑全量素材索引（216 张） | 现在只索引了 3 张；剩下 213 张要 ~1300 次模型调用，没有断点续跑 | `--limit` 分批跑 + 已索引图集跳过；索引合并且不重花 token | T2 | S |
+| T2b | 跑全量素材索引（216 张） | 现在索引了 4 张 / 361 精灵；剩下 212 张要 ~1300 次模型调用，没有断点续跑 | `--limit` 分批跑 + 已索引图集跳过；索引合并且不重花 token | T2 | S |
 | S14 | 聚落布局预设 | 只有 arena 有 `preset`；聚落仍是"换个 seed 换一种排法"，地编同样需要几副好用的街网骨架（棋盘/主街/滨水） | `preset: 'grid' / 'highstreet' / 'riverside'`，同一 prompt 三种骨架各自 10/10、nav 全通 | S3 或 — | M |
 | S10 | 场景片段/模块复用 | 逐栋生成不可控；真实关卡是"广场围合、码头区、市场街"这类模块拼的 | `segments/` 定义 + 拼装规则；trace 记录用了哪些片段 | S7 | L |
 | S8 | 世界地图与区域连接 | 只能造单点聚落；RPG 需要"多场景 + 连接" | `WorldSpec`（聚落 + 道路 + 地形带）→ 世界布局；每个聚落可单独展开；导出含区域跳转标记 | S3 或 S2 | L |
@@ -202,7 +202,7 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 | 项 | 影响 | 现状 | 解法 |
 | --- | --- | --- | --- |
 | Stable Audio checkpoint | AS3 无法落地 | 节点在、模型缺 | 下载 1–4GB checkpoint（可能需 HF 授权） |
-| 美术资源 | 全量索引（3/216 张已跑，213 未跑） | 索引机制已通，只是没跑完；且缺断点续跑 | 分批跑 + 已索引跳过（T2b） |
+| 美术资源 | 全量索引（4/216 张已跑，212 未跑） | 索引机制已通，只是没跑完；且缺断点续跑 | 分批跑 + 已索引跳过（T2b） |
 | Unity 许可 | S3 只能本机验证 | 本机可 batchmode | 若要 CI 化需 self-hosted runner |
 | 真实模型额度 | D1 的样本量 | MiniMax 已配 | 按 100 条 prompt 估一下 token 成本再跑 |
 
@@ -222,7 +222,7 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 | 两种布局语法 | `kind`：聚落（village/town/city/camp）/ 空地（arena） | Done |
 | 演武场三种骨架 | `preset`：center / twin / ring | Done（页面可选） |
 | 三套 kit | village-euro / village-cn / sect-arena | Done |
-| 真美术接入 | `scene assets terrain / index / apply / props` | Done（3 张图集验证，213 张未跑；见 T2b） |
+| 真美术接入 | `scene assets terrain / index / apply / props` | Done（4 张图集 / 361 精灵，212 张未跑；见 T2b） |
 | 素材体检 | `scene assets verify` | Done |
 | 交接检查 | 导出时 10 条，CLI 与 Studio 都打 | Done |
 | 场景页预览 | 真瓦片 + 真立绘 + 道具 + 门洞 + 锚点 | Done |
