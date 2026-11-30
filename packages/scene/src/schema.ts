@@ -228,6 +228,11 @@ export const propSchema = z.object({
   id: z.string(),
   type: z.enum(['tree', 'well', 'lamp', 'crate', 'sign', 'dock', 'flower']),
   at: point,
+  /**
+   * 视觉占地（格）。贴图是 2×2 格，逻辑上只站一格——两个道具贴在一起时
+   * 树冠/屋檐会互相盖住。求解器按这个尺寸避让，导出器按它对齐底边。
+   */
+  footprint: z.tuple([z.number().int().min(1), z.number().int().min(1)]).optional(),
 });
 
 /** 求解出来的交互点：进门就能触发的那一格。 */

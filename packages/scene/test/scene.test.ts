@@ -1499,3 +1499,63 @@ describe('open ground reads as farmland, not wasteland', () => {
     expect(strips.length).toBeGreaterThan(5);
   });
 });
+
+describe('prop footprints', () => {
+  const overlaps = (
+    a: { at: [number, number]; footprint?: [number, number] },
+    b: { at: [number, number]; footprint?: [number, number] },
+  ): boolean => {
+    // 贴图底边贴 (y+1) 格底、向上溢出到 y-1，所以垂直范围是 [y-1, y+h-1]
+    const ax = [a.at[0], a.at[0] + (a.footprint?.[0] ?? 1)];
+    const ay = [a.at[1] - 1, a.at[1] + (a.footprint?.[1] ?? 1) - 1];
+    const bx = [b.at[0], b.at[0] + (b.footprint?.[0] ?? 1)];
+    const by = [b.at[1] - 1, b.at[1] + (b.footprint?.[1] ?? 1) - 1];
+    return ax[0] < bx[1] && bx[0] < ax[1] && ay[0] < by[1] && by[0] < ay[1];
+  };
+
+  it('never stacks two props, because they are drawn 2x2 and spill upward', () => {
+    // 现场：树是 2×2 的图、逻辑上只站一格，两棵挨着摆就互相盖住一半，
+    // 看上去像画错了。decor 拉满最容易复现。
+    const { layout } = buildSceneWithTrace({ ...baseSpec, decor: 0.9 }, kit);
+    expect(layout.props.length).toBeGreaterThan(10);
+    const stacked: string[] = [];
+    for (let i = 0; i < layout.props.length; i += 1) {
+      for (let j = i + 1; j < layout.props.length; j += 1) {
+        if (overlaps(layout.props[i], layout.props[j])) {
+          stacked.push(`${layout.props[i].id}/${layout.props[j].id}`);
+        }
+      }
+    }
+    expect(stacked).toEqual([]);
+  });
+
+  it('records the footprint so the exporter can align to it', () => {
+    const { layout } = buildSceneWithTrace(baseSpec, kit);
+    expect(layout.props.length).toBeGreaterThan(0);
+    for (const prop of layout.props) expect(prop.footprint).toEqual([2, 2]);
+  });
+
+  it('keeps arena props apart too', () => {
+    const arenaSpec = {
+      ...baseSpec,
+      id: 'arena-props',
+      kind: 'arena' as const,
+      kitId: 'sect-arena',
+      bounds: { width: 72, height: 64 },
+      required: [],
+      water: 'none' as const,
+      decor: 0.9,
+      walls: { enabled: true, thickness: 1, setback: 3 },
+    };
+    const { layout } = buildSceneWithTrace(arenaSpec, sectArenaKit);
+    const stacked: string[] = [];
+    for (let i = 0; i < layout.props.length; i += 1) {
+      for (let j = i + 1; j < layout.props.length; j += 1) {
+        if (overlaps(layout.props[i], layout.props[j])) {
+          stacked.push(`${layout.props[i].id}/${layout.props[j].id}`);
+        }
+      }
+    }
+    expect(stacked).toEqual([]);
+  });
+});

@@ -286,11 +286,23 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
 
   // 6. 道具：台角四盏灯、墙根几堆碎石、场边几棵树。
   //    道具不进台面中央——那是要留出来打的地方。
-  const addProp = (type: SceneProp['type'], x: number, y: number): void => {
-    if (!grid.inside(x, y)) return;
-    if (x < 0 || y < 0 || x >= W || y >= H) return;
-    if (props.some((prop) => prop.at[0] === x && prop.at[1] === y)) return;
-    props.push({ id: `prop-${props.length}`, type, at: [x, y] });
+  // 和聚落那边同一条规则：按视觉占地（2×2）占位，不是按一格。
+  // 演武场的台角灯贴得近，1 格判重会让四盏灯互相盖住一半。
+  const addProp = (type: SceneProp['type'], x: number, y: number, size = 2): boolean => {
+    // 同上：贴图向上溢出到 y-1，垂直要占 size+1 格
+    for (let dy = -1; dy < size; dy += 1) {
+      for (let dx = 0; dx < size; dx += 1) {
+        const cx = x + dx;
+        const cy = y + dy;
+        if (!grid.inside(cx, cy) || cx < 0 || cy < 0 || cx >= W || cy >= H) return false;
+        if (props.some((prop) => {
+          const [w, h] = prop.footprint ?? [1, 1];
+          return cx >= prop.at[0] && cx < prop.at[0] + w && cy >= prop.at[1] && cy < prop.at[1] + h;
+        })) return false;
+      }
+    }
+    props.push({ id: `prop-${props.length}`, type, at: [x, y], footprint: [size, size] });
+    return true;
   };
   for (const rect of plazas) {
     const rx = rect.x + Math.floor(rect.w / 2);

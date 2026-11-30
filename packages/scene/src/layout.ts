@@ -405,7 +405,7 @@ function clipAroundPlaza(rect: Rect, plaza: Rect): Rect | null {
  * 1/3 地图是纯色块，没有任何内部结构。切成 5 格左右的小块、每块之间留 1 格缝，
  * 缝里露出地面色，才有「田」和「埂」的关系。
  *
- * 只对够大的空地做（<80 格切开反而更碎）。
+ * 只对够大的空地做（<40 格切开反而更碎）。
  */
 function fieldCells(rect: Rect): Rect[] {
   const block = 5;
@@ -908,7 +908,7 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
 
     if (!placed) {
       // 大块空地切成田垄；切完可能剩不下东西（地块比一块田还小），那就照原样铺
-      const fields = plan.rect.w * plan.rect.h >= 80 ? fieldCells(plan.rect) : [];
+      const fields = plan.rect.w * plan.rect.h >= 40 ? fieldCells(plan.rect) : [];
       const pieces = fields.length > 0 ? fields : [plan.rect];
       pieces.forEach((rect, index) => {
         lots.push({
@@ -936,7 +936,7 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
     if (garden) {
       // 后院同样要切：不切就是一整块绿毯贴在建
       // 筑背后，和城市的土院对比太硬（同一个理由见 fieldCells）
-      const pieces = garden.w * garden.h >= 80 ? fieldCells(garden) : [];
+      const pieces = garden.w * garden.h >= 40 ? fieldCells(garden) : [];
       const gardens = pieces.length > 0 ? pieces : [garden];
       gardens.forEach((rect, index) => {
         lots.push({
@@ -975,13 +975,29 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
   let propIndex = 0;
   /** 一格只放一个道具：叠在一起的话引擎里只会画出一个，预览也会糊成一团 */
   const occupied = new Set<string>();
-  const addProp = (type: SceneProp['type'], x: number, y: number) => {
-    if (!grid.inside(x, y) || grid.get(x, y) === 'building' || grid.get(x, y) === 'water') return;
-    const key = `${x},${y}`;
-    if (occupied.has(key)) return;
-    occupied.add(key);
-    props.push({ id: `prop-${propIndex}`, type, at: [x, y] });
+  /**
+   * 放一件道具，返回是否放成功（调用方可以换个位置重试）。
+   *
+   * 按**视觉占地**占位，不是按格：贴图是 2×2 格，逻辑上只站一格，
+   * 两个道具挨着摆时树冠/屋檐会互相盖住——看上去像画错了，其实是排布没让位。
+   */
+  const addProp = (type: SceneProp['type'], x: number, y: number, size = 2): boolean => {
+    // 垂直多占一格：贴图底边贴 (y+1) 格底，向上溢出到 y-1，
+    // 所以 y 和 y+1 两件道具的图一定叠。占位范围是 [y-1, y+size-1]。
+    const cells: Array<[number, number]> = [];
+    for (let dy = -1; dy < size; dy += 1) {
+      for (let dx = 0; dx < size; dx += 1) cells.push([x + dx, y + dy]);
+    }
+    for (const [cx, cy] of cells) {
+      if (!grid.inside(cx, cy)) return false;
+      const tile = grid.get(cx, cy);
+      if (tile === 'building' || tile === 'water') return false;
+      if (occupied.has(`${cx},${cy}`)) return false;
+    }
+    for (const [cx, cy] of cells) occupied.add(`${cx},${cy}`);
+    props.push({ id: `prop-${propIndex}`, type, at: [x, y], footprint: [size, size] });
     propIndex += 1;
+    return true;
   };
 
   const spacing = Math.max(4, Math.round(9 - spec.decor * 5));
@@ -996,15 +1012,27 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
   for (const lot of lots) {
     if (lot.kind !== 'green') continue;
     const area = lot.rect.w * lot.rect.h;
-    if (area < 30) continue; // 窄条空地不放树，否则会挤在巷道口
-    const trees = Math.max(1, Math.round((area * spec.decor) / 55));
+    if (area < 16) continue; // 窄条空地不放树，否则会挤在巷道口
+    // 田垄化之后每块绿地只有 25 格左右，原来"area<30 直接跳过"会把树全跳掉
+    // （树从 79 掉到 51）。小田块按概率出一棵——庄稼地里长满树不对，
+    // 一棵不长又像没人打理。
+    const trees = area >= 30
+      ? Math.max(1, Math.round((area * spec.decor) / 55))
+      : (rng.chance(0.75) ? Math.max(1, Math.round(area / 12)) : 0);
     for (let i = 0; i < trees; i += 1) {
-      addProp('tree', rng.int(lot.rect.x, lot.rect.x + lot.rect.w - 1), rng.int(lot.rect.y, lot.rect.y + lot.rect.h - 1));
+      // 2×2 占位之后随机撒更容易撞，重试几次——不然 decor 高的场景反而树变少
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        if (addProp('tree', rng.int(lot.rect.x, lot.rect.x + lot.rect.w - 1), rng.int(lot.rect.y, lot.rect.y + lot.rect.h - 1))) break;
+      }
     }
   }
   // 院落：一棵树 + 箱子，让院子看起来是有人在用的
   for (const yard of yards) {
+    // 院子放两棵：一块院子只有一棵树看着像刚栽的。太近的那次会被避让拒掉。
     addProp('tree', rng.int(yard.x, yard.x + yard.w - 1), rng.int(yard.y, yard.y + yard.h - 1));
+    if (rng.chance(spec.decor)) {
+      addProp('tree', rng.int(yard.x, yard.x + yard.w - 1), rng.int(yard.y, yard.y + yard.h - 1));
+    }
     addProp('crate', rng.int(yard.x, yard.x + yard.w - 1), rng.int(yard.y, yard.y + yard.h - 1));
     if (rng.chance(spec.decor)) {
       addProp('flower', rng.int(yard.x, yard.x + yard.w - 1), rng.int(yard.y, yard.y + yard.h - 1));
