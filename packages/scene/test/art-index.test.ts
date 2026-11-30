@@ -406,3 +406,34 @@ describe('sheet selection', () => {
     expect(selectSheets(files, {})).toEqual(files);
   });
 });
+
+describe('shape fallback refuses open-air structures', () => {
+  it('never hands a stall to a house-sized prefab', () => {
+    // 现场：索引从 5 张涨到 13 张之后，smithy 从"丹药阁"变成了"红篷瓷碗摊"——
+    // 摊位有顶没墙，模型归成 building，形态又和房子接近，兜底正好挑中它。
+    // 跑量反而让它变差：候选越多，兜底越容易撞上这类"看着像房子"的东西。
+    const sprite = (id: string, label: string, w: number, h: number, tags: string[] = []) => ({
+      id, sheet: 'sheet.png', x: 0, y: 0, w, h, area: w * h, index: Number(id.split('#')[1]),
+      kind: 'building' as const, label, tags, prefab: null, tileable: false,
+    });
+    const index: ArtIndex = {
+      version: 1,
+      createdAt: '2026-11-30T00:00:00.000Z',
+      model: 'test',
+      source: 'lib',
+      sheets: [{
+        file: 'sheet.png',
+        width: 768,
+        height: 768,
+        sprites: [
+          // 形态几乎完美（94×94），但它是摊子
+          sprite('sheet.png#1', '红篷瓷碗摊', 94, 94, ['stall']),
+          sprite('sheet.png#2', '丹药阁', 92, 88),
+        ],
+      }],
+    };
+    const picks = pickPrefabArt(index, [{ id: 'smithy', aspect: 1, allowKinds: ['building'] }]);
+    expect(picks).toHaveLength(1);
+    expect(picks[0].sprite.label).toBe('丹药阁');
+  });
+});

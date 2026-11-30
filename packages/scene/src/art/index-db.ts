@@ -270,6 +270,20 @@ export interface PrefabArtPick {
 }
 
 /**
+ * 摊位、棚子、牌坊是"露天结构"：有顶没墙，站在里面能看见天。
+ *
+ * 模型会把它们归成 building（确实有屋顶），形态也和房子接近，于是
+ * "形态兜底"很容易挑中——`smithy` 拿到过"红篷瓷碗摊"，一栋铁匠铺变成路边摊。
+ * 这类结构能当景点、当集市，不能当房子。
+ */
+const OPEN_AIR_WORDS = ['摊', '篷', '棚', '牌坊', '栅', 'stall', 'canopy', 'stand'];
+
+function looksEnclosed(sprite: IndexedSprite): boolean {
+  const text = `${sprite.label ?? ''} ${sprite.tags.join(' ')}`.toLowerCase();
+  return !OPEN_AIR_WORDS.some((word) => text.includes(word.toLowerCase()));
+}
+
+/**
  * 一个 prefab 能接受哪类素材。
  *
  * 按**占地**而不是角色：村子里的铁匠铺是 6×6（房子），演武场的兵器架是 3×3（道具），
@@ -375,7 +389,9 @@ export function pickPrefabArt(
       // 池子空了就老实留空，让导出时退回色块。
       const pool = (buildingsOnly.length > 0 ? buildingsOnly : ['building' as const])
         .flatMap((kind) => findSprites(index, { kind }))
-        .filter((sprite) => bigEnough(sprite) && !used.has(sprite.id));
+        .filter((sprite) => bigEnough(sprite) && !used.has(sprite.id))
+        // 兜底的底线：得是个"房间"，不能是摊位/棚子/牌坊
+        .filter(looksEnclosed);
       if (pool.length > 0) {
         candidates = pool;
         shapeFallback = true;
