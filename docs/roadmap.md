@@ -131,6 +131,8 @@
 | AS16 | 循环治理：`LoopGuard`（同参重复回放 / 周期环 / 无进展注入），`DEFAULT_MAX_STEPS` 60→400 改为熔断，`guard/fire` 落盘并在运行记录里显示；单测 9 条 | Done |
 | AS18 | 素材入库（阶段 1）：`POST /api/library/ingest` 复制→切分→打标签→合并索引；`labelPrompt` 支持 hint 并强调以像素为准；`pickSprites` 碎片退回整张；已入库默认跳过（`force` 重算）。实测 3 张 13.4s、标签准确且不盲从 prompt | Done |
 | AS17 | 任务页：需求列表默认收起（`☰`，localStorage 记忆，收起时栅格改两列）；左栏宽度进设置（`layout.sidebarWidth` 320–720，默认 420） | Done |
+| AS19 | 素材入库（阶段 2）：画布多选（Shift/框选 → `onSelectionChange` → `selectedIds`）+ 批量工具条「入库 N」；节点操作条加「入库」；新增 `kind:'ingest'` 节点（缩略图 + 排队/切分打标签/`N 个精灵已入库`/失败可重试，多对一 `sourceIds` 连线）；入库中关页面会在重开时标成「被中断」，`重试` 走跳过分支（0.02s）、`重算` 才 `force`；这些状态改成立即落盘（debounce 会被页面关闭带走） | Done |
+| AS20 | agent 看得见素材（阶段 3）：`list_art` 有索引就按"图集 + 精灵(kind/label/tags)"列，没索引才退回列 PNG；`find_art` 返回**绝对路径**+rect+label（下一步 `import_art` 直接可用）；索引解析顺序 `--art-index` > `<素材库>/.gamedream-index.json` > `<out>/.gamedream/art-index.json`；Studio 把 `settings.art.library` 通过 `GAMEDREAM_ART_DIR` → `--art-dir` 传给 develop（此前一个参数都不传，`list_art` 永远 "not configured"） | Done |
 | AS8 | 素材批量与 Asset Agent | 多行批量生成、素材 Agent 工具（生成/批量/图集/入构建/保存工作流）、事件与自动上画布 | Done |
 | AS9 | 多 MCP / 多 skills | 多 server 命名空间、项目/全局配置发现、Claude Code `.claude/skills`、Studio 设置与 Agent 传递 | Done |
 | AS10 | Studio 视觉简化与路径选择 | 暖白/墨黑/单一橄榄色主题；设置页所有路径支持本机文件/文件夹选择器，skills/MCP 为可增删列表 | Done |

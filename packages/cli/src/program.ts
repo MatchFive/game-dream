@@ -272,6 +272,10 @@ export function createProgram(): Command {
     .option('--candidates <count>', 'generate and select among N candidates', '1')
     .option('--workspace <dir>', 'read model settings from <dir>/.gamedream/studio')
     .option('--art-dir <dir>', 'art library root for list_art/import_art')
+    .option(
+      '--art-index <file>',
+      'art index JSON (default: <library>/.gamedream-index.json if present, else <out>/.gamedream/art-index.json)',
+    )
     .option('--mcp-config <files>', 'MCP config files, comma-separated')
     .option('--mcp-server <names>', 'MCP server names, comma-separated')
     .option('--resume', 'resume the saved session in --out')
@@ -304,6 +308,7 @@ export function createProgram(): Command {
           candidates: string;
           workspace?: string;
           artDir?: string;
+          artIndex?: string;
           mcpConfig?: string;
           mcpServer: string;
           resume?: boolean;
@@ -354,6 +359,7 @@ export function createProgram(): Command {
             expectedMarkers: selected?.expected_markers,
             workspaceDir: options.workspace,
             artDir: options.artDir,
+            artIndex: options.artIndex,
             mcpConfig: options.mcpConfig,
             mcpConfigs: options.mcpConfig
               ?.split(',')

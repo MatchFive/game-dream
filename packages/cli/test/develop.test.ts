@@ -581,6 +581,93 @@ describe('development case', () => {
     expect(found[0]).not.toContain('紫黑枯树');
   }, 30_000);
 
+  it('lists sprites from the library index instead of raw png names', async () => {
+    /**
+     * 场景：图是 Studio「入库」收进素材库的，索引在库根（共享索引），
+     * 项目里那份根本没有。以前 list_art 只 readdir 列 PNG，agent 看到的是
+     * "a1.png 240KB"——不知道里面是什么，只能不用素材。
+     */
+    const root = makeTempDir('gamedream list-art-index ');
+    const outDir = join(root, 'game');
+    const artDir = join(root, 'library');
+    mkdirSync(join(outDir, '.gamedream'), { recursive: true });
+    mkdirSync(artDir, { recursive: true });
+    writeFileSync(
+      join(artDir, '.gamedream-index.json'),
+      JSON.stringify({
+        source: artDir,
+        sheets: [
+          {
+            file: 'ingested/a1.png',
+            sprites: [
+              { x: 0, y: 0, w: 560, h: 560, kind: 'prop', label: '白色蓬松小狗', tags: ['小狗', '贴纸'] },
+            ],
+          },
+          {
+            file: 'ingested/a2.png',
+            sprites: [
+              { x: 4, y: 8, w: 200, h: 200, kind: 'decoration', label: '蓝色卡通小猫', tags: ['小猫'] },
+            ],
+          },
+        ],
+      }),
+      'utf8',
+    );
+
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'list-art-index-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        const steps = [
+          { name: 'todo_write', args: { items: [{ title: '看素材库', status: 'active' }] } },
+          { name: 'list_art', args: {} },
+          { name: 'find_art', args: { text: '小猫' } },
+          { name: 'write_file', args: { path: 'notes.txt', content: 'x' } },
+          { name: 'review_diff', args: {} },
+          { name: 'finish', args: { summary: 'ok', acceptance: [] } },
+        ];
+        const step = steps[Math.min(turn, steps.length - 1)]!;
+        turn += 1;
+        return {
+          content: '',
+          toolCalls: [{ id: `call_${turn}`, name: step.name, arguments: JSON.stringify(step.args) }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+
+    await developCommand({
+      prompt: '用素材库里的贴纸做个小场景',
+      outDir,
+      skillsDir: join('skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: {},
+      maxSteps: 6,
+      allowMissingEngine: true,
+      // 只给素材库目录：索引路径应由 CLI 自己在库根找到
+      artDir,
+    });
+
+    const events = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; tool?: string; content?: string });
+    const listed = events.find((event) => event.type === 'tool/result' && event.tool === 'list_art');
+    expect(listed?.content ?? '').toContain('白色蓬松小狗');
+    expect(listed?.content ?? '').toContain('2 sheets');
+    // 索引里有的东西要按精灵报，不是按文件报
+    expect(listed?.content ?? '').toContain('prop:');
+    const found = events.find((event) => event.type === 'tool/result' && event.tool === 'find_art');
+    // find_art 给绝对路径：下一步 import_art 直接拿去复制
+    expect(found?.content ?? '').toContain(join(artDir, 'ingested/a2.png'));
+    expect(found?.content ?? '').not.toContain('白色蓬松小狗');
+  }, 30_000);
+
   it('stops a development run when the token budget is exceeded', async () => {
     const developmentCase = loadDevelopmentCase(
       join(root, 'cases/development/survivor-demo.json'),

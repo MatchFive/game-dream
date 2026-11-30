@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useStudioState, useWorkflowsQuery } from '../api/hooks';
@@ -37,11 +38,17 @@ export function AssetsPage() {
   const [mode, setMode] = useState<Mode>('image');
   const [fps, setFps] = useState(8);
   const [loop, setLoop] = useState(true);
-  const [selectedNodeId, setSelectedNodeId] = useState<string>();
+  /**
+   * 画布选中集合。第一个当"主选中"给检查器用（浏览器里也只有一个详情面板），
+   * 全部集合用来做批量入库——一张张点入库太慢，而入库本来就是按批做的。
+   */
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedNodeId = selectedIds[0];
   const [duration, setDuration] = useState(30);
   const [workflowId, setWorkflowId] = useState('');
   const [generating, setGenerating] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
+  const navigate = useNavigate();
   const canvas = useRef<FlowCanvasHandle>(null);
   const saveTimer = useRef<number | undefined>(undefined);
 
@@ -90,6 +97,7 @@ export function AssetsPage() {
   const nodeHeight = useCallback(
     (node: CanvasNode) => {
       if (node.kind === 'brief') return 72;
+      if (node.kind === 'ingest') return 158;
       if (node.kind === 'group') return node.width / 2 + 24;
       if (node.height) return node.height;
       // 按图片真实比例算，连线才不会接在半空中；没有尺寸时退回 4:3
@@ -101,17 +109,53 @@ export function AssetsPage() {
     [assets],
   );
 
+  /**
+   * 落盘。默认 debounce 700ms——拖拽时每个 pointermove 都写一次等于每帧一个请求。
+   *
+   * `immediate` 给"跑完就没下文"的状态用（入库的开始/结果/失败）：这类改动之后
+   * 人往往立刻切页面，700ms 的定时器随页面一起被销毁，改动就丢了。
+   */
   const persist = useCallback(
-    (next: CanvasNode[]) => {
+    (next: CanvasNode[], immediate = false) => {
       window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => {
+      const write = () => {
         void api
           .saveCanvas({ nodes: next, inBuild: state.data?.canvas.inBuild ?? [] })
           .catch((error: Error) => toast.push(error.message, 'error'));
-      }, 700);
+      };
+      if (immediate) {
+        write();
+        return;
+      }
+      saveTimer.current = window.setTimeout(write, 700);
     },
     [state.data?.canvas.inBuild, toast],
   );
+
+  /**
+   * 上次入库没跑完（关页面/刷新）的节点要救回来。
+   *
+   * 入库是同步请求：页面一走，前端就再也收不到结果，节点会永远停在
+   * "切分、打标签中…"。服务端那边其实可能已经写完了，所以标成可重试——
+   * 重试走 skipped 分支，0.02 秒就能确认结果，不花钱。
+   */
+  const recoveredOnce = useRef(false);
+  useEffect(() => {
+    // 只做一次：跑着的入库节点也会是 running，晚一步执行就会把正在跑的判成中断
+    if (recoveredOnce.current || nodes.length === 0) return;
+    recoveredOnce.current = true;
+    const stale = nodes.filter(
+      (node) => node.kind === 'ingest' && (node.status === 'running' || node.status === 'queued'),
+    );
+    if (stale.length === 0) return;
+    const recovered = nodes.map((node) =>
+      stale.includes(node)
+        ? { ...node, status: 'error' as const, error: '上次入库被中断，点「重试」确认结果' }
+        : node,
+    );
+    setNodes(recovered);
+    persist(recovered, true);
+  }, [nodes, persist]);
 
   /**
    * 老节点补名字：命名是后加的，之前建出来的节点没有 title。
@@ -288,7 +332,7 @@ export function AssetsPage() {
     );
     setNodes(cleaned);
     persist(cleaned);
-    setSelectedNodeId((current) => (current === id ? undefined : current));
+    setSelectedIds((current) => current.filter((item) => item !== id));
   }
 
   /** 用节点自己的 prompt 重生成，新图以它为父节点落下 */
@@ -341,8 +385,118 @@ export function AssetsPage() {
     });
   }
 
-  /** 改名只动节点标题；素材文件名不动（改文件名会让索引和引用全失效） */
-  function renameNode(id: string, title: string) {
+  /**
+   * 入库：把画布上的图变成素材库里"切好、打过标签"的精灵。
+   *
+   * 为什么值得专门做：画布上的图在此之前除了人眼谁都看不见——素材库只认索引里的
+   * 图集，agent 的 list_art 只列原始目录。入库之后素材库能搜到、agent 能按标签查。
+   *
+   * 慢（一张 4–10 秒，要过一次视觉模型），所以先在画布上落一个 ingest 节点占位，
+   * 跑完再填结果：点完按钮盯着一动不动的画布等半分钟，会让人以为没点上。
+   */
+  async function runIngest(nodeId: string, assetIds: string[], force = false) {
+    const patch = (next: Partial<CanvasNode>) =>
+      setNodes((current) => current.map((node) => (node.id === nodeId ? { ...node, ...next } : node)));
+    patch({ status: 'running', error: undefined });
+    try {
+      const result = await api.ingest({ assetIds, force });
+      const sprites = result.ingested.reduce((sum, item) => sum + item.sprites, 0);
+      setNodes((current) => {
+        const next = current.map((node) =>
+          node.id === nodeId
+            ? {
+                ...node,
+                status: 'done' as const,
+                error: undefined,
+                ingest: {
+                  sprites,
+                  sheets: result.sheets,
+                  skipped: result.skipped ?? 0,
+                  indexFile: result.indexFile,
+                },
+              }
+            : node,
+        );
+        persist(next, true);
+        return next;
+      });
+      await queryClient.invalidateQueries({ queryKey: ['studio'] });
+      toast.push(
+        sprites > 0
+          ? `已入库 ${sprites} 个精灵${result.skipped ? `（${result.skipped} 张已在库中）` : ''}`
+          : `${assetIds.length} 张已在库中，跳过`,
+      );
+    } catch (error) {
+      setNodes((current) => {
+        const next = current.map((node) =>
+          node.id === nodeId ? { ...node, status: 'error' as const, error: (error as Error).message } : node,
+        );
+        persist(next, true);
+        return next;
+      });
+      toast.push((error as Error).message, 'error');
+    }
+  }
+
+  /** 建一个 ingest 节点，排在源节点下方居中，然后开跑 */
+  function ingestNodes(ids: string[]) {
+    const picked = ids
+      .map((id) => nodes.find((node) => node.id === id))
+      .filter((node): node is CanvasNode => Boolean(node?.assetId));
+    const assetIds = [...new Set(picked.map((node) => node.assetId as string))];
+    if (assetIds.length === 0) {
+      toast.push('选中的节点里没有可入库的图（音频不入库）', 'error');
+      return;
+    }
+    const rects = picked.map(nodeRect);
+    const left = Math.min(...rects.map((rect) => rect.x));
+    const right = Math.max(...rects.map((rect) => rect.x + rect.w));
+    const bottom = Math.max(...rects.map((rect) => rect.y + rect.h));
+    const width = 240;
+    const spot = findFreeSpot(
+      { x: Math.round((left + right - width) / 2), y: Math.round(bottom + 80), width, height: 158 },
+      nodes.map(nodeRect),
+    );
+    const node: CanvasNode = {
+      id: `ingest-${Date.now().toString(36)}`,
+      kind: 'ingest',
+      x: spot.x,
+      y: spot.y,
+      width,
+      sourceIds: picked.map((item) => item.id),
+      status: 'running',
+      createdAt: new Date().toISOString(),
+    };
+    const next = [...nodes, node];
+    setNodes(next);
+    persist(next, true);
+    window.setTimeout(() => canvas.current?.focusIfOutside([node.id]), 80);
+    void runIngest(node.id, assetIds);
+  }
+
+  /**
+   * 再跑一次入库节点。
+   *
+   * `force` 只有「重算」才给：中断过的节点不知道服务端写没写，先按跳过分支确认，
+   * 已经在库里就直接出结果（0.02 秒），不用为一次刷新再花一遍模型钱。
+   */
+  function rerunIngest(node: CanvasNode, force: boolean) {
+    const sourceIds = node.sourceIds ?? [];
+    const assetIds = [
+      ...new Set(
+        sourceIds
+          .map((id) => nodes.find((item) => item.id === id)?.assetId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    if (assetIds.length === 0) {
+      toast.push('找不到源素材，可能已被删除', 'error');
+      return;
+    }
+    void runIngest(node.id, assetIds, force);
+  }
+
+  /** 改名只动节点标题；素材文件名不动（改文件名会让索引和引用全失效） */  function renameNode(id: string, title: string) {
     const next = nodes.map((node) => (node.id === id ? { ...node, title } : node));
     setNodes(next);
     persist(next);
@@ -583,7 +737,7 @@ export function AssetsPage() {
     const next = [...nodes, ...frameNodes, animationNode];
     setNodes(next);
     persist(next);
-    setSelectedNodeId(animationNode.id);
+    setSelectedIds([animationNode.id]);
     toast.push(t('assets.animationCreated', { count: assetIds.length }));
   }
 
@@ -611,7 +765,7 @@ export function AssetsPage() {
         const next = [...nodes, atlasNode];
         setNodes(next);
         persist(next);
-        setSelectedNodeId(atlasNode.id);
+        setSelectedIds([atlasNode.id]);
       }
       toast.push(t('assets.atlasPacked'));
     } catch (error) {
@@ -746,9 +900,15 @@ export function AssetsPage() {
             nodes={nodes}
             assets={assets}
             selectedNodeId={selectedNodeId}
+            selectedIds={selectedIds}
             generating={generating}
+            // 选中集合由画布报上来（Shift 点选 / 框选都算）；这里只同步左栏的素材详情
+            onSelectionChange={(ids) => {
+              setSelectedIds(ids);
+              const first = nodes.find((node) => node.id === ids[0]);
+              setSelectedId(first?.assetId ?? first?.assetIds?.[0]);
+            }}
             onSelect={(node) => {
-              setSelectedNodeId(node?.id);
               setSelectedId(node?.assetId ?? node?.assetIds?.[0]);
             }}
             onMove={moveNode}
@@ -757,6 +917,10 @@ export function AssetsPage() {
             onRemoveBackground={removeNodeBackground}
             onResize={resizeNode}
             onVariants={variantNodes}
+            onIngest={ingestNodes}
+            onRetryIngest={(node) => rerunIngest(node, false)}
+            onReingest={(node) => rerunIngest(node, true)}
+            onOpenLibrary={() => navigate('/library')}
             onRename={renameNode}
           />
 

@@ -807,6 +807,13 @@ export class AgentManager {
       approvalTools.join(','),
     ];
     if (mcpConfigs.length > 0) args.push('--mcp-config', mcpConfigs.join(','));
+    /**
+     * 素材库：只把目录传下去就够了，索引路径由 CLI 自己找（库根那份共享索引优先）。
+     * 之前这里什么都不传，于是 Studio 里跑的 `list_art` 永远返回 "not configured"——
+     * 画布上几十张图，agent 一张也看不到。
+     */
+    const artDir = this.env.GAMEDREAM_ART_DIR;
+    if (artDir) args.push('--art-dir', artDir);
     if (maxTokens !== undefined) args.push('--max-tokens', String(maxTokens));
     if (maxPromptTokens !== undefined) args.push('--max-prompt-tokens', String(maxPromptTokens));
     if (maxCostUsd !== undefined) args.push('--max-cost', String(maxCostUsd));

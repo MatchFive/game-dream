@@ -22,6 +22,7 @@ const eventsFile = arg('events-file');
 const approvalDir = arg('approval-dir');
 const runId = arg('run-id');
 const outDir = arg('out');
+const artDir = arg('art-dir');
 const resume = process.argv.includes('--resume');
 const maxTokens = arg('max-tokens');
 const maxCost = arg('max-cost');
@@ -29,7 +30,7 @@ let seq = Number(arg('event-seq-start', '0')) || 0;
 const write = (event) => appendFileSync(eventsFile, JSON.stringify({ seq: ++seq, at: new Date().toISOString(), runId, ...event }) + '\\n', 'utf8');
 const separator = process.argv.indexOf('--');
 const prompt = separator >= 0 ? process.argv.slice(separator + 1).join(' ') : '';
-write({ type: 'run/start', prompt });
+write({ type: 'run/start', prompt, artDir });
 if (maxCost) {
   const limit = Number(maxCost);
   write({ type: 'run/budget', kind: 'cost', limit, used: limit + 0.01 });
@@ -626,6 +627,41 @@ it('resumes an interrupted run after a Studio restart', async () => {
   expect(data.batches[0]?.candidates[0]?.approvals.every((item) => item.status !== 'pending')).toBe(true);
   expect(data.batches[0]?.candidates[0]?.events.some((event) => event.type === 'run/end')).toBe(true);
   expect(data.batches[0]?.candidates[0]?.events.some((event) => event.type === 'approval/decision')).toBe(true);
+});
+
+it('tells the agent where the art library lives', async () => {
+  /**
+   * Studio 里跑的 agent 以前完全不传 --art-dir，于是 list_art 永远返回
+   * "not configured"：画布上几十张图，agent 一张都看不见，只能画占位方块。
+   */
+  const root = mkdtempSync(join(tmpdir(), 'gamedream-studio-agent-art-'));
+  const artDir = join(root, 'library');
+  mkdirSync(join(root, '.gamedream', 'studio'), { recursive: true });
+  mkdirSync(artDir, { recursive: true });
+  writeFileSync(
+    join(root, '.gamedream', 'studio', 'settings.json'),
+    JSON.stringify({ art: { library: artDir } }),
+    'utf8',
+  );
+  const cliEntry = fakeAgent(root);
+  studio = await startStudioServer({ projectDir: root, workspaceDir: root, port: 0, cliEntry });
+  const started = await fetch(`${studio.url}/api/agent/start`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt: 'art fixture', candidates: 1 }),
+  });
+  expect(started.status).toBe(202);
+
+  let runStart: { artDir?: string } | undefined;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const data = await getAgent(studio.url);
+    runStart = data.batches[0]?.candidates[0]?.events.find(
+      (event) => event.type === 'run/start',
+    ) as { artDir?: string } | undefined;
+    if (runStart) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect(runStart?.artDir).toBe(artDir);
 });
 
 it('passes option-like prompts after --', async () => {

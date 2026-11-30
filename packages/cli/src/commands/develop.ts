@@ -463,6 +463,43 @@ function listFiles(root: string, prefix = ''): string[] {
   return files.sort();
 }
 
+interface ArtIndexSheet {
+  file?: string;
+  width?: number;
+  height?: number;
+  sprites?: Array<Record<string, unknown>>;
+}
+
+interface ArtIndexFile {
+  source?: string;
+  sheets?: ArtIndexSheet[];
+}
+
+/**
+ * 素材索引在哪：显式 `--art-index` > 素材库共享索引 > 项目里那份。
+ *
+ * 共享索引（`<素材库>/.gamedream-index.json`）是 Studio 的「入库」写的那份，
+ * 画布上生成的图只在那儿——只认项目里那份，agent 永远看不到它们。
+ */
+function resolveArtIndexFile(context: { outDir: string; artDir?: string; artIndex?: string }): string {
+  if (context.artIndex) return context.artIndex;
+  if (context.artDir) {
+    const shared = join(context.artDir, '.gamedream-index.json');
+    if (existsSync(shared)) return shared;
+  }
+  return join(context.outDir, '.gamedream', 'art-index.json');
+}
+
+/** 读索引；文件不在或不是合法 JSON 都返回 undefined，由调用方决定退路 */
+function readArtIndexFile(file: string): ArtIndexFile | undefined {
+  if (!existsSync(file)) return undefined;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as ArtIndexFile;
+  } catch {
+    return undefined;
+  }
+}
+
 export const TOOLS: Tool[] = [
   {
     name: 'scaffold',
@@ -602,10 +639,59 @@ export const TOOLS: Tool[] = [
   {
     name: 'list_art',
     description:
-      'List image files in the configured art library (or one subfolder). Returns absolute paths with byte size. '
-      + 'Pair with understand_image (mcp) when you need to see what a sheet contains, and with the art index JSON '
-      + 'for sprite rects and labels.',
+      'List what is in the art library. With an art index present it lists sheets and their sprites '
+      + '(kind + label + tags) — that is what you should pick from. Without an index it falls back to files on disk. '
+      + 'Use find_art to search by meaning instead of reading the whole index JSON.',
     async run(args, context) {
+      const indexFile = resolveArtIndexFile(context);
+      const index = readArtIndexFile(indexFile);
+
+      /**
+       * 有索引就读索引。
+       *
+       * 以前这里只 `readdir` 列 PNG：agent 看到的是 "a.png 240KB"，既不知道里面
+       * 是什么，也不知道能不能切成精灵——于是它干脆不去挑素材，全都画占位方块。
+       * 索引里有 label/kind/rect，才是"能不能用、用哪个"的依据。
+       */
+      if (index) {
+        const dir = args.dir ? String(args.dir).toLowerCase() : '';
+        const limit = Math.min(200, Math.max(1, Number(args.limit ?? 60) || 60));
+        const rows: string[] = [];
+        let sheets = 0;
+        let sprites = 0;
+        for (const sheet of index.sheets ?? []) {
+          const file = String(sheet.file ?? '');
+          if (dir && !file.toLowerCase().includes(dir)) continue;
+          const list = sheet.sprites ?? [];
+          sheets += 1;
+          sprites += list.length;
+          if (rows.length >= limit) continue;
+          const labels = list.slice(0, 6).map((sprite) => {
+            const kind = String(sprite.kind ?? '?');
+            const label = String(sprite.label ?? '');
+            const tags = Array.isArray(sprite.tags) ? sprite.tags.slice(0, 3).join(',') : '';
+            return `${kind}:${label}${tags ? `[${tags}]` : ''}`;
+          });
+          rows.push(`${file}  ${list.length} sprites | ${labels.join(' · ') || '(unlabeled)'}`);
+        }
+        if (sheets === 0) {
+          return {
+            ok: true,
+            output: `no sheets in ${indexFile}${dir ? ` matching "${dir}"` : ''}`,
+          };
+        }
+        return {
+          ok: true,
+          output:
+            `art index: ${indexFile}\n`
+            + `source: ${index.source ?? '(unknown)'}\n`
+            + `${sheets} sheets, ${sprites} sprites${rows.length < sheets ? ` (first ${rows.length} shown)` : ''}\n`
+            + `${rows.join('\n')}\n\n`
+            + 'Pick by meaning with find_art {"kind":"prop","text":"屋檐"} — it returns the sprite rect '
+            + 'inside its sheet, which is what an AtlasTexture region needs.',
+        };
+      }
+
       if (!context.artDir) {
         // 同上：这个能力这次没开，不代表模型做错了。返回 ok:false 会让它反复试。
         return {
@@ -653,19 +739,20 @@ export const TOOLS: Tool[] = [
       + 'Returns sheet name + sprite rect + label for each match. Use this instead of reading the whole index JSON '
       + '(it is hundreds of KB and read_file truncates it).',
     async run(args, context) {
-      const indexFile = context.artIndex ?? join(context.outDir, '.gamedream', 'art-index.json');
+      const indexFile = resolveArtIndexFile(context);
       if (!existsSync(indexFile)) {
         return {
           ok: false,
           output: `no art index at ${indexFile}; run: dream scene assets index --source <library> --out ${indexFile}`,
         };
       }
-      let parsed: { sheets?: Array<{ file?: string; sprites?: Array<Record<string, unknown>> }> };
+      let parsed: ArtIndexFile;
       try {
-        parsed = JSON.parse(readFileSync(indexFile, 'utf8')) as typeof parsed;
+        parsed = JSON.parse(readFileSync(indexFile, 'utf8')) as ArtIndexFile;
       } catch (error) {
         return { ok: false, output: `index is not valid JSON: ${(error as Error).message}` };
       }
+      const source = String(parsed.source ?? context.artDir ?? '');
       const kind = String(args.kind ?? '').toLowerCase();
       const text = String(args.text ?? '').toLowerCase();
       const limit = Math.min(60, Math.max(1, Number(args.limit ?? 12) || 12));
@@ -680,8 +767,12 @@ export const TOOLS: Tool[] = [
             const haystack = `${label} ${tags.join(' ')} ${entryKind}`.toLowerCase();
             if (!haystack.includes(text)) continue;
           }
+          // 给绝对路径：下一步多半是 import_art 把这张图复制进工程，
+          // 只给相对文件名它会自己拼错目录再重试一轮。
+          const sheetName = String(sheet.file ?? '');
+          const absolute = source ? join(source, sheetName) : sheetName;
           hits.push(
-            `${sheet.file} rect=${sprite.x},${sprite.y},${sprite.w},${sprite.h} | ${entryKind} | ${label}`
+            `${absolute} rect=${sprite.x},${sprite.y},${sprite.w},${sprite.h} | ${entryKind} | ${label}`
             + (tags.length ? ` [${tags.slice(0, 4).join(',')}]` : ''),
           );
           if (hits.length >= limit) break;

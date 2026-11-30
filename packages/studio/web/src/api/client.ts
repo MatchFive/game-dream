@@ -211,6 +211,18 @@ export const api = {
   useAsset: (id: string, inBuild: boolean) =>
     post<unknown>(`/api/assets/${id}/use`, { inBuild }),
   upload: (name: string, data: string) => post<unknown>('/api/upload', { name, data }),
+  /**
+   * 把画布素材收进素材库（复制 → 切分 → 打标签 → 合并索引）。
+   *
+   * 同步接口：一张 4–10 秒（打标签要走一次视觉模型），前端按张显示进度。
+   */
+  ingest: (body: { assetIds: string[]; force?: boolean }) =>
+    post<{
+      ingested: Array<{ assetId: string; file: string; sprites: number; title?: string }>;
+      indexFile: string;
+      sheets: number;
+      skipped?: number;
+    }>('/api/library/ingest', body),
   saveCanvas: (canvas: { nodes: unknown[]; inBuild: string[] }) =>
     request<unknown>('/api/canvas', { method: 'PUT', body: JSON.stringify(canvas) }),
 

@@ -38,7 +38,7 @@ import type { CanvasNode, StudioAsset } from '../api/types';
  * 拖拽结束时才把新坐标回写（每个 pointermove 都落盘等于每帧一次请求）。
  */
 
-type AssetNodeData = { node: CanvasNode; asset?: StudioAsset };
+type AssetNodeData = { node: CanvasNode; asset?: StudioAsset; sources?: StudioAsset[] };
 
 /**
  * 节点里要用的动作，通过 context 下发。
@@ -59,6 +59,11 @@ interface CanvasApi {
   remove: (node: CanvasNode) => void;
   resize: (node: CanvasNode, width: number) => void;
   variants: (node: CanvasNode) => void;
+  ingest: (node: CanvasNode) => void;
+  retryIngest: (node: CanvasNode) => void;
+  reingest: (node: CanvasNode) => void;
+  ingestSelection: (ids: string[]) => void;
+  openLibrary: () => void;
   rename: (node: CanvasNode, title: string) => void;
   renamingId?: string;
   renameText: string;
@@ -118,6 +123,16 @@ function AssetNode({ data, selected }: NodeProps) {
               onClick={() => api?.removeBackground(node)}
             >
               去背景
+            </button>
+          )}
+          {node.assetId && asset && asset.kind !== 'audio' && (
+            <button
+              type="button"
+              title="切分、打标签后收进素材库，agent 就能用（可多选）"
+              aria-label="入库"
+              onClick={() => api?.ingest(node)}
+            >
+              入库
             </button>
           )}
           <button type="button" title="删除" aria-label="删除" onClick={() => api?.remove(node)}>
@@ -202,7 +217,84 @@ function AssetNode({ data, selected }: NodeProps) {
   );
 }
 
-const nodeTypes = { asset: AssetNode };
+/**
+ * 入库节点。
+ *
+ * 画布上的图本来只有人眼可见：素材库只认索引里的图集，agent 的 `list_art` 只列
+ * 原始目录。这个节点就是"把这几张图变成库里能被搜到、被 agent 读到的精灵"的那一步，
+ * 顺便在画布上留下"这些图被收过"的痕迹（连线指向源节点）。
+ */
+function IngestNode({ data, selected }: NodeProps) {
+  const { node, sources = [] } = data as unknown as AssetNodeData;
+  const api = useContext(CanvasApiContext);
+  const running = node.status === 'running' || node.status === 'queued';
+  const sprites = node.ingest?.sprites ?? 0;
+  const skipped = node.ingest?.skipped ?? 0;
+
+  return (
+    <div className={`rf-node rf-ingest is-${node.status ?? 'queued'}`}>
+      <NodeToolbar isVisible={selected && !running} position={Position.Top} offset={8}>
+        <div className="rf-toolbar">
+          {node.status !== 'error' && (
+            <button type="button" onClick={() => api?.openLibrary()}>
+              在素材库打开
+            </button>
+          )}
+          {node.status === 'error' ? (
+            <button
+              type="button"
+              title="再跑一次；已经在库里的会直接跳过"
+              disabled={api?.generating || running}
+              onClick={() => api?.retryIngest(node)}
+            >
+              重试
+            </button>
+          ) : (
+            <button
+              type="button"
+              title="重新切分、打标签（标签会变，且要再花钱；非必要不用）"
+              disabled={api?.generating || running}
+              onClick={() => api?.reingest(node)}
+            >
+              重算
+            </button>
+          )}
+          <button type="button" onClick={() => api?.remove(node)}>
+            删除
+          </button>
+        </div>
+      </NodeToolbar>
+
+      <div className="rf-ingest-head">
+        <span>入库</span>
+        <span className="rf-ingest-count">{sources.length} 张</span>
+      </div>
+      <div className="rf-ingest-thumbs">
+        {sources.slice(0, 6).map((item) => (
+          <img key={item.id} src={item.url} alt="" draggable={false} />
+        ))}
+      </div>
+      <div className="rf-ingest-state">
+        {node.status === 'error' ? (
+          <span className="rf-ingest-failed">{node.error ?? '入库失败'}</span>
+        ) : running ? (
+          <>
+            <span className="rf-ingest-dot" /> 切分、打标签中…
+          </>
+        ) : sprites === 0 && skipped > 0 ? (
+          <>已在库中 · 跳过 {skipped} 张</>
+        ) : (
+          <>
+            <strong>{sprites}</strong> 个精灵已入库
+            {skipped > 0 && ` · 另有 ${skipped} 张已在库中`}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const nodeTypes = { asset: AssetNode, ingest: IngestNode };
 
 /**
  * 画布对外暴露的视口操作。
@@ -223,28 +315,41 @@ function FlowCanvasInner({
   nodes,
   assets,
   selectedNodeId,
+  selectedIds,
   generating,
   onSelect,
+  onSelectionChange,
   onMove,
   onDelete,
   onEdit,
   onRemoveBackground,
   onResize,
   onVariants,
+  onIngest,
+  onRetryIngest,
+  onReingest,
+  onOpenLibrary,
   onRename,
   handleRef,
 }: {
   nodes: CanvasNode[];
   assets: StudioAsset[];
   selectedNodeId?: string;
+  /** 多选：Shift 点选 / 框选。批量入库靠它 */
+  selectedIds: string[];
   generating: boolean;
   onSelect: (node?: CanvasNode) => void;
+  onSelectionChange: (ids: string[]) => void;
   onMove: (id: string, x: number, y: number) => void;
   onDelete: (id: string) => void;
   onEdit: (node: CanvasNode, prompt: string) => void;
   onRemoveBackground: (node: CanvasNode) => void;
   onResize: (id: string, width: number) => void;
   onVariants: (node: CanvasNode) => void;
+  onIngest: (ids: string[]) => void;
+  onRetryIngest: (node: CanvasNode) => void;
+  onReingest: (node: CanvasNode) => void;
+  onOpenLibrary: () => void;
   onRename: (id: string, title: string) => void;
   handleRef: Ref<FlowCanvasHandle>;
 }) {
@@ -254,19 +359,32 @@ function FlowCanvasInner({
   /** 拖拽中不要用外部数据覆盖位置，否则节点会被拉回原位 */
   const dragging = useRef(false);
 
-  const flowEdges = useMemo<Edge[]>(
-    () =>
-      nodes
-        .filter((node) => node.parentId)
-        .map((node) => ({
+  const flowEdges = useMemo<Edge[]>(() => {
+    const edges: Edge[] = [];
+    const stroke = 'var(--line-strong)';
+    for (const node of nodes) {
+      if (node.parentId) {
+        edges.push({
           id: `edge-${node.parentId}-${node.id}`,
-          source: node.parentId as string,
+          source: node.parentId,
           target: node.id,
           type: 'smoothstep',
-          style: { strokeDasharray: '5 5', stroke: 'var(--line-strong)', strokeWidth: 1.5 },
-        })),
-    [nodes],
-  );
+          style: { strokeDasharray: '5 5', stroke, strokeWidth: 1.5 },
+        });
+      }
+      // 入库节点是多对一：每个被收的源节点都连一条，才看得出"收了哪几张"
+      for (const sourceId of node.sourceIds ?? []) {
+        edges.push({
+          id: `edge-${sourceId}-${node.id}`,
+          source: sourceId,
+          target: node.id,
+          type: 'smoothstep',
+          style: { strokeDasharray: '2 4', stroke, strokeWidth: 1.2 },
+        });
+      }
+    }
+    return edges;
+  }, [nodes]);
 
   // 什么时候重建：节点增减、尺寸/prompt 变化，以及**外部改过的坐标**
   // （按代际整理画布就是只改 x/y）。必须带上位置，否则整理了画布但画面不动。
@@ -276,29 +394,49 @@ function FlowCanvasInner({
       nodes
         .map(
           (node) =>
-            `${node.id}:${node.width}:${node.x},${node.y}:${node.title ?? ''}:${node.prompt ? node.prompt.length : 0}:${node.assetId ?? ''}`,
+            `${node.id}:${node.kind}:${node.width}:${node.x},${node.y}:${node.title ?? ''}:${node.prompt ? node.prompt.length : 0}:${node.assetId ?? ''}:${node.status ?? ''}:${node.ingest?.sprites ?? ''}`,
         )
         .join('|'),
     [nodes],
   );
 
+  // 选中集合不进 shape：选中变化不该重建节点（重建会把拖到一半的位置拉回去）。
+  // 但重建发生时要用到最新的一份，所以走 ref。
+  const selectedRef = useRef(selectedIds);
+  selectedRef.current = selectedIds;
+
   useEffect(() => {
     if (dragging.current) return;
     setFlowNodes(
-      nodes.map((node) => ({
-        id: node.id,
-        type: 'asset',
-        position: { x: node.x, y: node.y },
-        data: { node, asset: assets.find((item) => item.id === node.assetId) },
-        style: { width: node.width },
-        selected: node.id === selectedNodeId,
-      })),
+      nodes.map((node) => {
+        const sources = (node.sourceIds ?? [])
+          .map((id) => nodes.find((item) => item.id === id)?.assetId)
+          .map((assetId) => assets.find((item) => item.id === assetId))
+          .filter((item): item is StudioAsset => Boolean(item));
+        return {
+          id: node.id,
+          type: node.kind === 'ingest' ? 'ingest' : 'asset',
+          position: { x: node.x, y: node.y },
+          data: { node, asset: assets.find((item) => item.id === node.assetId), sources },
+          style: { width: node.width },
+          selected: selectedRef.current.includes(node.id),
+        };
+      }),
     );
-    // shape 已经覆盖了“哪些节点、多大、什么 prompt”，assets 变化要重挂图片
+    // shape 已经覆盖了“哪些节点、多大、什么 prompt、什么状态”，assets 变化要重挂图片
   }, [shape, assets, setFlowNodes]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [editingId, setEditingId] = useState<string>();
-  const [editText, setEditText] = useState('');
+  /** 选中里哪些真能入库：要有图、且不是音频（音频进不了 art-index） */
+  const ingestable = useMemo(
+    () =>
+      nodes
+        .filter((node) => selectedIds.includes(node.id) && node.assetId && node.kind !== 'ingest')
+        .filter((node) => assets.find((item) => item.id === node.assetId)?.kind !== 'audio')
+        .map((node) => node.id),
+    [nodes, selectedIds, assets],
+  );
+
+  const [editingId, setEditingId] = useState<string>();  const [editText, setEditText] = useState('');
   const [renamingId, setRenamingId] = useState<string>();
   const [renameText, setRenameText] = useState('');
 
@@ -328,6 +466,11 @@ function FlowCanvasInner({
       },
       resize: (node, width) => onResize(node.id, width),
       variants: (node) => onVariants(node),
+      ingest: (node) => onIngest([node.id]),
+      retryIngest: (node) => onRetryIngest(node),
+      reingest: (node) => onReingest(node),
+      ingestSelection: (ids) => onIngest(ids),
+      openLibrary: () => onOpenLibrary(),
       renamingId,
       renameText,
       setRenameText,
@@ -354,6 +497,10 @@ function FlowCanvasInner({
       onDelete,
       onResize,
       onVariants,
+      onIngest,
+      onRetryIngest,
+      onReingest,
+      onOpenLibrary,
       renamingId,
       renameText,
       onRename,
@@ -412,6 +559,15 @@ function FlowCanvasInner({
           edges={flowEdges}
           nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
+          // React Flow 自己维护选中集合：Shift 点选、框选都走这里。
+          // 页面只拿一份 id 列表，用来显示批量工具条和决定入库范围。
+          onSelectionChange={(params) => {
+            const ids = params.nodes.map((node) => node.id);
+            // 只在真的变了才回调，否则父组件每次渲染都会 setState 一次
+            if (ids.length !== selectedRef.current.length || ids.some((id) => !selectedRef.current.includes(id))) {
+              onSelectionChange(ids);
+            }
+          }}
           onNodeDragStart={() => {
             dragging.current = true;
           }}
@@ -462,6 +618,27 @@ function FlowCanvasInner({
             />
           )}
         </ReactFlow>
+        {/*
+          多选工具条：单张入库在节点自己的操作条上，多选时才有意义。
+          只统计能入库的（有 assetId 且不是音频）——音频进不了索引，别让人点了才报错。
+        */}
+        {selectedIds.length > 1 && (
+          <div className="rf-bulk" role="toolbar" aria-label="批量操作">
+            <span className="rf-bulk-count">已选 {selectedIds.length} 个节点</span>
+            <button
+              className="button primary"
+              type="button"
+              disabled={generating || ingestable.length === 0}
+              title="切分、打标签后收进素材库（audio 不入库）"
+              onClick={() => onIngest(ingestable)}
+            >
+              入库 {ingestable.length > 0 ? ingestable.length : ''}
+            </button>
+            <button className="button secondary" type="button" onClick={() => onSelectionChange([])}>
+              取消选择
+            </button>
+          </div>
+        )}
       </CanvasApiContext.Provider>
     </div>
   );

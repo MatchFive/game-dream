@@ -255,6 +255,8 @@ export function studioEnv(settings: StudioSettings): NodeJS.ProcessEnv {
     GAMEDREAM_PROJECTS_ROOT: settings.projects.root,
     GAMEDREAM_SKILLS_DIRS: settings.agent.skillsDirs.join(','),
     GAMEDREAM_MCP_CONFIGS: settings.agent.mcpConfigs.join(','),
+    // agent 要能"看见"素材库：list_art/find_art 靠这两个目录参数
+    GAMEDREAM_ART_DIR: settings.art.library,
     GODOT_BIN: settings.engines.godotBin || process.env.GODOT_BIN,
     UNITY_BIN: settings.engines.unityBin || process.env.UNITY_BIN,
   };

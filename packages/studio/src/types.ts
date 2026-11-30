@@ -18,7 +18,7 @@ export interface StudioAsset {
   height?: number;
 }
 
-export type CanvasNodeKind = 'brief' | 'asset' | 'group' | 'build' | 'animation';
+export type CanvasNodeKind = 'brief' | 'asset' | 'group' | 'build' | 'animation' | 'ingest';
 
 export interface CanvasNode {
   id: string;
@@ -44,6 +44,15 @@ export interface CanvasNode {
   status?: 'queued' | 'running' | 'done' | 'error';
   error?: string;
   createdAt?: string;
+  /**
+   * 入库节点专用：这些节点被收进了素材库。
+   *
+   * 是多对一，所以不能用 parentId（那是单条血缘）。入库不改动源节点——
+   * 它只记"我收过这几张"，删掉这个节点不会牵连原图。
+   */
+  sourceIds?: string[];
+  /** 入库结果，节点上的"7 个精灵已入库"就靠它 */
+  ingest?: { sprites: number; sheets: number; skipped?: number; indexFile?: string };
 }
 
 export interface CanvasState {

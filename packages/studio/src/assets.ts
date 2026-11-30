@@ -148,13 +148,15 @@ function isCanvasNode(value: unknown): value is CanvasNode {
   const node = value as Partial<CanvasNode>;
   return (
     typeof node.id === 'string' &&
-    ['brief', 'asset', 'group', 'build', 'animation'].includes(String(node.kind)) &&
+    ['brief', 'asset', 'group', 'build', 'animation', 'ingest'].includes(String(node.kind)) &&
     Number.isFinite(node.x) &&
     Number.isFinite(node.y) &&
     Number.isFinite(node.width) &&
     (node.assetId === undefined || typeof node.assetId === 'string') &&
     (node.assetIds === undefined ||
-      (Array.isArray(node.assetIds) && node.assetIds.every((id) => typeof id === 'string')))
+      (Array.isArray(node.assetIds) && node.assetIds.every((id) => typeof id === 'string'))) &&
+    (node.sourceIds === undefined ||
+      (Array.isArray(node.sourceIds) && node.sourceIds.every((id) => typeof id === 'string')))
   );
 }
 

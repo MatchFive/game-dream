@@ -547,8 +547,48 @@
   background: color-mix(in srgb, var(--danger, #a4442f) 8%, transparent);
   color: var(--danger, #a4442f); font: 10px/1.4 var(--sans); text-align: center;
 }
-/* 选中节点浮出的操作条（NodeToolbar 自带定位，这里只管外观） */
-.rf-toolbar { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel); box-shadow: var(--shadow-1); }
+/**
+ * 入库节点：不是一张图，是"这几张图被收进库了"的凭证。
+ * 虚线=还在跑，实线=完成，红框=失败。
+ */
+.rf-ingest {
+  gap: 6px; padding: 8px; border: 1px dashed var(--line-strong); border-radius: 8px;
+  background: var(--panel);
+}
+.rf-ingest.is-done { border-style: solid; }
+.rf-ingest.is-error { border-color: var(--danger, #a4442f); }
+.rf-ingest-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font: 10px var(--mono); letter-spacing: 0.08em; color: var(--muted);
+}
+.rf-ingest-count { color: var(--text); letter-spacing: 0; }
+.rf-ingest-thumbs { display: flex; flex-wrap: wrap; gap: 4px; }
+.rf-ingest-thumbs img {
+  width: 44px; height: 44px; object-fit: contain; border-radius: 4px;
+  border: 1px solid var(--line); background-color: var(--panel-3);
+  background-image: none;
+}
+.rf-ingest-state {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+  font: 10px/1.4 var(--sans); color: var(--muted);
+}
+.rf-ingest-state strong { font: 13px/1 var(--sans); color: var(--text); }
+.rf-ingest-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong);
+  animation: rf-pending-pulse 1.2s ease-in-out infinite;
+}
+.rf-ingest-failed { color: var(--danger, #a4442f); }
+
+/* 多选工具条：单张入库在节点操作条上，这里只处理"一次收一批" */
+.rf-bulk {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  z-index: 6; display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--panel); box-shadow: var(--shadow-1);
+}
+.rf-bulk-count { font: 10px/1.2 var(--sans); color: var(--muted); }
+
+/* 选中节点浮出的操作条（NodeToolbar 自带定位，这里只管外观） */.rf-toolbar { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel); box-shadow: var(--shadow-1); }
 .rf-toolbar button {
   padding: 3px 8px; border: 1px solid var(--line); border-radius: 5px;
   background: var(--panel-2); color: var(--text); font: 10px/1.2 var(--sans); cursor: pointer;

@@ -208,7 +208,7 @@ POST /api/library/ingest
 | 素材库目录未配置 | 400 + 明确提示，不写盘 |
 | 视觉模型未配置 | 400 + 明确提示，不写盘 |
 | 入库后打开素材库页 | 新精灵出现在列表里，缩略图能显示 |
-| 入库后 agent 跑一次 | `list_art` 能看到它（阶段 2 完成后） |
+| 入库后 agent 跑一次 | `list_art` 能看到它（已做，见 §12.4） |
 
 ## 11. 分期
 
@@ -220,3 +220,56 @@ POST /api/library/ingest
 
 阶段 1 就能验证"标签准不准"这个最不确定的部分——**先确认标签质量，再投入画布交互**，
 否则做完了发现标签不能用，白做。
+
+## 12. 落地记录（阶段 2/3 已完成）
+
+### 12.1 多选是这次真正的门槛
+
+画布原来只有 `selectedNodeId`（单选），而 React Flow 自己维护选中集合。做法是**不自己造多选**：
+`onSelectionChange` 报 `ids`，页面存 `selectedIds`，第一个当"主选中"给检查器。
+两个坑：
+
+1. **选中集合不能进 `shape`**。节点重建会覆盖拖拽中的坐标，选中变化若触发重建，
+   节点会弹回原处；改用 `selectRef` 在重建时读最新值。
+2. **`onNodeClick` 不能写选中集合**。Shift 点第二个节点时它会先 toggle 再触发 click，
+   写一次单选就把多选冲掉了。选中只认 `onSelectionChange`，click 只同步左栏素材详情。
+
+批量工具条（`.rf-bulk`）浮在画布顶部居中，只在 `selectedIds.length > 1` 出现；
+单张走节点自己的操作条。工具条里的数量只算**能入库的**（有 `assetId`、非音频），
+点了才报错是最差的一种"可用性"。
+
+### 12.2 入库节点（`kind: 'ingest'`）
+
+`CanvasNode` 加 `sourceIds: string[]`（多对一，所以不能复用单条血缘的 `parentId`）
+和 `ingest: { sprites, sheets, skipped, indexFile }`。边由 `sourceIds` 逐条画（点线，区别于血缘虚线）。
+
+状态：`running` 虚线 + 呼吸点；`done` 实线 + `N 个精灵已入库`；`error` 红框 + 原因 + 「重试」。
+
+### 12.3 三个实测出来的问题
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| 入库到一半刷新页面，节点永远停在"切分、打标签中…" | 接口是同步的，页面一走前端就收不到结果 | 载入时把 `running/queued` 的入库节点标成 `error: 上次入库被中断`（只做一次，用 ref 挡住，否则正在跑的那个会被误判） |
+| 「重试」把已经入过库的图又算了一遍（花钱、标签还变了） | 重试直接传了 `force: true` | `重试` 走跳过分支（0.02 秒确认），`重算` 才 `force`。中断过的节点不知道自己写没写，必须先按跳过问一次 |
+| 关页面前 0.7 秒内的结果丢了 | `persist` 是 700ms debounce，定时器随页面销毁 | `persist(next, immediate)`：入库的开始/结果/失败立即落盘，拖拽仍然 debounce |
+
+### 12.4 agent 侧（阶段 3）
+
+- `list_art`：有索引就列「图集 + 每张的前 6 个 `kind:label[tags]`」，没索引才退回列 PNG。
+  这是"能不能用素材"和"目录里有什么文件"的区别。
+- `find_art`：命中返回**绝对路径**（`<index.source>/<sheet.file>`）+ `rect` + `label`，
+  下一步 `import_art` 直接拿去复制，不用自己拼路径。
+- 索引解析：`--art-index` > `<artDir>/.gamedream-index.json`（共享索引）> `<out>/.gamedream/art-index.json`。
+- **最大的坑不在工具，在调用方**：Studio 起 `develop` 时一个 art 参数都没传，
+  所以 `list_art` 在 Studio 里永远返回 "not configured"。现在
+  `settings.art.library → studioEnv(GAMEDREAM_ART_DIR) → spawn(--art-dir)`。
+
+### 12.5 验收结果
+
+| 场景 | 结果 |
+| --- | --- |
+| 画布 Shift 选 2 个节点 | 出现「已选 2 个节点 / 入库 2 / 取消选择」 |
+| 点入库（两张已在库） | 节点 0.02 秒落到 `已在库中 · 跳过 2 张`，`canvas.json` 里 `status:"done", skipped:2` |
+| 入库中关掉页面再打开 | 节点显示「上次入库被中断，点「重试」确认结果」 |
+| 点重试 | 走跳过分支，直接出结果，不重算 |
+| 单测 | 615 通过（新增 2 条：索引优先的 `list_art`、Studio 传递 `--art-dir`） |
