@@ -1971,7 +1971,9 @@ async function handleApi(
       const prompt = typeof body.prompt === 'string' ? body.prompt : undefined;
       const requestedKit = typeof body.kitId === 'string' ? body.kitId : undefined;
       const kitId = requestedKit && requestedKit !== 'auto' ? requestedKit : autoKitId(prompt);
-      const preset = body.preset === 'twin' ? 'twin' : body.preset === 'center' ? 'center' : undefined;
+      const preset = body.preset === 'twin' || body.preset === 'ring' || body.preset === 'center'
+        ? body.preset as 'center' | 'twin' | 'ring'
+        : undefined;
       const outcome = await buildScene(root, {
         spec: body.spec,
         prompt,

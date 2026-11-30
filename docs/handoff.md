@@ -34,7 +34,8 @@ dream scene build --spec spec.json --project F:/your-game --id sect-yard --repla
   **换 kit 只换画风，换不掉布局语法**——想让"演武场"不是一条街，必须是 `kind=arena`。
 - `preset` 只对 arena 生效，决定骨架形状：
   `center`（默认）中心一块台 + 四条甬道 + 四门；
-  `twin` 南北两座台对峙 + 一条中央甬道 + 东西两侧排建筑。
+  `twin` 南北两座台对峙 + 一条中央甬道 + 东西两侧排建筑；
+  `ring` 中心台外再套一圈环形甬道（跑圈/风筝打法），放射甬道横穿环、内外相通。
   换 seed 只是换同一个骨架的抖动，`preset` 换的是骨架本身——地编要的是后者。
 
 ### 1.2 接真美术

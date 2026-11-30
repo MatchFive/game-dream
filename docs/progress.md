@@ -217,7 +217,7 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 | 能力 | 位置 | 状态 |
 | --- | --- | --- |
 | 两种布局语法 | `kind`：聚落（village/town/city/camp）/ 空地（arena） | Done |
-| 演武场两种骨架 | `preset`：center / twin | Done（页面可选） |
+| 演武场三种骨架 | `preset`：center / twin / ring | Done（页面可选） |
 | 三套 kit | village-euro / village-cn / sect-arena | Done |
 | 真美术接入 | `scene assets terrain / index / apply / props` | Done（单图集验证，215 张未跑完） |
 | 素材体检 | `scene assets verify` | Done |
@@ -239,6 +239,7 @@ instances-match 实例和布局对不上（偏移/少栋）  walls-gated     有
 ```
 sect-arena-art  70×60  35 栋  Handoff 10/10  Godot SCENE_OK=1  nav 35/35
 sect-twin       70×60  18 栋  Handoff 10/10  Godot SCENE_OK=1  nav 18/18
+sect-ring       76×64  39 栋  Handoff 10/10  Godot SCENE_OK=1  nav 39/39
 riverside-town 108×76  56 栋  Handoff 10/10  Godot SCENE_OK=1  nav 56/56
 ```
 

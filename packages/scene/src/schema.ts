@@ -24,12 +24,13 @@ export const sceneSpecSchema = z.object({
   /**
    * 演武场的布局原型。只对 `kind=arena` 生效：
    * - center：中心一块台，四条甬道通到台前（默认）
-   * - twin：南北两座台对峙，一条主甬道贯穿，只开南北两门
+   * - twin：南北两座台对峙，一条主甬道贯穿，东西两侧排建筑
+   * - ring：中心台外面套一圈环形甬道，跑圈/风筝打法的场地
    *
    * 为什么要它：光靠 seed 只能换"摆法"，换不了"结构"。地编要的是几种**好用的骨架**，
    * 而不是同一个骨架的一百种抖动。
    */
-  preset: z.enum(['center', 'twin']).default('center'),
+  preset: z.enum(['center', 'twin', 'ring']).default('center'),
   kitId: z.string().min(1),
   seed: z.number().int().nonnegative(),
   tileSize: z.number().int().min(8).max(128).default(32),

@@ -1433,3 +1433,43 @@ describe('arena presets', () => {
     }
   });
 });
+
+describe('arena ring preset', () => {
+  const ringSpec = {
+    ...baseSpec,
+    id: 'arena-ring',
+    name: '环形演武场',
+    kind: 'arena' as const,
+    kitId: 'sect-arena',
+    bounds: { width: 76, height: 64 },
+    required: [],
+    water: 'none' as const,
+    decor: 0.3,
+    walls: { enabled: true, thickness: 1, setback: 3 },
+    preset: 'ring' as const,
+  };
+
+  it('wraps the stage in a loop you can run around', () => {
+    const { layout, validation } = buildSceneWithTrace(ringSpec, sectArenaKit);
+    expect(validation.pass).toBe(true);
+    expect(validation.metrics.entranceCoverage).toBe(1);
+
+    // 四条放射 + 四段环 = 8 条路
+    expect(layout.roads).toHaveLength(8);
+    const ring = layout.roads.filter((road) => road.id.startsWith('ring-'));
+    expect(ring).toHaveLength(4);
+    // 环是闭合的：四条边首尾相接，围出一圈
+    const points = ring.flatMap((road) => road.points);
+    const xs = new Set(points.map(([x]) => x));
+    const ys = new Set(points.map(([, y]) => y));
+    expect(xs.size).toBe(2);
+    expect(ys.size).toBe(2);
+    // 环在中心台之外：所有环格都不落在广场里
+    const plaza = layout.lots.find((lot) => lot.kind === 'plaza');
+    for (const [x, y] of points) {
+      const inside = x >= plaza!.rect.x && x < plaza!.rect.x + plaza!.rect.w
+        && y >= plaza!.rect.y && y < plaza!.rect.y + plaza!.rect.h;
+      expect(inside).toBe(false);
+    }
+  });
+});

@@ -70,7 +70,7 @@ export interface BuildSceneInput {
    * 演武场的骨架。模型自己会写，但页面要能直接选——"两块台对峙"是个结构选择，
    * 不是让模型猜出来的口味。给了就在这里覆盖，然后重新求解一次（秒级，不调模型）。
    */
-  preset?: 'center' | 'twin';
+  preset?: 'center' | 'twin' | 'ring';
   kitPath?: string;
   seed?: number;
   attempts?: number;

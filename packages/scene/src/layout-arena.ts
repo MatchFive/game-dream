@@ -49,11 +49,14 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
 
   // 1. 场地。center：一块中心石台；twin：南北两座方台对峙，中间一条走廊。
   const twin = spec.preset === 'twin';
+  // ring：中心台外面再套一圈环形甬道——跑圈/风筝打法的场地
+  const ring = spec.preset === 'ring';
   const shortSide = Math.min(W, H);
   const plazas: Rect[] = [];
   if (!twin) {
-    const plazaW = clamp(Math.round(shortSide * 0.46), 12, 34);
-    const plazaH = clamp(Math.round(shortSide * 0.4), 12, 30);
+    // ring 的中心台小一圈：外面还要套一条环形道，台子太大就挤到一起了
+    const plazaW = clamp(Math.round(shortSide * (ring ? 0.32 : 0.46)), 10, 34);
+    const plazaH = clamp(Math.round(shortSide * (ring ? 0.3 : 0.4)), 10, 30);
     plazas.push({
       x: Math.floor((W - plazaW) / 2),
       y: Math.floor((H - plazaH) / 2),
@@ -105,6 +108,35 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
   }
   // 台面也要能走：石台本身不是障碍，玩家要能站到台前、台上
   grid.fill(plaza.x, plaza.y, plaza.w, plaza.h, 'plaza');
+
+  if (ring) {
+    // 环形道：把中心台向外扩一圈，四条边各铺一条。放射甬道横穿它，
+    // 所以内外是通的；建筑摆在这圈之外（rectFree 会拒绝 road），自然围成一圈院墙。
+    const gap = clamp(Math.round(shortSide * 0.1), 4, 8);
+    const ringW = clamp(avenueW - 1, 2, 5);
+    const x0 = plaza.x - gap;
+    const y0 = plaza.y - gap;
+    const x1 = plaza.x + plaza.w + gap;
+    const y1 = plaza.y + plaza.h + gap;
+    const segments: Array<{ id: string; points: Array<[number, number]> }> = [
+      { id: 'ring-n', points: [[x0, y0], [x1, y0]] },
+      { id: 'ring-s', points: [[x0, y1], [x1, y1]] },
+      { id: 'ring-w', points: [[x0, y0], [x0, y1]] },
+      { id: 'ring-e', points: [[x1, y0], [x1, y1]] },
+    ];
+    const half = Math.floor((ringW - 1) / 2);
+    for (const segment of segments) {
+      roads.push({ id: segment.id, kind: 'street', width: ringW, points: segment.points });
+      const [from, to] = segment.points;
+      if (from[1] === to[1]) {
+        // 横段：以 y 为中心上下各铺半宽
+        grid.fill(x0, from[1] - half, x1 - x0 + 1, ringW, 'road');
+      } else {
+        // 竖段：以 x 为中心左右各铺半宽
+        grid.fill(from[0] - half, y0, ringW, y1 - y0 + 1, 'road');
+      }
+    }
+  }
 
   // 3. 中心建筑：最大的一栋 civic 放到台上（演武台 / 擂台）。
   const platform = pickPlatform(kit);
