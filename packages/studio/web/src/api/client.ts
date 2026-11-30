@@ -25,6 +25,7 @@ import type {
   SettingsPayload,
   StudioState,
   VerifyRun,
+  SessionTranscript,
   WorkflowInfo,
 } from './types';
 
@@ -128,6 +129,7 @@ export const api = {
       '/api/workflows',
     ),
   activity: () => request<ProjectActivity>('/api/activity'),
+  session: () => request<SessionTranscript>('/api/session'),
   gameShotMeta: () => request<GameShotMeta>('/api/game/shot/meta'),
   captureGameShot: () =>
     post<{ ok: boolean; at?: string; bytes?: number; error?: string }>('/api/game/shot', {}),

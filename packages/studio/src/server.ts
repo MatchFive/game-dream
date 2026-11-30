@@ -16,7 +16,7 @@ import { AgentManager, AGENT_POLICY_TOOLS } from './agent.js';
 import { AssetAgentManager } from './asset-agent.js';
 import { isLoopbackAddress, pickPath, type DialogRequest } from './dialog.js';
 import { createAnimationAtlas } from './animation-atlas.js';
-import { readActivity } from './activity.js';
+import { readActivity, readSessionTranscript } from './activity.js';
 import {
   createRequest,
   findRequestForScene,
@@ -2090,6 +2090,13 @@ async function handleApi(
   if (method === 'GET' && pathname === '/api/activity') {
     // 只读：计划、最近一轮执行痕迹、源码里的验收标记。
     json(response, 200, readActivity(root));
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/session') {
+    // 一轮对话的完整过程：谁说了什么、调了哪些工具、结果是什么、为什么结束。
+    // 只给统计（工具 ×N）看不出"24 步全在读同一个文件"这种事。
+    json(response, 200, readSessionTranscript(root));
     return;
   }
 

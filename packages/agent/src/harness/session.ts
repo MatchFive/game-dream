@@ -121,8 +121,14 @@ export class AgentSession {
     this.push({ type: kind, step });
   }
 
-  recordTurnEnd(finished: boolean, steps: number): void {
-    this.push({ type: 'turn/end', finished, steps });
+  /**
+   * `reason` 说明这一轮为什么结束：
+   * - `finished`：agent 自己调了 finish 且验收通过
+   * - `max-steps`：步数用尽（**不代表失败，也不代表做完**，是最需要人看的情况）
+   * - `budget`：token/调用预算用尽
+   */
+  recordTurnEnd(finished: boolean, steps: number, reason?: string): void {
+    this.push({ type: 'turn/end', finished, steps, ...(reason ? { reason } : {}) });
   }
 
   requestMessages(): ChatMessage[] {

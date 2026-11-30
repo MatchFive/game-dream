@@ -119,9 +119,13 @@ export {
   readActivity,
   readLastRun,
   readPlan,
+  readSessionTranscript,
   scanMarkers,
   type ActivityPlanItem,
   type ActivityRun,
   type ActivityTool,
   type ProjectActivity,
+  type SessionEntry,
+  type SessionTranscript,
+  type SessionTurn,
 } from './activity.js';

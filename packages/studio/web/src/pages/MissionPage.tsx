@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useAgentFeed, useProjectSnapshot } from '../api/hooks';
 import { RequestRail } from '../components/RequestRail';
+import { SessionView } from '../components/SessionView';
 import { gateStatusClass, gateStatusKey } from '../lib/gates';
 import { Icon } from '../components/Sprite';
 import { useToast } from '../components/Toast';
@@ -132,6 +133,14 @@ export function MissionPage() {
 
   const requestsQuery = useQuery({ queryKey: ['studio', 'requests'], queryFn: api.requests });
   // 实现情况：计划 / 最近一轮执行 / 源码标记。CLI 跑的也算，所以这里读盘而不是读本进程的批次。
+  const sessionQuery = useQuery({
+    queryKey: ['studio', 'session'],
+    queryFn: api.session,
+    // 跑的时候要能跟上，不动就没法看进度
+    refetchInterval: 4000,
+  });
+  /** 中栏下半部分：默认看执行过程，需要时再切到验证日志 */
+  const [logTab, setLogTab] = useState<'session' | 'verify'>('session');
   const activityQuery = useQuery({
     queryKey: ['studio', 'activity'],
     queryFn: api.activity,
@@ -469,12 +478,39 @@ export function MissionPage() {
             )}
           </div>
 
-          <section className="studio-log" aria-label={t('studio.latestVerification')}>
+          <section className="studio-log" aria-label={t('studio.sessionTitle')}>
             <div className="studio-log-head">
-              <span>{t('studio.latestVerification')}</span>
-              <span>{latest ? (latest.ok ? t('common.pass') : t('common.fail')) : t('studio.notRun')}</span>
+              <div className="studio-log-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={logTab === 'session'}
+                  className={`studio-log-tab ${logTab === 'session' ? 'is-active' : ''}`}
+                  onClick={() => setLogTab('session')}
+                >
+                  {t('studio.sessionTitle')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={logTab === 'verify'}
+                  className={`studio-log-tab ${logTab === 'verify' ? 'is-active' : ''}`}
+                  onClick={() => setLogTab('verify')}
+                >
+                  {t('studio.latestVerification')}
+                </button>
+              </div>
+              <span>
+                {logTab === 'verify'
+                  ? (latest ? (latest.ok ? t('common.pass') : t('common.fail')) : t('studio.notRun'))
+                  : `${sessionQuery.data?.entries.length ?? 0}`}
+              </span>
             </div>
-            <pre>{latest?.output ?? t('studio.noVerifyLog')}</pre>
+            {logTab === 'session' ? (
+              <SessionView data={sessionQuery.data} />
+            ) : (
+              <pre>{latest?.output ?? t('studio.noVerifyLog')}</pre>
+            )}
           </section>
         </section>
 

@@ -53,7 +53,14 @@ export interface DevelopmentCase {
 }
 
 /** 与 Studio 侧对齐：24 步（读 → 改 → 验 → 修） */
-export const DEFAULT_MAX_STEPS = 24;
+/**
+ * 一个 turn 的步数上限。
+ *
+ * 原来是 24，实测正好在"读完环境、还没开始改"这一步用光——现场是 24 步、
+ * 52 次工具调用、0 处修改，turn/end 写的是 finished:false。这种收尾对用户来说
+ * 就是"报错之后停了"，但其实一个字都没写。
+ */
+export const DEFAULT_MAX_STEPS = 60;
 
 export interface DevelopOptions {
   prompt: string;

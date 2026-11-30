@@ -4,6 +4,9 @@ import type {
   CanvasNode,
   CanvasState,
   ComfyJob,
+  SessionEntry,
+  SessionTranscript,
+  SessionTurn,
   StudioAsset,
   StudioState,
 } from '@gamedream/studio';
@@ -14,6 +17,9 @@ export type {
   CanvasNode,
   CanvasState,
   ComfyJob,
+  SessionEntry,
+  SessionTranscript,
+  SessionTurn,
   StudioAsset,
   StudioState,
 };

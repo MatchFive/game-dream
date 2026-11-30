@@ -179,3 +179,125 @@ export function readActivity(root: string): ProjectActivity {
     markers: scanMarkers(root),
   };
 }
+
+/**
+ * 一轮对话里发生了什么，按发生顺序摊平。
+ *
+ * 从 `session.jsonl` 读。原来前端只显示"工具 ×N / 失败工具"这种统计，
+ * 看不出它到底读了什么、改了什么、卡在哪一步——统计能说明"跑了 24 步"，
+ * 说明不了"24 步全在读同一个文件"。
+ */
+export interface SessionEntry {
+  kind: 'user' | 'assistant' | 'tool' | 'notice';
+  /** 工具名或提示类型 */
+  tool?: string;
+  ok?: boolean;
+  /** 参数摘要，一行 */
+  detail?: string;
+  /** 正文/输出，已截断 */
+  text?: string;
+}
+
+export interface SessionTurn {
+  steps: number;
+  finished: boolean;
+  /** finished / max-steps / budget / stopped —— 没做完时前端要说明原因 */
+  reason?: string;
+}
+
+export interface SessionTranscript {
+  entries: SessionEntry[];
+  turn?: SessionTurn;
+}
+
+/** 参数只留一行：read_file 的路径、patch 的目标，比整个 JSON 好读 */
+function summarizeArguments(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const pick = ['path', 'file', 'target', 'query', 'pattern', 'skill', 'name', 'title']
+      .map((key) => parsed[key])
+      .find((value) => typeof value === 'string' && value);
+    if (typeof pick === 'string') return pick;
+    const keys = Object.keys(parsed);
+    if (keys.length === 0) return '';
+    return keys.slice(0, 3).join(', ');
+  } catch {
+    return raw.slice(0, 60);
+  }
+}
+
+export function readSessionTranscript(root: string, limit = 200): SessionTranscript {
+  const file = join(root, '.gamedream', 'session.jsonl');
+  if (!existsSync(file)) return { entries: [] };
+  let lines: string[];
+  try {
+    lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  } catch {
+    return { entries: [] };
+  }
+  const events: Array<Record<string, unknown>> = [];
+  for (const line of lines) {
+    try {
+      events.push(JSON.parse(line) as Record<string, unknown>);
+    } catch {
+      // 日志写到一半的行，跳过
+    }
+  }
+
+  const entries: SessionEntry[] = [];
+  let turn: SessionTurn | undefined;
+  /** 已经发出、还没等到结果的工具调用（同一个工具可能连着调多次，按顺序配对） */
+  const pending: number[] = [];
+
+  for (const event of events) {
+    const type = String(event.type ?? '');
+    if (type === 'user/message') {
+      const text = String(event.content ?? '');
+      // 压缩历史是内部动作，不是用户说的话
+      if (text.startsWith('[Earlier tool history compacted')) continue;
+      entries.push({ kind: 'user', text });
+      continue;
+    }
+    if (type === 'assistant/tool_calls') {
+      const content = String(event.content ?? '').trim();
+      if (content) entries.push({ kind: 'assistant', text: content });
+      const calls = Array.isArray(event.calls) ? (event.calls as Array<Record<string, unknown>>) : [];
+      for (const call of calls) {
+        entries.push({
+          kind: 'tool',
+          tool: String(call.name ?? 'tool'),
+          detail: summarizeArguments(String(call.arguments ?? '')),
+        });
+        pending.push(entries.length - 1);
+      }
+      continue;
+    }
+    if (type === 'tool/result') {
+      const index = pending.shift();
+      const entry = index !== undefined ? entries[index] : undefined;
+      if (entry) {
+        entry.ok = event.ok !== false;
+        entry.text = String(event.content ?? '').slice(0, 1500);
+      }
+      continue;
+    }
+    if (type === 'session/compact') {
+      entries.push({ kind: 'notice', text: '上下文过长，历史已压缩（后面的步骤看不到前面的细节）' });
+      continue;
+    }
+    if (type === 'turn/start') {
+      entries.push({ kind: 'notice', text: `开始执行 · 第 ${Number(event.step ?? 0) + 1} 轮` });
+      continue;
+    }
+    if (type === 'turn/end') {
+      turn = {
+        steps: Number(event.steps ?? 0),
+        finished: event.finished === true,
+        ...(typeof event.reason === 'string' ? { reason: event.reason } : {}),
+      };
+      continue;
+    }
+  }
+
+  return { entries: entries.slice(-limit), ...(turn ? { turn } : {}) };
+}

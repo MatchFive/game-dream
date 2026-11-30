@@ -28,12 +28,15 @@ const READ_NUDGE =
 
 /**
  * 连续读满这么多步之后，读工具直接拒绝——只能写。
- * 定这个数是防"永远在探索"，不是省 token：预算放开后 10 步对稍大的任务太紧，改 24。
+ *
+ * 这个数**必须明显小于步数预算**，否则保险永远来不及触发：
+ * 原来两者都是 24，最后一步正好用完预算，闸门一次都没关上，
+ * 于是整个 turn 全是 read_file（现场：24 步、52 次工具调用、0 处修改）。
  */
-const READ_LIMIT = 24;
+const READ_LIMIT = 10;
 
 const READ_LIMIT_MESSAGE =
-  'Read budget exhausted for this turn: you have spent 24+ steps reading without a single edit. '
+  `Read budget exhausted for this turn: ${READ_LIMIT}+ steps of reading without a single edit. `
   + 'Do not read more. Use write_file or patch on the file named in the request, then verify.';
 
 /** 哪些工具算"只看不改" */
@@ -225,10 +228,12 @@ export class AgentLoop<TContext> {
      * 实测推理模型会一路 read_file / list_files，把 32 步全花在探索上，一步不写。
      */
     let idleReads = 0;
-    let readNudged = false;
-    const maybeNudgeReading = (): boolean => {
-      if (readNudged || idleReads < 6) return false;
-      readNudged = true;
+    let lastNudgedAt = -1;
+    // 提醒要能重复：只提醒一次的话，模型那一步没听就再没机会了
+  const maybeNudgeReading = (): boolean => {
+      if (idleReads < 6) return false;
+      if (idleReads === lastNudgedAt) return false;
+      lastNudgedAt = idleReads;
       return true;
     };
     const canNudgeFinish = (): boolean =>
@@ -424,7 +429,14 @@ export class AgentLoop<TContext> {
         }
       }
     } finally {
-      session.recordTurnEnd(finished, steps);
+      const reason = finished
+        ? 'finished'
+        : budgetExceeded
+          ? 'budget'
+          : steps >= options.maxSteps
+            ? 'max-steps'
+            : 'stopped';
+      session.recordTurnEnd(finished, steps, reason);
       save();
     }
 
