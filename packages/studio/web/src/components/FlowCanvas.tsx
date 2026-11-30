@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import {
   Background,
   Controls,
+  MiniMap,
+  NodeResizer,
   NodeToolbar,
   Position,
   ReactFlow,
@@ -43,6 +45,7 @@ interface CanvasApi {
   submitEdit: (node: CanvasNode) => void;
   removeBackground: (node: CanvasNode) => void;
   remove: (node: CanvasNode) => void;
+  resize: (node: CanvasNode, width: number) => void;
 }
 
 const CanvasApiContext = createContext<CanvasApi | null>(null);
@@ -54,6 +57,16 @@ function AssetNode({ data, selected }: NodeProps) {
 
   return (
     <div className="rf-node">
+      {/*
+        拖右/左边缘改宽度。高度不给调：图片按宽度自适应（img width:100%），
+        再让用户拉高度只会把图拉变形。所以这里只提交 width。
+      */}
+      <NodeResizer
+        isVisible={selected && !editing}
+        minWidth={120}
+        maxWidth={560}
+        onResizeEnd={(_, params) => api?.resize(node, Math.round(params.width))}
+      />
       {/* 操作条跟着选中走：画布上不需要常驻一堆按钮 */}
       <NodeToolbar isVisible={selected && !editing} position={Position.Top} offset={8}>
         <div className="rf-toolbar">
@@ -142,6 +155,7 @@ export function FlowCanvas({
   onDelete,
   onEdit,
   onRemoveBackground,
+  onResize,
 }: {
   nodes: CanvasNode[];
   assets: StudioAsset[];
@@ -152,6 +166,7 @@ export function FlowCanvas({
   onDelete: (id: string) => void;
   onEdit: (node: CanvasNode, prompt: string) => void;
   onRemoveBackground: (node: CanvasNode) => void;
+  onResize: (id: string, width: number) => void;
 }) {
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<Node>([]);
   /** 拖拽中不要用外部数据覆盖位置，否则节点会被拉回原位 */
@@ -227,8 +242,9 @@ export function FlowCanvas({
         setEditingId((current) => (current === node.id ? undefined : current));
         onDelete(node.id);
       },
+      resize: (node, width) => onResize(node.id, width),
     }),
-    [selectedNodeId, editingId, generating, editText, onSelect, onEdit, onRemoveBackground, onDelete],
+    [selectedNodeId, editingId, generating, editText, onSelect, onEdit, onRemoveBackground, onDelete, onResize],
   );
 
   return (
@@ -267,9 +283,26 @@ export function FlowCanvas({
           selectionOnDrag
           multiSelectionKeyCode="Shift"
           deleteKeyCode={['Backspace', 'Delete']}
+          // 吸附到 16 格：手拖很难摆整齐，按代际整理是自动的，零散摆放靠它
+          snapToGrid
+          snapGrid={[16, 16]}
         >
           <Background gap={24} size={1} />
           <Controls showInteractive={false} />
+          {/*
+            节点多了才显示小地图。少于十几个节点时 fitView 已经能看全，
+            小地图的视口遮罩会盖满整个缩略图——看上去就是一块灰，没有信息量。
+          */}
+          {nodes.length > 12 && (
+            <MiniMap
+              pannable
+              zoomable
+              style={{ width: 168, height: 112 }}
+              maskColor="rgba(28,26,22,0.14)"
+              nodeStrokeColor="var(--line-strong)"
+              nodeColor={(node) => ((node.data as AssetNodeData)?.asset ? '#7d8268' : '#c9c4b4')}
+            />
+          )}
         </ReactFlow>
       </CanvasApiContext.Provider>
     </div>

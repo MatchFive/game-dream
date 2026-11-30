@@ -258,6 +258,13 @@ export function AssetsPage() {
     persist(next);
   }
 
+  /** 只改宽度：节点里的图按宽度自适应，高度不需要记 */
+  function resizeNode(id: string, width: number) {
+    const next = nodes.map((node) => (node.id === id ? { ...node, width } : node));
+    setNodes(next);
+    persist(next);
+  }
+
   function deleteNode(id: string) {
     const next = nodes.filter((node) => node.id !== id);
     // 子节点不能留着一个指向已删除父节点的 parentId——连线会指向空气
@@ -649,6 +656,7 @@ export function AssetsPage() {
             onDelete={deleteNode}
             onEdit={editNode}
             onRemoveBackground={removeNodeBackground}
+            onResize={resizeNode}
           />
 
           <div className="generate-dock">

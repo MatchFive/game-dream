@@ -486,6 +486,29 @@
 .rf-node-editor-actions { display: flex; gap: 6px; }
 /* 编辑中的节点要跟着变宽一点，否则 textarea 太窄没法写 */
 .react-flow__node:has(.rf-node-editor) { z-index: 20 !important; }
+/* 拖拽改宽度的把手：默认样式在深色里几乎看不见，也很粗 */
+.rf-wrap .react-flow__resize-control.line {
+  border-color: var(--line-strong);
+  border-width: 1px;
+}
+.rf-wrap .react-flow__resize-control.handle {
+  width: 7px; height: 7px; border-radius: 2px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+}
+.rf-wrap .react-flow__resize-control.line.left,
+.rf-wrap .react-flow__resize-control.line.right { width: 3px; }
+/* 小地图：跟画布同一套底/边，不要库默认的白色板 */
+.rf-wrap .react-flow__minimap {
+  /* 尺寸不要写在这里：内部 <svg> 的宽高由组件按默认 200×150 生成，
+     CSS 只改容器会让 svg 溢出被裁掉，看起来是一块空白。尺寸走组件 style。 */
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+/* 遮罩不要在这里改：CSS 会盖掉组件传的 maskColor（CSS 优先于呈现属性），
+   两边一起改就会变成"到底谁生效"的拉扯。统一走组件的 maskColor。 */
 /* 血缘连线在节点下面一层；svg 不撑尺寸，靠 overflow 画到画布外 */
 .inspector-lineage { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); margin-top: 8px; }
 .inspector-lineage textarea {
