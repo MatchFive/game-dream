@@ -131,6 +131,7 @@ export {
   importTiles,
   mergePicks,
   bestWindow,
+  bestWindows,
   resample,
   type TilePicks,
   type TilePick,

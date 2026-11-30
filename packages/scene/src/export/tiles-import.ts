@@ -84,13 +84,14 @@ const boxOf = (pick: TilePick, cellSize: number) => {
  * 打分 = 左右/上下 wrap 的色差（接缝）×3 + 内部梯度 ×0.15。
  * 选了 `at` 就只在附近找——否则会挑到单元里另一半完全不同的材质。
  */
-export function bestWindow(
+export function bestWindows(
   png: Png,
   box: { x: number; y: number; w: number; h: number },
   size: number,
   hint?: { at: [number, number]; radius?: number },
-): { x: number; y: number; w: number; h: number; score: number } {
-  let best = { x: box.x, y: box.y, score: Infinity };
+  limit = 8,
+): Array<{ x: number; y: number; w: number; h: number; score: number }> {
+  const found: Array<{ x: number; y: number; score: number }> = [];
   const radius = hint ? (hint.radius ?? 24) : null;
   const hx = hint ? box.x + hint.at[0] : 0;
   const hy = hint ? box.y + hint.at[1] : 0;
@@ -123,10 +124,41 @@ export function bestWindow(
         }
       }
       const score = seamV * 3 + seamH * 3 + smooth * 0.15;
-      if (score < best.score) best = { x: box.x + ox, y: box.y + oy, score };
+      found.push({ x: box.x + ox, y: box.y + oy, score });
     }
   }
-  return { x: best.x, y: best.y, w: size, h: size, score: Math.round(best.score) };
+  // 按空间分桶再排序：否则前 N 名会全落在同一块平滑区域里
+  // （阴影区的接缝分数最低，正好是最不该选的地方），
+  // 候选看着有 8 个，其实只试了一个位置。
+  const half = Math.max(1, Math.floor(size / 2));
+  const buckets = new Map<string, { x: number; y: number; score: number }>();
+  for (const item of found) {
+    const key = `${Math.floor((item.x - box.x) / half)}:${Math.floor((item.y - box.y) / half)}`;
+    const prev = buckets.get(key);
+    if (!prev || item.score < prev.score) buckets.set(key, item);
+  }
+  return [...buckets.values()]
+    .sort((a, b) => a.score - b.score)
+    .slice(0, limit)
+    .map((item) => ({ x: item.x, y: item.y, w: size, h: size, score: Math.round(item.score) }));
+}
+
+/**
+ * 接缝最不明显的窗口。
+ *
+ * 注意这只回答"拼起来接不接得上"，不回答"这块图能不能用"——
+ * 它完全可能选到一块阴影上（wall 就是这么连续三次裁出亮度 4 的）。
+ * 要能用的窗口请用 `bestWindows` 逐个过 `inspectTile`。
+ */
+export function bestWindow(
+  png: Png,
+  box: { x: number; y: number; w: number; h: number },
+  size: number,
+  hint?: { at: [number, number]; radius?: number },
+): { x: number; y: number; w: number; h: number; score: number } {
+  const first = bestWindows(png, box, size, hint, 1)[0];
+  if (first) return first;
+  return { x: box.x, y: box.y, w: size, h: size, score: 0 };
 }
 
 /**
@@ -269,9 +301,14 @@ export function importTiles(options: {
     picks.forEach((pick, index) => {
       const png = load(pick.file);
       const cell = boxOf(pick, cellSize);
+      // 接缝分数高的窗口不一定能用（可能整块落在阴影上）。按接缝从好到差
+      // 逐个试，第一个过 inspectTile 的才写盘；都不行再退回整格缩放。
       const options = pick.auto === false
         ? [cell]
-        : [bestWindow(png, cell, tileSize, pick.at ? { at: pick.at, radius: pick.radius } : undefined), cell];
+        : [
+            ...bestWindows(png, cell, tileSize, pick.at ? { at: pick.at, radius: pick.radius } : undefined, 8),
+            { ...cell },
+          ];
       // 选完窗口要**验一下取出来的图**：bestWindow 找的是"接缝最不明显"的窗口，
       // 它可能滑到一块阴影上——模型说是石墙，切出来亮度 4。验不过就换候选窗口，
       // 全都不行就不写文件（导出时退回色块，比塞一张黑图诚实）。

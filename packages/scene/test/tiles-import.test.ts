@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
-import { importTiles, bestWindow, mergePicks, resample } from '../src/export/tiles-import.js';
+import { inspectTile } from '../src/export/tiles.js';
+import { importTiles, bestWindow, bestWindows, mergePicks, resample } from '../src/export/tiles-import.js';
 import { villageCnKit, villageEuroKit, findBuiltinKit } from '../src/kits.js';
 import { loadTileSource } from '../src/export/tile-art.js';
 import { renderTileAtlas } from '../src/export/tiles.js';
@@ -204,5 +205,33 @@ describe('import guard', () => {
     expect(result.files).toHaveLength(0);
     expect(result.skipped.map((item) => item.terrain)).toContain('wall');
     expect(existsSync(join(art, 'sect-arena', 'tiles', 'wall.png'))).toBe(false);
+  });
+});
+
+describe('window picking', () => {
+  it('walks past a seamless-but-unusable window instead of giving up', () => {
+    // 现场：wall 连续三次裁出亮度 4。bestWindow 挑"接缝最不明显"，
+    // 而阴影区的接缝恰恰最不明显——于是每次都选到同一块黑。
+    // 现在按接缝排序多取几个，逐个过 inspectTile。
+    const size = 96;
+    const png = new PNG({ width: size, height: size });
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const o = (y * size + x) * 4;
+        // 左半块纯黑（接缝极平滑），右半块亮砖（有纹理）
+        const dark = x < size / 2;
+        const v = dark ? 4 : 150 + ((x * 7 + y * 13) % 40);
+        png.data[o] = v;
+        png.data[o + 1] = v;
+        png.data[o + 2] = v;
+        png.data[o + 3] = 255;
+      }
+    }
+    const cell = { x: 0, y: 0, w: size, h: size };
+    const windows = bestWindows(png, cell, 48, undefined, 8);
+    expect(windows.length).toBeGreaterThan(1);
+    // 第一个多半落在黑区（接缝最顺）；能从候选里找到亮的，才算"不放弃"
+    const usable = windows.find((box) => inspectTile(resample(png, box, 48)).ok);
+    expect(usable).toBeTruthy();
   });
 });
