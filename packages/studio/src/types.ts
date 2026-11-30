@@ -38,7 +38,14 @@ export interface CanvasNode {
    */
   prompt?: string;
   negative?: string;
-  params?: { width?: number; height?: number; steps?: number; transparent?: boolean };
+  params?: {
+    width?: number;
+    height?: number;
+    steps?: number;
+    transparent?: boolean;
+    /** 画风预设 id（web 侧 STYLE_PRESETS）；派生节点沿用它，不跟生成栏走 */
+    style?: string;
+  };
   parentId?: string;
   workflowId?: string;
   status?: 'queued' | 'running' | 'done' | 'error';

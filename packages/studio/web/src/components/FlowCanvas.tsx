@@ -26,6 +26,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { CanvasNode, StudioAsset } from '../api/types';
+import { stripStyle } from '../lib/styles';
 
 /**
  * 画布层用 React Flow。
@@ -141,7 +142,9 @@ function AssetNode({ data, selected }: NodeProps) {
         </div>
       </NodeToolbar>
 
-      {node.prompt && <div className="rf-node-prompt">{node.prompt}</div>}
+      {/* 只为看提示词来决定要不要它；带画风那一行在节点上是噪声（两行 clamp 会被它占满），
+          画风留在 params 里、检查器里显示 */}
+      {node.prompt && <div className="rf-node-prompt">{stripStyle(node.prompt)}</div>}
       {asset ? (
         <img src={asset.url} alt="" draggable={false} />
       ) : node.status === 'error' ? (

@@ -10,6 +10,7 @@ import { PageHeader, PageTabs } from '../components/PageHeader';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
 import { deriveTitle, derivedTitle, uniqueTitle } from '../lib/naming';
+import { STYLE_PRESETS, styleById, styleIdOfPrompt, stripStyle, withStyle } from '../lib/styles';
 import type { CanvasNode, ComfyJob, StudioAsset } from '../api/types';
 
 const KINDS = ['all', 'concept', 'sprite', 'screenshot', 'audio'] as const;
@@ -31,6 +32,8 @@ export function AssetsPage() {
   const [prompt, setPrompt] = useState('');
   const [count, setCount] = useState(1);
   const [transparent, setTransparent] = useState(true);
+  // 画风预设：只影响"怎么画"，内容仍由描述决定
+  const [styleId, setStyleId] = useState('');
   // 尺寸留空就用工作流里写死的 1024；步数固定在图里（25），不开给用户
   const [width, setWidth] = useState('');
   const [height, setHeight] = useState('');
@@ -351,6 +354,7 @@ export function AssetsPage() {
       parentId: node.id,
       titleBase: nodeTitleOf(node),
       titleSuffix: t('assets.actionEdit'),
+      style: node.params?.style ?? styleIdOfPrompt(node.prompt),
       ...(node.params?.width ? { width: String(node.params.width) } : {}),
       ...(node.params?.height ? { height: String(node.params.height) } : {}),
     });
@@ -371,6 +375,7 @@ export function AssetsPage() {
       count: 4,
       titleBase: nodeTitleOf(node),
       titleSuffix: t('assets.actionVariant'),
+      style: node.params?.style ?? styleIdOfPrompt(node.prompt),
     });
   }
 
@@ -382,6 +387,7 @@ export function AssetsPage() {
       parentId: node.id,
       titleBase: nodeTitleOf(node),
       titleSuffix: t('assets.actionRemoveBg'),
+      style: node.params?.style ?? styleIdOfPrompt(node.prompt),
     });
   }
 
@@ -496,7 +502,8 @@ export function AssetsPage() {
     void runIngest(node.id, assetIds, force);
   }
 
-  /** 改名只动节点标题；素材文件名不动（改文件名会让索引和引用全失效） */  function renameNode(id: string, title: string) {
+  /** 改名只动节点标题；素材文件名不动（改文件名会让索引和引用全失效） */
+  function renameNode(id: string, title: string) {
     const next = nodes.map((node) => (node.id === id ? { ...node, title } : node));
     setNodes(next);
     persist(next);
@@ -569,15 +576,26 @@ export function AssetsPage() {
     titleBase?: string;
     /** 派生操作的短标签（去背景 / 变体 / 编辑），会拼成 `父名_标签` */
     titleSuffix?: string;
+    /** 画风预设 id；派生操作不传就用原节点自己的（见 editNode / variantNodes） */
+    style?: string;
   }) {
-    const activePrompt = (override?.prompt ?? prompt).trim();
-    if (!activePrompt) {
+    const rawPrompt = (override?.prompt ?? prompt).trim();
+    if (!rawPrompt) {
       toast.push(t('assets.promptRequired'), 'error');
       return;
     }
+    /**
+     * 画风只作用于"从生成栏发起"的那次。
+     *
+     * 派生操作（编辑/变体/去背景）带着原节点的 style 进来：一张工笔建筑没法
+     * 因为生成栏此刻选着"像素"就变成像素——那是另一种素材，不是对它的编辑。
+     */
+    const style = styleById(override ? override.style : styleId);
+    const activePrompt = withStyle(rawPrompt, style);
     // 名字在这里定一次：传给服务端当素材名，也用来做节点标题。
-    // 派生节点不重新起名，而是父名 + 操作后缀。
-    const titleBase = override?.titleBase?.trim() || deriveTitle(activePrompt);
+    // 派生节点不重新起名，而是父名 + 操作后缀。取名字要用**不带风格**的部分，
+    // 否则标题会变成"青瓦民居风格中国水墨画风格矿物颜料配色"。
+    const titleBase = override?.titleBase?.trim() || deriveTitle(stripStyle(rawPrompt));
     const requestName = override?.titleSuffix
       ? derivedTitle(titleBase, override.titleSuffix)
       : titleBase;
@@ -596,6 +614,8 @@ export function AssetsPage() {
           duration: mode === 'image' ? undefined : duration,
           workflowId: mode === 'image' || mode === 'audio' ? workflowId || undefined : undefined,
           name: requestName,
+          // 反向提示跟着画风走；不选画风就不传，别塞一串空串进去
+          ...(mode === 'image' && style?.negative ? { negative: style.negative } : {}),
           ...(override?.imageAssetId ? { imageAssetId: override.imageAssetId } : {}),
           ...(mode === 'image' && (override?.width ?? width).trim()
             ? { width: Number(override?.width ?? width) }
@@ -641,6 +661,7 @@ export function AssetsPage() {
                     ? { height: Number(override?.height ?? height) }
                     : {}),
                   transparent,
+                  ...(style ? { style: style.id } : {}),
                 },
               }
             : {}),
@@ -697,12 +718,14 @@ export function AssetsPage() {
   /** 动画：一次生成 2–4 帧，落成画布上的一个 animation 节点，可再打包图集。 */
   async function generateAnimation() {
     const frames = Math.max(2, Math.min(4, count));
+    const animationStyle = styleById(styleId);
     const result = await api.generate({
-      prompt,
+      prompt: withStyle(prompt, animationStyle),
       count: frames,
       animation: true,
       transparent,
       workflowId: workflowId || undefined,
+      ...(animationStyle?.negative ? { negative: animationStyle.negative } : {}),
     });
     const jobs = result.jobs ?? [result.job];
     const assetIds: string[] = [];
@@ -940,6 +963,32 @@ export function AssetsPage() {
               onChange={(event) => setPrompt(event.target.value)}
               rows={2}
             />
+            {/* 画风：只决定"怎么画"，不决定"画什么"；不选就是模型自由发挥。
+                音频/音效没有画风，别摆一行点了没用的按钮。 */}
+            {(mode === 'image' || mode === 'animation') && (
+            <div className="style-row" role="group" aria-label={t('assets.style')}>
+              <button
+                type="button"
+                className={`style-chip ${styleId ? '' : 'is-on'}`}
+                aria-pressed={!styleId}
+                onClick={() => setStyleId('')}
+              >
+                {t('assets.styleNone')}
+              </button>
+              {STYLE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`style-chip ${styleId === preset.id ? 'is-on' : ''}`}
+                  aria-pressed={styleId === preset.id}
+                  title={preset.tip}
+                  onClick={() => setStyleId(styleId === preset.id ? '' : preset.id)}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            )}
             <div className="dock-row">
               <select value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
                 <option value="image">{t('assets.modeImage')}</option>
@@ -1116,6 +1165,9 @@ export function AssetsPage() {
                   {t('assets.paramsLabel')}: {selectedNode.params.width ?? '—'}×
                   {selectedNode.params.height ?? '—'}
                   {selectedNode.params.transparent ? ` · ${t('assets.transparent')}` : ''}
+                  {styleById(selectedNode.params.style)?.label
+                    ? ` · ${t('assets.style')} ${styleById(selectedNode.params.style)?.label}`
+                    : ''}
                 </p>
               )}
               {selected.kind !== 'audio' && (
