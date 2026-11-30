@@ -193,6 +193,18 @@ export const api = {
     post<{ scene: StoredScene; finished: boolean; failure?: string }>('/api/scenes', body),
   reviewScene: (id: string, body: { verdict: 'good' | 'acceptable' | 'bad'; score?: number; notes?: string }) =>
     post<{ scene: StoredScene }>(`/api/scenes/${id}/review`, body),
+  /**
+   * 人改布局：挪建筑 / 转门。
+   *
+   * 服务端只做几何校验（出界/压房子/压城墙/压水），不重跑导航，所以返回的场景
+   * 带 `edited` 标记——界面据此把"通过"显示成"校验已过期"。
+   */
+  editScene: (
+    id: string,
+    body:
+      | { op: 'move'; buildingId: string; x: number; y: number }
+      | { op: 'face'; buildingId: string; facing: number },
+  ) => post<{ scene: StoredScene }>(`/api/scenes/${id}/edit`, body),
   exportScene: (id: string, engine: 'godot' = 'godot', artStyle: 'tile' | 'billboard' = 'billboard') =>
     post<{
       dir: string;

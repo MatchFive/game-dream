@@ -87,14 +87,20 @@ export function MissionPage() {
 
   const scenesQuery = useQuery({ queryKey: ['studio', 'scenes'], queryFn: api.scenes });
   const allScenes = scenesQuery.data?.scenes ?? [];
-  // 选中需求时只看它产出的场景；没选就退回全部
-  const scenes = useMemo(
+  /**
+   * 场景页签看什么：优先看这条需求产出的场景。
+   *
+   * 但需求多半是 CLI 建的、和场景没连过关系——这时按需求过滤就是一片空白
+   * （项目里明明有 5 个场景）。所以"联到 0 个"时退回全部，并在页签上说明这是全部。
+   */
+  const linkedScenes = useMemo(
     () =>
       activeRequest
         ? allScenes.filter((item) => activeRequest.scenes.some((ref) => ref.sceneId === item.id))
         : allScenes,
     [activeRequest, allScenes],
   );
+  const scenes = linkedScenes.length > 0 ? linkedScenes : allScenes;
   const activeSceneId = sceneId ?? scenes[0]?.id;
   const sceneQuery = useQuery({
     queryKey: ['studio', 'scene', activeSceneId],
@@ -257,6 +263,29 @@ export function MissionPage() {
     }
   }
 
+  /**
+   * 人改布局：拖一栋房、转一个门。
+   *
+   * 服务端重渲染 SVG 并返回新场景；失败（出界/压房子/压水）就把原因直接给出来——
+   * 拖着不动比弹一句"保存失败"有用得多。
+   */
+  async function editBuilding(
+    edit:
+      | { op: 'move'; buildingId: string; x: number; y: number }
+      | { op: 'face'; buildingId: string; facing: number },
+  ) {
+    if (!scene) return;
+    setBusy(true);
+    try {
+      await api.editScene(scene.id, edit);
+      await sceneQuery.refetch();
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function exportCurrentScene() {
     if (!scene) return;
     setBusy(true);
@@ -318,6 +347,7 @@ export function MissionPage() {
         onScene={setSceneId}
         selectedBuilding={selectedBuilding}
         onSelectBuilding={setSelectedBuilding}
+        onEditBuilding={(edit) => void editBuilding(edit)}
         markers={activity?.markers ?? []}
         request={activeRequest}
         busy={busy}

@@ -68,6 +68,7 @@ import {
   loadScene,
   readEngineOverlay,
   readEngineTilemap,
+  editScene,
   reviewScene,
   sceneKits,
   resolveKit,
@@ -1920,6 +1921,51 @@ async function handleApi(
       const owner = findRequestForScene(root, sceneExportMatch[1]);
       if (owner) linkExport(root, owner.id, { dir: outcome.dir, files: outcome.files });
       json(response, 200, outcome);
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+    }
+    return;
+  }
+
+  const sceneEditMatch = pathname.match(/^\/api\/scenes\/([^/]+)\/edit$/);
+  if (method === 'POST' && sceneEditMatch) {
+    /**
+     * 人手动改布局：挪建筑 / 转门。
+     *
+     * 只做几何校验（出界、压房子、压城墙、压水），不重跑导航——`walkable` 是求解时的
+     * 栅格产物，从持久化的 layout 反推会得出比真实更乐观的结论。所以场景会被标上
+     * `edited`，界面上那个"通过"要显示成"校验已过期"。
+     */
+    try {
+      const body = (await readJson(request)) as {
+        op?: unknown;
+        buildingId?: unknown;
+        x?: unknown;
+        y?: unknown;
+        facing?: unknown;
+      };
+      const buildingId = typeof body.buildingId === 'string' ? body.buildingId : '';
+      if (!buildingId) {
+        json(response, 400, { error: 'buildingId is required' });
+        return;
+      }
+      if (body.op === 'move') {
+        if (typeof body.x !== 'number' || typeof body.y !== 'number') {
+          json(response, 400, { error: 'move needs numeric x and y (grid cells)' });
+          return;
+        }
+        json(response, 200, { scene: editScene(root, sceneEditMatch[1], { op: 'move', buildingId, x: body.x, y: body.y }) });
+        return;
+      }
+      if (body.op === 'face') {
+        if (typeof body.facing !== 'number') {
+          json(response, 400, { error: 'face needs a numeric facing (0-3)' });
+          return;
+        }
+        json(response, 200, { scene: editScene(root, sceneEditMatch[1], { op: 'face', buildingId, facing: body.facing }) });
+        return;
+      }
+      json(response, 400, { error: "op must be 'move' or 'face'" });
     } catch (error) {
       json(response, 400, { error: (error as Error).message });
     }

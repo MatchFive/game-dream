@@ -2029,5 +2029,22 @@
 }
 .stage-foot { display: flex; justify-content: flex-end; }
 .icon-btn.is-on { background: var(--panel-3); color: var(--text); border-color: var(--line); }
+
+/* 建筑编辑：朝向四个按钮 + "校验已过期"提示 */
+.facing-row { display: flex; gap: 4px; margin: 6px 0 8px; }
+.facing-btn {
+  flex: 1; padding: 3px 0; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel-2); color: var(--muted); font: 10px/1.2 var(--sans); cursor: pointer;
+}
+.facing-btn:hover { color: var(--text); border-color: var(--line-strong); }
+.facing-btn.is-on { color: var(--text); border-color: var(--line-strong); background: var(--panel-3); }
+.stage-stale {
+  margin: 0; padding: 6px 8px; border: 1px solid var(--warn, #b8862f); border-radius: 8px;
+  background: color-mix(in srgb, var(--warn, #b8862f) 10%, transparent);
+  color: var(--warn, #b8862f); font: 10px/1.5 var(--sans);
+}
+/* 拖动中的 hitbox 要能压住邻居，不然拖过去就被盖住看不见 */
+.hitbox { touch-action: none; }
+.hitbox:active { z-index: 3; }
 .stage-tab-count.ok { color: var(--lime); }
 .stage-tab-count.bad { color: var(--coral); }

@@ -13,8 +13,13 @@ export interface SceneTrace {
   schema: 1;
   id: string;
   createdAt: string;
-  /** 构建来源：agent / solver / manual */
-  origin: 'agent' | 'solver' | 'manual';
+  /**
+   * 构建来源：agent / solver / manual / human-edit。
+   *
+   * human-edit 是"人改了求解结果"这一步（拖建筑、改朝向）——它和重新求解不是一回事：
+   * spec 没变、布局被人动过。数据集要能把这类样本单独筛出来（人觉得哪里不对）。
+   */
+  origin: 'agent' | 'solver' | 'manual' | 'human-edit';
   /** 人的原始需求（agent 路径才有）；SFT 样本的 input 靠它 */
   prompt?: string;
   spec: SceneSpec;

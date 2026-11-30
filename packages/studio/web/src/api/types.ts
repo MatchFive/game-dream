@@ -259,6 +259,8 @@ export interface StoredScene {
   id: string;
   name: string;
   createdAt: string;
+  /** 人改过布局：此时 validation 已经过期，界面要标出来而不是挂绿点 */
+  edited?: { at: string; ops: number };
   spec: { unmet?: string[]; [key: string]: unknown };
   layout: {
     buildings: Array<{
@@ -271,7 +273,8 @@ export interface StoredScene {
       floors?: number;
       band?: 'main' | 'street' | 'back' | 'yard' | 'outskirt';
       elevation?: number;
-      entrance?: { x: number; y: number };
+      /** 门前那一格，[x, y]（和 layout 的 point 一致，不是 {x,y}） */
+      entrance?: [number, number];
       typology?: 'street-wall' | 'courtyard' | 'standalone';
       color?: string;
       roof?: string;

@@ -16,6 +16,7 @@ import {
   builtinKits,
   exportGodotScene,
   findBuiltinKit,
+  hashLayout,
   loadKit,
   parseSceneSpec,
   pickKitForPrompt,
@@ -47,6 +48,13 @@ export interface StoredScene {
   traceId: string;
   attempts: number;
   review?: SceneReview;
+  /**
+   * 人改过布局（拖建筑 / 改朝向）。
+   *
+   * 一旦有它，`validation` 就是**过期**的：那是求解完那一刻的结果，
+   * 人挪过房子之后没重跑导航。界面上必须标出来，否则一个绿点会骗人。
+   */
+  edited?: { at: string; ops: number };
 }
 
 export interface SceneSummary {
@@ -567,6 +575,104 @@ export function exportScene(
     ],
     summary: result.summary,
   };
+}
+
+/** 门前那一格：面朝方向的边中点，往外一格（和求解器生成的入口一致） */
+function entranceFor(rect: { x: number; y: number; w: number; h: number }, facing: number): [number, number] {
+  const midX = rect.x + Math.floor(rect.w / 2);
+  const midY = rect.y + Math.floor(rect.h / 2);
+  if (facing === 0) return [midX, rect.y - 1];
+  if (facing === 1) return [rect.x + rect.w, midY];
+  if (facing === 2) return [midX, rect.y + rect.h];
+  return [rect.x - 1, midY];
+}
+
+const overlaps = (
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number },
+): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+export type SceneEdit =
+  | { op: 'move'; buildingId: string; x: number; y: number }
+  | { op: 'face'; buildingId: string; facing: number };
+
+/**
+ * 人手动改布局：挪一栋房子、转一个门。
+ *
+ * 只做几何校验，**不重跑导航**：`walkable`/`reachable` 是求解时的栅格产物，
+ * 从持久化的 layout 反推容易得出比真实更乐观的结论。所以这里只挡"明显不对"
+ * （出界、压住别的房子、压住城墙/崖壁、压到水里），并把 `edited` 记下来——
+ * 界面据此显示"校验已过期"，而不是继续挂着一个绿点。
+ */
+export function editScene(root: string, id: string, edit: SceneEdit): StoredScene {
+  const scene = loadScene(root, id);
+  if (!scene) throw new Error(`scene not found: ${id}`);
+  const layout = scene.layout;
+  const building = layout.buildings.find((item) => item.id === edit.buildingId);
+  if (!building) throw new Error(`building not found: ${edit.buildingId}`);
+  const now = new Date().toISOString();
+  let summary: string;
+
+  if (edit.op === 'move') {
+    const x = Math.round(edit.x);
+    const y = Math.round(edit.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('目标格子无效');
+    const rect = { x, y, w: building.rect.w, h: building.rect.h };
+    if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > layout.bounds.width || rect.y + rect.h > layout.bounds.height) {
+      throw new Error(`超出边界：地图 ${layout.bounds.width}×${layout.bounds.height}`);
+    }
+    const clash = layout.buildings.find((item) => item.id !== building.id && overlaps(rect, item.rect));
+    if (clash) throw new Error(`和 ${clash.id} 重叠`);
+    const blocker = [...layout.walls, ...layout.cliffs, ...layout.ramps]
+      .find((item) => overlaps(rect, item.rect));
+    if (blocker) throw new Error(`压住了 ${blocker.id}`);
+    const water = layout.lots.find((lot) => lot.kind === 'water' && overlaps(rect, lot.rect));
+    if (water) throw new Error('这里是水面');
+
+    summary = `move ${building.id} ${building.rect.x},${building.rect.y} → ${rect.x},${rect.y}`;
+    building.rect = rect;
+  } else {
+    const facing = Math.round(edit.facing);
+    if (!Number.isFinite(facing) || facing < 0 || facing > 3) throw new Error('朝向只能是 0–3（北/东/南/西）');
+    summary = `face ${building.id} ${building.facing} → ${facing}`;
+    building.facing = facing;
+  }
+
+  // 入口跟着房子走：门开在哪面、房子在哪，门前那一格就定了
+  building.entrance = entranceFor(building.rect, building.facing);
+  for (const interaction of layout.interactions) {
+    if (interaction.building !== building.id) continue;
+    interaction.at = [building.entrance[0], building.entrance[1]];
+  }
+
+  scene.svg = renderSceneSvg(layout, {
+    artUrl: artUrlFor(root, layout.kitId, layout.buildings.map((item) => item.prefab)),
+    artSize: artSizeFor(root, layout.kitId),
+    artStyle: 'billboard',
+  });
+  scene.edited = { at: now, ops: (scene.edited?.ops ?? 0) + 1 };
+  saveScene(root, scene);
+
+  // 人的改动也要进 trace：这是"人觉得求解结果哪里不对"的样本
+  appendTrace(tracesPath(root), {
+    schema: 1,
+    id: `${scene.id}-edit-${Date.now().toString(36)}`,
+    createdAt: now,
+    origin: 'human-edit',
+    spec: scene.spec,
+    kit: { id: layout.kitId, hash: 'human-edit' },
+    steps: [{ at: now, phase: 'revise', summary, data: edit as unknown as Record<string, unknown> }],
+    // 校验结果没重跑，保留原值；`edited` 字段负责说明它已经过期
+    validation: scene.validation,
+    output: {
+      layoutHash: hashLayout(layout),
+      buildings: layout.buildings.length,
+      props: layout.props.length,
+      lots: layout.lots.length,
+    },
+    durationMs: 0,
+  });
+  return scene;
 }
 
 export function reviewScene(

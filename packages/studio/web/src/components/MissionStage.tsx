@@ -31,10 +31,12 @@ function BuildingInspector({
   scene,
   buildingId,
   onClear,
+  onFace,
 }: {
   scene: StoredScene;
   buildingId: string;
   onClear: () => void;
+  onFace: (facing: number) => void;
 }) {
   const { t } = useI18n();
   const building = scene.layout.buildings.find((item) => item.id === buildingId);
@@ -49,7 +51,7 @@ function BuildingInspector({
     ],
     [t('studio.footprint'), `${building.rect.w}×${building.rect.h}`],
     [t('studio.elevation'), String(building.elevation ?? 0)],
-    [t('studio.entrance'), building.entrance ? `${building.entrance.x},${building.entrance.y}` : '—'],
+    [t('studio.entrance'), building.entrance ? `${building.entrance[0]},${building.entrance[1]}` : '—'],
   ];
   return (
     <section className="inspector-block inspector-selected">
@@ -64,6 +66,20 @@ function BuildingInspector({
         <small>
           {building.rect.x},{building.rect.y}
         </small>
+      </div>
+      {/* 门朝哪面：四个方向比一个下拉快，也顺手能看出"现在是哪个" */}
+      <div className="facing-row" role="group" aria-label={t('studio.facing')}>
+        {FACING.map((name, index) => (
+          <button
+            key={name}
+            type="button"
+            className={`facing-btn ${building.facing === index ? 'is-on' : ''}`}
+            aria-pressed={building.facing === index}
+            onClick={() => onFace(index)}
+          >
+            {t(`studio.facing.${name}`)}
+          </button>
+        ))}
       </div>
       <dl className="kv-list">
         {rows.map(([label, value]) => (
@@ -124,6 +140,12 @@ interface MissionStageProps {
   onScene: (id: string) => void;
   selectedBuilding?: string;
   onSelectBuilding: (id?: string) => void;
+  /** 人改布局（拖建筑 / 转门）：服务端会重渲染 SVG 并把校验标成过期 */
+  onEditBuilding: (
+    edit:
+      | { op: 'move'; buildingId: string; x: number; y: number }
+      | { op: 'face'; buildingId: string; facing: number },
+  ) => void;
   markers: string[];
   request?: RequestSummary;
   busy: boolean;
@@ -158,6 +180,7 @@ export function MissionStage({
   onScene,
   selectedBuilding,
   onSelectBuilding,
+  onEditBuilding,
   markers,
   request,
   busy,
@@ -192,6 +215,21 @@ export function MissionStage({
       .sort((left, right) => right.items.length - left.items.length);
   }, [markers]);
   const [openMarker, setOpenMarker] = useState<string>();
+  /**
+   * 拖动中的建筑。
+   *
+   * 拖拽期间只改 transform，松手才提交——每个 pointermove 都发一次请求既慢，
+   * 也会让服务端反复重渲染 SVG。
+   */
+  const [drag, setDrag] = useState<{
+    id: string;
+    /** 按下时的鼠标位置：位移一律相对它算，别用元素自己的 rect——元素已经被 transform 挪走了 */
+    fromX: number;
+    fromY: number;
+    dx: number;
+    dy: number;
+    moved: boolean;
+  }>();
 
   return (
     <section className="mission-stage" aria-label={t('studio.stage')}>
@@ -292,6 +330,11 @@ export function MissionStage({
 
       {tab === 'scene' && (
         <>
+          {scene?.edited && (
+            <p className="stage-stale">
+              {t('studio.editedStale', { at: scene.edited.at.slice(0, 16).replace('T', ' ') })}
+            </p>
+          )}
           <div className="stage-stats">
             <span>
               {t('studio.requestScenes')} <strong>{request?.stats.scenes ?? scenes.length}</strong>
@@ -338,13 +381,59 @@ export function MissionStage({
                       top: `${(building.rect.y / bounds.height) * 100}%`,
                       width: `${(building.rect.w / bounds.width) * 100}%`,
                       height: `${(building.rect.h / bounds.height) * 100}%`,
+                      // 拖拽中只挪位置，松手才提交
+                      transform: drag?.id === building.id
+                        ? `translate(${drag.dx}px, ${drag.dy}px)`
+                        : undefined,
+                      cursor: drag ? 'grabbing' : 'grab',
                     }}
-                    title={building.prefab}
+                    title={`${building.prefab} · ${t('studio.dragHint')}`}
                     aria-label={building.prefab}
-                    onClick={(event) => {
+                    onPointerDown={(event) => {
                       event.stopPropagation();
-                      onSelectBuilding(building.id);
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      setDrag({
+                        id: building.id,
+                        fromX: event.clientX,
+                        fromY: event.clientY,
+                        dx: 0,
+                        dy: 0,
+                        moved: false,
+                      });
                     }}
+                    onPointerMove={(event) => {
+                      if (drag?.id !== building.id) return;
+                      const dx = event.clientX - drag.fromX;
+                      const dy = event.clientY - drag.fromY;
+                      setDrag({ ...drag, dx, dy, moved: drag.moved || Math.abs(dx) + Math.abs(dy) > 4 });
+                    }}
+                    onPointerUp={() => {
+                      if (drag?.id !== building.id) return;
+                      const { dx, dy, moved } = drag;
+                      setDrag(undefined);
+                      if (!moved) {
+                        onSelectBuilding(building.id);
+                        return;
+                      }
+                      const cells = box
+                        ? {
+                            x: Math.round((dx / box.width) * bounds.width),
+                            y: Math.round((dy / box.height) * bounds.height),
+                          }
+                        : { x: 0, y: 0 };
+                      if (cells.x === 0 && cells.y === 0) {
+                        onSelectBuilding(building.id);
+                        return;
+                      }
+                      onEditBuilding({
+                        op: 'move',
+                        buildingId: building.id,
+                        x: building.rect.x + cells.x,
+                        y: building.rect.y + cells.y,
+                      });
+                    }}
+                    onPointerCancel={() => setDrag(undefined)}
+                    onClick={(event) => event.stopPropagation()}
                   />
                 ))}
               </div>
@@ -392,6 +481,7 @@ export function MissionStage({
               scene={scene}
               buildingId={selectedBuilding}
               onClear={() => onSelectBuilding(undefined)}
+              onFace={(facing) => onEditBuilding({ op: 'face', buildingId: selectedBuilding, facing })}
             />
           )}
         </>
