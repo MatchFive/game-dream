@@ -142,7 +142,7 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
    只能写代码不能真机验收——按"不为看起来完成补 mock"的约定，先不硬做。
 2. **场景还没被游戏引用** —— `index.json` 只是接口，把场景接进 `main.tscn`（进关卡、切场景、
    传交互点）属于游戏实现，必须走 `dream request`，不能由我改 `templates/**` / `modules/**`。
-3. **跑全量素材索引** —— 机制和浏览页都通了（1 张图集 / 88 精灵），但剩下 215 张没跑
+3. **跑全量素材索引** —— 机制和浏览页都通了（现 3 张图集 / 260 精灵），但剩下 213 张没跑
    （~1300 次模型调用，且没有断点续跑）。页面里也只能看，不能触发建索引。
 
 ## 4. 待做需求
@@ -153,19 +153,23 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 
 | ID | 需求 | 价值（不做会怎样） | 验收标准 | 依赖 | 规模 |
 | --- | --- | --- | --- | --- | --- |
-| S3 | Unity 导出：`.unity` + prefab 实例 + NavMesh | 一半用户进不来；同一份 layout 只能出 Godot | Unity EditorVerifier 打开导出工程；建筑数/Marker 数与 layout 一致；NavMesh 采样到每个门 < 0.5m | 地形/墙/台阶已在 layout 层就绪 | L |
+| S3 | Unity 导出：`.unity` + prefab 实例 + NavMesh | 一半用户进不来；同一份 layout 只能出 Godot。**注意 `@gamedream/unity` 是游戏模板的 Unity 构建（compose/build/smoke），不导出场景**——`packages/scene/src/export/` 只有 `godot.ts`，场景出口目前单一 | Unity EditorVerifier 打开导出工程；建筑数/Marker 数与 layout 一致；NavMesh 采样到每个门 < 0.5m | 地形/墙/台阶已在 layout 层就绪 | L |
 
 ### P1 · 明显提升价值
 
 | ID | 需求 | 价值（不做会怎样） | 验收标准 | 依赖 | 规模 |
 | --- | --- | --- | --- | --- | --- |
+| T9 | 旧 `terrain-picks` 缺 label | 加 `label/confidence` 字段之前挑的 6 个地形没有记录，`scene assets verify` 的**语义检查对现有素材完全失效**（只能查亮度/尺寸） | 重跑那 6 个 key，`verify` 对每个地形都能打出标签并判"像不像" | T6 | S |
+| T8 | `wall` 地形缺可用素材 | 连续三次重挑裁出的窗口亮度都是 4（被导入守卫拒），城墙一直是调色板砖纹。**这是素材库缺内容，不是代码问题** | 换素材源或换 key 表，`verify --kit sect-arena` 的 wall 行有图且 `tiles-usable` 通过 | T6 | S |
+| S13 | 演武场建筑带宽度与 billboard 互压 | 建筑带宽度是常数（`setback`/`MARGIN`），`ring` 把建筑压进"环与墙之间"的窄带，立绘向上溢出后相邻两栋互相遮挡（顶排/底排最明显） | arena 支持 `bandWidth`（或按 preset 分配）；三种骨架下相邻立绘重叠不超过可接受阈值，人工看图确认顶排不互压 | — | M |
+| T7 | 道具的占地与遮挡 | 视觉上是 2×2，逻辑上只占 1 格：两棵树贴一起树冠重叠、紧邻房屋时 y_sort 偶尔错位一帧（与 S13 同族，S13 管建筑、T7 管道具） | `layout.props` 记占地格数与遮挡基准；求解器按 2 格避让 | T3 | S |
+| T2b | 跑全量素材索引（216 张） | 现在只索引了 3 张；剩下 213 张要 ~1300 次模型调用，没有断点续跑 | `--limit` 分批跑 + 已索引图集跳过；索引合并且不重花 token | T2 | S |
+| S14 | 聚落布局预设 | 只有 arena 有 `preset`；聚落仍是"换个 seed 换一种排法"，地编同样需要几副好用的街网骨架（棋盘/主街/滨水） | `preset: 'grid' / 'highstreet' / 'riverside'`，同一 prompt 三种骨架各自 10/10、nav 全通 | S3 或 — | M |
 | S10 | 场景片段/模块复用 | 逐栋生成不可控；真实关卡是"广场围合、码头区、市场街"这类模块拼的 | `segments/` 定义 + 拼装规则；trace 记录用了哪些片段 | S7 | L |
 | S8 | 世界地图与区域连接 | 只能造单点聚落；RPG 需要"多场景 + 连接" | `WorldSpec`（聚落 + 道路 + 地形带）→ 世界布局；每个聚落可单独展开；导出含区域跳转标记 | S3 或 S2 | L |
 | U1 | Studio 场景编辑（拖拽/微调） | agent 出的布局总要人修两笔；不能改就只能重生成 | 画布拖动建筑、改门朝向，保存回 layout 并写 `origin=human-edit` 的 trace | — | L |
-| T2b | 跑全量素材索引（216 张） | 现在只索引了 1 张；剩下 215 张要 ~1300 次模型调用，没有断点续跑 | `--limit` 分批跑 + 已索引图集跳过；索引合并且不重花 token | T2 | S |
-| T7 | 道具的占地与遮挡 | 视觉上是 2×2，逻辑上只占 1 格：两棵树贴一起树冠重叠、紧邻房屋时 y_sort 偶尔错位一帧 | `layout.props` 记占地格数与遮挡基准；求解器按 2 格避让 | T3 | S |
-| T4 | 地形过渡（autotile） | 草地/水岸/路面都是硬边方块，拼起来像贴图集而不是地表 | 草↔土、路↔土、水岸三类过渡瓦片；引擎内查接缝 | T1 | M |
 | R5 | 导出工程版本迁移 | Godot 小版本升级后 `.tscn`/TileSet 格式可能漂移 | 固定 `format=3` 校验 + 目标版本声明；升级时有回归用例 | — | S |
+| D1 | 真模型跑量 | `boundaries.md` 引用了 D1（真实样本），但 §4 表里没有这一行——训练与提示词优化都没有靶子 | ≥100 条真实 prompt 的 trace 进 dataset；通过率/失败分布可统计 | 模型额度 | M |
 
 ### P2 · 长期 / 外部依赖
 
@@ -199,7 +203,7 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 | 项 | 影响 | 现状 | 解法 |
 | --- | --- | --- | --- |
 | Stable Audio checkpoint | AS3 无法落地 | 节点在、模型缺 | 下载 1–4GB checkpoint（可能需 HF 授权） |
-| 美术资源 | 全量索引（215 张未跑） | 索引机制已通，只是没跑完；且缺断点续跑 | 分批跑 + 已索引跳过（T2b） |
+| 美术资源 | 全量索引（3/216 张已跑，213 未跑） | 索引机制已通，只是没跑完；且缺断点续跑 | 分批跑 + 已索引跳过（T2b） |
 | Unity 许可 | S3 只能本机验证 | 本机可 batchmode | 若要 CI 化需 self-hosted runner |
 | 真实模型额度 | D1 的样本量 | MiniMax 已配 | 按 100 条 prompt 估一下 token 成本再跑 |
 
@@ -219,7 +223,7 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 | 两种布局语法 | `kind`：聚落（village/town/city/camp）/ 空地（arena） | Done |
 | 演武场三种骨架 | `preset`：center / twin / ring | Done（页面可选） |
 | 三套 kit | village-euro / village-cn / sect-arena | Done |
-| 真美术接入 | `scene assets terrain / index / apply / props` | Done（单图集验证，215 张未跑完） |
+| 真美术接入 | `scene assets terrain / index / apply / props` | Done（3 张图集验证，213 张未跑；见 T2b） |
 | 素材体检 | `scene assets verify` | Done |
 | 交接检查 | 导出时 10 条，CLI 与 Studio 都打 | Done |
 | 场景页预览 | 真瓦片 + 真立绘 + 道具 + 门洞 + 锚点 | Done |
@@ -243,12 +247,21 @@ sect-ring       76×64  39 栋  Handoff 10/10  Godot SCENE_OK=1  nav 39/39
 riverside-town 108×76  56 栋  Handoff 10/10  Godot SCENE_OK=1  nav 56/56
 ```
 
-**已知未做**：Unity 出口（缺引擎）、`wall` 素材仍缺（重挑到的图亮度 4，被导入守卫拒了）、
-`terrain-picks.json` 里旧条目的 label 为空（语义检查对新挑的才生效）、布局预设只有 arena 有。
+**已知未做**（全部进 §4 台账，这里只留索引，避免两处各写一份）：
+
+- `S3` Unity 场景导出（`@gamedream/unity` 只做游戏模板，不导场景）
+- `T8` `wall` 地形缺可用素材（三次重挑都是亮度 4，被导入守卫拒）
+- `T9` 旧 `terrain-picks` 缺 label（语义检查对现有素材失效）
+- `S13` `ring` 建筑带过窄，立绘互压
+- `S14` 聚落还没有预设（arena 已有 center/twin/ring）
 
 ## 9. 维护约定
 
 1. 新需求先在本表加一行（ID / 价值 / 验收 / 依赖 / 规模），再动手。
 2. 完成后从"待做"删掉，把证据写进 `roadmap.md` 对应行 + `docs/evidence/`。
+3. **待做项只认 §4 表**。正文、handoff 的限制清单里提到待做，必须给 ID 并回链到表，
+   不另起一份清单——2026-11-30 就因为"§4 一张表 + §8 一句话 + handoff 一段"三处各写一份，
+   导致按记忆重复规划了一遍（把已做的 T4 又当待做、把已有的 U1/T2b 重新提了一遍）。
+4. 文档里的数字（测试数、场景数、索引张数）写的时候必须当场跑一遍；抄旧数字等于造假。
 3. 每轮开发结束更新第 1 节的硬指标数字（测试数、nav、tiles）。
 4. 与 roadmap 冲突时，以 roadmap 的验收标准为准；本表只决定顺序。
