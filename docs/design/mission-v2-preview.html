@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>GameDream · 任务页 v2 预览</title>
+<style>
+  :root{
+    --bg:#f5f2ec; --panel:#fff; --panel-2:#faf8f4; --panel-3:#f0ece4;
+    --line:#e5dfd5; --line-strong:#d3cbbe;
+    --text:#1d1c19; --muted:#6d675e; --dim:#7b756b;
+    --lime:#5f7051; --coral:#9a5345; --amber:#8f713d; --cyan:#64717a;
+    --sans:"Aptos","Segoe UI",ui-sans-serif,system-ui,sans-serif;
+    --mono:"Cascadia Code","SFMono-Regular",Consolas,ui-monospace,monospace;
+    --r:12px;
+    --shadow:0 1px 2px rgba(29,28,25,.04),0 10px 30px rgba(29,28,25,.05);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--text);font:13px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+
+  .topbar{height:52px;display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:8px;font:600 12px/1 var(--mono);letter-spacing:.12em;color:var(--muted)}
+  .brand i{width:18px;height:18px;border-radius:5px;background:var(--text);display:block}
+  .topbar .spacer{flex:1}
+  .topbar .chip{padding:4px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font:11px/1.4 var(--mono)}
+
+  .grid{display:grid;grid-template-columns:420px minmax(0,1fr);height:calc(100dvh - 52px);overflow:hidden}
+
+  /* ───────── 左：会话 ───────── */
+  .chat{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-right:1px solid var(--line)}
+  .chat-head{padding:12px 14px 10px;border-bottom:1px solid var(--line)}
+  .req{display:flex;align-items:center;gap:8px}
+  .req h1{margin:0;font:600 13px/1.4 var(--sans);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .req .dot{width:7px;height:7px;border-radius:50%;background:var(--amber);flex:none}
+  .icon-btn{width:26px;height:26px;display:grid;place-items:center;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--dim);cursor:pointer;font:12px/1 var(--mono)}
+  .icon-btn:hover{background:var(--panel-3);color:var(--text)}
+
+  .progress{margin-top:10px}
+  .progress-top{display:flex;align-items:center;gap:8px;font:11px/1.4 var(--mono);color:var(--muted);cursor:pointer}
+  .bar{flex:1;height:4px;border-radius:999px;background:var(--panel-3);overflow:hidden}
+  .bar span{display:block;height:100%;width:50%;background:var(--lime);border-radius:999px}
+  .plan{margin:8px 0 0;padding:0;list-style:none;display:none}
+  .plan.open{display:block}
+  .plan li{display:flex;gap:7px;align-items:flex-start;padding:2px 0;font:11px/1.5 var(--sans);color:var(--muted)}
+  .plan li .st{width:6px;height:6px;border-radius:50%;margin-top:6px;flex:none;background:var(--line-strong)}
+  .plan li.done .st{background:var(--lime)}
+  .plan li.active .st{background:var(--amber)}
+  .plan li.done{color:var(--dim);text-decoration:line-through;text-decoration-color:var(--line-strong)}
+
+  .flow{flex:1;min-height:0;overflow:auto;padding:12px 14px 18px;display:flex;flex-direction:column;gap:10px}
+  .msg-you{max-width:100%}
+  .msg-you .tag{display:inline-block;margin-bottom:3px;padding:1px 6px;border-radius:4px;background:var(--panel-3);color:var(--muted);font:9px/1.4 var(--mono)}
+  .msg-you p{margin:0;font-size:12.5px}
+  .msg-sys{color:var(--dim);font:10.5px/1.6 var(--mono);padding-left:2px}
+
+  .step{display:flex;gap:8px;align-items:flex-start}
+  .step .mark{width:12px;flex:none;text-align:center;font:10px/1.9 var(--mono);color:var(--dim)}
+  .step .body{flex:1;min-width:0}
+  .step-head{display:flex;align-items:baseline;gap:7px;cursor:pointer}
+  .step-head .name{font:10.5px/1.6 var(--mono);color:var(--text)}
+  .step-head .arg{font:10.5px/1.6 var(--mono);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .step-head .dur{margin-left:auto;font:9.5px/1.6 var(--mono);color:var(--dim);flex:none}
+  .step.open .step-head .arg{white-space:normal}
+  .step-out{display:none;margin:5px 0 2px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);overflow:hidden}
+  .step.open .step-out{display:block}
+  .step-out .ln{display:flex;gap:8px;padding:5px 9px;font:10px/1.6 var(--mono);border-bottom:1px solid var(--line)}
+  .step-out .ln:last-child{border-bottom:none}
+  .step-out .ln b{color:var(--dim);font-weight:400;flex:none;width:26px}
+  .step-out pre{margin:0;padding:7px 9px;max-height:150px;overflow:auto;font:10px/1.6 var(--mono);color:var(--muted);white-space:pre-wrap}
+  .diff{display:flex;gap:8px;align-items:center;margin-top:3px;font:10px/1.5 var(--mono)}
+  .diff .add{color:var(--lime)}
+  .diff .del{color:var(--coral)}
+  .diff a{color:var(--cyan);text-decoration:none;border-bottom:1px dotted var(--line-strong)}
+  .done-line{display:flex;gap:8px;align-items:flex-start;margin-top:4px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel-2)}
+  .done-line .mark{color:var(--lime)}
+  .done-line p{margin:0;font-size:12px}
+  .done-line small{display:block;margin-top:2px;color:var(--dim);font:10px/1.6 var(--mono)}
+
+  .composer{border-top:1px solid var(--line);padding:10px 12px 12px;background:var(--panel)}
+  .composer textarea{
+    width:100%;min-height:56px;max-height:140px;resize:none;padding:9px 10px;
+    border:1px solid var(--line);border-radius:10px;background:var(--panel-2);
+    color:var(--text);font:12.5px/1.6 var(--sans);outline:none;
+  }
+  .composer textarea:focus{border-color:var(--line-strong);background:var(--panel)}
+  .composer-row{display:flex;align-items:center;gap:8px;margin-top:8px}
+  .composer-row .sel{
+    display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border:1px solid var(--line);
+    border-radius:8px;color:var(--muted);font:10px/1.4 var(--mono);cursor:pointer;background:var(--panel-2);
+  }
+  .composer-row .grow{flex:1}
+  .send{width:30px;height:30px;border-radius:8px;border:none;background:var(--text);color:#fff;cursor:pointer;font:14px/1 var(--mono)}
+  .hint{margin:6px 2px 0;color:var(--dim);font:9.5px/1.5 var(--mono)}
+
+  /* ───────── 右：舞台 ───────── */
+  .stage{display:flex;flex-direction:column;min-height:0;padding:12px 14px;gap:10px}
+  .stage-head{display:flex;align-items:center;gap:10px}
+  .tabs{display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2)}
+  .tab{padding:4px 11px;border:none;border-radius:6px;background:transparent;color:var(--dim);font:11px/1.3 var(--sans);cursor:pointer}
+  .tab.on{background:var(--panel);color:var(--text);box-shadow:var(--shadow)}
+  .stage-actions{margin-left:auto;display:flex;gap:4px}
+  .stage-actions .icon-btn{width:30px;height:30px;border:1px solid var(--line);background:var(--panel)}
+  .pane{flex:1;min-height:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden;display:flex;flex-direction:column}
+  .pane[hidden]{display:none}
+  .pane-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);color:var(--muted);font:10px/1.5 var(--mono)}
+  .pane-body{flex:1;min-height:0;overflow:auto;padding:12px}
+  .shot{
+    height:100%;min-height:320px;border-radius:10px;border:1px dashed var(--line-strong);
+    background:repeating-linear-gradient(45deg,var(--panel-2),var(--panel-2) 12px,var(--panel-3) 12px,var(--panel-3) 24px);
+    display:grid;place-items:center;color:var(--dim);font:11px/1.8 var(--mono);text-align:center;
+  }
+  .strip{display:flex;gap:6px;padding:8px 12px;border-top:1px solid var(--line);flex-wrap:wrap}
+  .thumb{padding:4px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel-2);color:var(--muted);font:10px/1.4 var(--mono)}
+  .thumb.on{border-color:var(--line-strong);color:var(--text);background:var(--panel)}
+  .scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+  .scene{border:1px solid var(--line);border-radius:10px;background:var(--panel-2);padding:10px}
+  .scene strong{display:block;font:600 12px/1.4 var(--sans)}
+  .scene small{color:var(--dim);font:10px/1.6 var(--mono)}
+  .verify{font:10.5px/1.7 var(--mono);color:var(--muted);white-space:pre-wrap;margin:0}
+  .markers{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .mk{padding:2px 7px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font:9.5px/1.6 var(--mono)}
+  .mk b{color:var(--text);font-weight:600;margin-left:4px}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <span class="brand"><i></i> GAMEDREAM · STUDIO</span>
+  <span class="chip">test</span>
+  <span class="chip">godot-42</span>
+  <span class="spacer"></span>
+  <span class="chip">ComfyUI 在线</span>
+</div>
+
+<div class="grid">
+  <!-- 左：会话 -->
+  <section class="chat">
+    <div class="chat-head">
+      <div class="req">
+        <span class="dot"></span>
+        <h1>多建几个不同的战斗场景，不同的环境氛围</h1>
+        <button class="icon-btn" title="切换需求">▾</button>
+        <button class="icon-btn" title="更多">⋯</button>
+      </div>
+
+      <div class="progress">
+        <div class="progress-top" onclick="this.parentElement.querySelector('.plan').classList.toggle('open')">
+          <span>3/6</span>
+          <span class="bar"><span></span></span>
+          <span>计划 ▾</span>
+        </div>
+        <ul class="plan">
+          <li class="done"><span class="st"></span>搭建项目骨架并建立基线验证</li>
+          <li class="done"><span class="st"></span>设计多战斗场景数据表</li>
+          <li class="done"><span class="st"></span>实现场景环境氛围系统</li>
+          <li class="active"><span class="st"></span>实现多场景推进与关卡切换流程</li>
+          <li><span class="st"></span>接入场景专属敌人波次与 BOSS 阶段</li>
+          <li><span class="st"></span>验证、运行试玩并检查 diff</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="flow">
+      <div class="msg-you">
+        <span class="tag">你</span>
+        <p>多建几个不同的战斗场景，不同的环境氛围。可以使用 comfyui 制作美术素材</p>
+      </div>
+      <div class="msg-sys">开始执行 · 第 2 轮 · deepseek-flash</div>
+
+      <div class="step">
+        <span class="mark">◆</span>
+        <div class="body">
+          <div class="step-head"><span class="name">思考</span><span class="arg">先看清现有场景表结构，再决定新增几套</span><span class="dur">0.8s</span></div>
+        </div>
+      </div>
+
+      <div class="step open">
+        <span class="mark">●</span>
+        <div class="body">
+          <div class="step-head" onclick="this.parentElement.parentElement.classList.toggle('open')">
+            <span class="name">read_file</span><span class="arg">game/scenes/index.json</span><span class="dur">0.1s</span>
+          </div>
+          <div class="step-out">
+            <div class="ln"><b>OUT</b><span>lines 1-45 of 45</span></div>
+            <pre>{
+  "scenes": [
+    { "id": "riverside-town", "name": "河湾茶乡", "enemies": 3 },
+    { "id": "sect-arena",     "name": "演武场",   "enemies": 5 }
+  ]
+}</pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="step">
+        <span class="mark">●</span>
+        <div class="body">
+          <div class="step-head" onclick="this.parentElement.parentElement.classList.toggle('open')">
+            <span class="name">write_file</span><span class="arg">game/scenes/index.json</span><span class="dur">0.2s</span>
+          </div>
+          <div class="diff"><span class="add">+18</span><span class="del">−4</span><a href="#">查看差异</a></div>
+        </div>
+      </div>
+
+      <div class="step">
+        <span class="mark">●</span>
+        <div class="body">
+          <div class="step-head"><span class="name">verify</span><span class="arg">scene · nav · props</span><span class="dur">运行中</span></div>
+        </div>
+      </div>
+
+      <div class="step">
+        <span class="mark" style="color:var(--coral)">✕</span>
+        <div class="body">
+          <div class="step-head"><span class="name">compose</span><span class="arg">缺少 modules/scene.ambience</span><span class="dur">失败</span></div>
+          <div class="msg-sys">工具失败不等于任务失败，下一步会自动补模块</div>
+        </div>
+      </div>
+
+      <div class="done-line">
+        <span class="mark">◆</span>
+        <div>
+          <p>已完成：新增 3 个战斗场景，环境氛围随场景切换</p>
+          <small>3 个文件 +36 −9 · 验收标记 12 项 · 用时 2m14s</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <textarea placeholder="继续描述要改什么，例如：把第三个场景换成雪原，敌人速度降一点">把第三个场景换成雪原，敌人速度降一点</textarea>
+      <div class="composer-row">
+        <span class="sel">deepseek-flash ▾</span>
+        <span class="sel">自动执行 ▾</span>
+        <span class="grow"></span>
+        <button class="send" title="发送">↑</button>
+      </div>
+      <p class="hint">Enter 发送 · Shift+Enter 换行 · 运行中也能发，会当作打断</p>
+    </div>
+  </section>
+
+  <!-- 右：舞台 -->
+  <section class="stage">
+    <div class="stage-head">
+      <div class="tabs">
+        <button class="tab on" data-pane="preview" onclick="pick(this)">预览</button>
+        <button class="tab" data-pane="scenes" onclick="pick(this)">场景</button>
+        <button class="tab" data-pane="verify" onclick="pick(this)">验证</button>
+      </div>
+      <div class="stage-actions">
+        <button class="icon-btn" title="播放">▶</button>
+        <button class="icon-btn" title="截图">▣</button>
+        <button class="icon-btn" title="视觉复核">✓</button>
+        <button class="icon-btn" title="导出场景">↓</button>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="preview">
+      <div class="pane-head"><span>构建截图 · 2 分钟前</span></div>
+      <div class="pane-body"><div class="shot">游戏帧<br /><span style="font-size:10px">（这里放现有的 iframe / 截图）</span></div></div>
+      <div class="strip">
+        <span class="thumb on">构建截图</span>
+        <span class="thumb">河湾茶乡</span>
+        <span class="thumb">演武场</span>
+        <span class="thumb">雪原哨站</span>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="scenes" hidden>
+      <div class="pane-head"><span>3 个场景 · 通过 2 · 导出 1</span></div>
+      <div class="pane-body">
+        <div class="scenes">
+          <div class="scene"><strong>河湾茶乡</strong><small>56 栋 · 通过 · 导出 ×1</small></div>
+          <div class="scene"><strong>演武场</strong><small>39 栋 · 通过</small></div>
+          <div class="scene"><strong>雪原哨站</strong><small>24 栋 · 待验证</small></div>
+        </div>
+        <div class="markers">
+          <span class="mk">ARENA<b>4</b></span>
+          <span class="mk">ARTIFACT<b>12</b></span>
+          <span class="mk">BOSS<b>2</b></span>
+          <span class="mk">SCENE<b>16</b></span>
+          <span class="mk">HUD<b>8</b></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="verify" hidden>
+      <div class="pane-head"><span>最近一次验证 · 通过</span></div>
+      <div class="pane-body">
+        <pre class="verify">SCENE_OK=1  nav 56/56  props 60
+scene riverside-town  buildings 56  gates 2
+GAMEDREAM_ARENA_ART_OK
+GAMEDREAM_SCENE_ENV_SWITCHED</pre>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  function pick(btn) {
+    document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('on', tab === btn));
+    document.querySelectorAll('.pane').forEach((pane) => {
+      pane.hidden = pane.dataset.pane !== btn.dataset.pane;
+    });
+  }
+</script>
+</body>
+</html>
