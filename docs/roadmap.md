@@ -122,6 +122,7 @@
 |---|---|---|---|
 | AS7 | ComfyUI 工作流目录 | 一个工作流一个 JSON（name/description/kind/graph/bindings），UI 选择，Agent 可保存；旧单文件 fallback | Done |
 | AS9 | 素材画布迁 React Flow（v13）：节点=React 组件（图片+prompt 摘要+label），parentId→虚线 Edge；拖拽 `onNodeDragStop` 回写坐标；NodeToolbar 选中浮出 编辑/去背景/删除；就地编辑面板（最小 320px，Ctrl+Enter 提交）；Shift 多选/框选/Delete 删除；按代际整理 | Done |
+| AS10 | 画布编辑能力：NodeResizer 拖边缘改宽度（只提交 width，高度由图片比例带出，120–560）；拖动吸附 16px 网格；小地图仅在节点 > 12 时出现（少量节点时视口遮罩会盖满缩略图） | Done |
 | AS8 | 素材批量与 Asset Agent | 多行批量生成、素材 Agent 工具（生成/批量/图集/入构建/保存工作流）、事件与自动上画布 | Done |
 | AS9 | 多 MCP / 多 skills | 多 server 命名空间、项目/全局配置发现、Claude Code `.claude/skills`、Studio 设置与 Agent 传递 | Done |
 | AS10 | Studio 视觉简化与路径选择 | 暖白/墨黑/单一橄榄色主题；设置页所有路径支持本机文件/文件夹选择器，skills/MCP 为可增删列表 | Done |
