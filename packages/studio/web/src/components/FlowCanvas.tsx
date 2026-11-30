@@ -59,6 +59,12 @@ interface CanvasApi {
   remove: (node: CanvasNode) => void;
   resize: (node: CanvasNode, width: number) => void;
   variants: (node: CanvasNode) => void;
+  rename: (node: CanvasNode, title: string) => void;
+  renamingId?: string;
+  renameText: string;
+  setRenameText: (value: string) => void;
+  startRename: (node: CanvasNode) => void;
+  cancelRename: () => void;
 }
 
 const CanvasApiContext = createContext<CanvasApi | null>(null);
@@ -126,7 +132,31 @@ function AssetNode({ data, selected }: NodeProps) {
       ) : (
         <div className="rf-node-missing">{node.kind}</div>
       )}
-      <span className="rf-node-label">{asset?.name ?? node.kind}</span>
+      {api?.renamingId === node.id ? (
+        <input
+          className="rf-node-rename"
+          value={api.renameText}
+          autoFocus
+          onPointerDown={(event) => event.stopPropagation()}
+          onChange={(event) => api.setRenameText(event.target.value)}
+          onBlur={() => api.rename(node, api.renameText)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') api.rename(node, api.renameText);
+            if (event.key === 'Escape') api.cancelRename();
+          }}
+        />
+      ) : (
+        <span
+          className="rf-node-label"
+          title={api?.renamingId ? undefined : '双击改名'}
+          onDoubleClick={(event) => {
+            event.stopPropagation();
+            api?.startRename(node);
+          }}
+        >
+          {node.title ?? asset?.name ?? node.kind}
+        </span>
+      )}
 
       {editing && (
         <div
@@ -196,6 +226,7 @@ function FlowCanvasInner({
   onRemoveBackground,
   onResize,
   onVariants,
+  onRename,
   handleRef,
 }: {
   nodes: CanvasNode[];
@@ -209,6 +240,7 @@ function FlowCanvasInner({
   onRemoveBackground: (node: CanvasNode) => void;
   onResize: (id: string, width: number) => void;
   onVariants: (node: CanvasNode) => void;
+  onRename: (id: string, title: string) => void;
   handleRef: Ref<FlowCanvasHandle>;
 }) {
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<Node>([]);
@@ -239,7 +271,7 @@ function FlowCanvasInner({
       nodes
         .map(
           (node) =>
-            `${node.id}:${node.width}:${node.x},${node.y}:${node.prompt ? node.prompt.length : 0}:${node.assetId ?? ''}`,
+            `${node.id}:${node.width}:${node.x},${node.y}:${node.title ?? ''}:${node.prompt ? node.prompt.length : 0}:${node.assetId ?? ''}`,
         )
         .join('|'),
     [nodes],
@@ -262,6 +294,8 @@ function FlowCanvasInner({
 
   const [editingId, setEditingId] = useState<string>();
   const [editText, setEditText] = useState('');
+  const [renamingId, setRenamingId] = useState<string>();
+  const [renameText, setRenameText] = useState('');
 
   const api = useMemo<CanvasApi>(
     () => ({
@@ -289,8 +323,36 @@ function FlowCanvasInner({
       },
       resize: (node, width) => onResize(node.id, width),
       variants: (node) => onVariants(node),
+      renamingId,
+      renameText,
+      setRenameText,
+      startRename: (node) => {
+        setRenamingId(node.id);
+        setRenameText(node.title ?? '');
+      },
+      cancelRename: () => setRenamingId(undefined),
+      rename: (node, title) => {
+        const next = title.trim();
+        setRenamingId(undefined);
+        // 空名字等于不改，别把节点的名字清成空白
+        if (next && next !== node.title) onRename(node.id, next);
+      },
     }),
-    [selectedNodeId, editingId, generating, editText, onSelect, onEdit, onRemoveBackground, onDelete, onResize, onVariants],
+    [
+      selectedNodeId,
+      editingId,
+      generating,
+      editText,
+      onSelect,
+      onEdit,
+      onRemoveBackground,
+      onDelete,
+      onResize,
+      onVariants,
+      renamingId,
+      renameText,
+      onRename,
+    ],
   );
 
   useImperativeHandle(
@@ -362,6 +424,7 @@ function FlowCanvasInner({
           onPaneClick={() => {
             onSelect(undefined);
             setEditingId(undefined);
+            setRenamingId(undefined);
           }}
           onNodesDelete={(deleted) => {
             for (const node of deleted) onDelete(node.id);

@@ -94,6 +94,11 @@ export interface ComfyJob {
   id: string;
   status: ComfyJobStatus;
   prompt: string;
+  /**
+   * 显示名。调用方（画布）按内容起好名字传进来；
+   * 没传就从 prompt 里猜——但猜出来的名字永远不如"生成它的那个人"取得准。
+   */
+  name?: string;
   transparent: boolean;
   seed: number;
   createdAt: string;

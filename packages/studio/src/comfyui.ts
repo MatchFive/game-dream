@@ -29,14 +29,30 @@ const AUDIO_MODELS = {
   vae: 'minimax_music3_dav.safetensors',
 };
 
+/**
+ * 从 prompt 猜一个名字（调用方没给时的兜底）。
+ *
+ * 原来这里把所有非 ASCII 字符替换成空格，于是**中文 prompt 一律得到
+ * "Generated asset"**——整个素材库全是这个名字，编号靠后缀区分。
+ * 现在中文直接取前若干字，英文仍然取前几个词。
+ */
 function generatedName(prompt: string): string {
-  const words = prompt
-    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
-    .split(/\s+/)
-    .filter((word) => word.length > 2)
-    .slice(0, 4)
-    .join(' ');
+  const cleaned = prompt
+    .replace(/[^\p{Script=Han}a-zA-Z0-9\s-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'Generated asset';
+  if (/[\u4e00-\u9fff]/.test(cleaned)) {
+    return cleaned.replace(/\s+/g, '').slice(0, 16);
+  }
+  const words = cleaned.split(/\s+/).filter((word) => word.length > 2).slice(0, 4).join(' ');
   return words ? words.replace(/\b\w/g, (letter) => letter.toUpperCase()) : 'Generated asset';
+}
+
+/** job 自己带了名字就用它；只有没带时才从 prompt 猜 */
+function jobName(job: { name?: string; prompt: string }): string {
+  const own = job.name?.trim();
+  return own ? own : generatedName(job.prompt);
 }
 
 export class ComfyRunner {
@@ -215,7 +231,7 @@ export class ComfyRunner {
       mkdirSync(this.generatedDir, { recursive: true });
       const file = join(this.generatedDir, `${job.id}.png`);
       writeFileSync(file, bytes);
-      const name = generatedName(job.prompt);
+      const name = jobName(job);
       const displayName = job.batchSize && job.batchSize > 1
         ? `${name} ${job.variant ?? 1}`
         : name;
@@ -357,6 +373,8 @@ export class ComfyWorkflowRunner {
     seed?: number;
     /** 图生图：已经上传到 ComfyUI 的文件名 */
     image?: string;
+    /** 显示名（画布按内容/操作起好的名字），不传就从 prompt 猜 */
+    name?: string;
   }): ComfyJob {
     const workflowId = input.workflowId ?? this.registry.defaultId('image');
     if (!workflowId) throw new Error('no ComfyUI workflow is available');
@@ -368,6 +386,7 @@ export class ComfyWorkflowRunner {
       status: 'queued',
       prompt: input.prompt,
       transparent: input.transparent,
+      ...(input.name ? { name: input.name } : {}),
       seed: input.seed ?? Math.floor(Math.random() * 2_147_483_647),
       createdAt: now,
       updatedAt: now,
@@ -406,6 +425,8 @@ export class ComfyWorkflowRunner {
       cfg?: number;
       seed?: number;
       image?: string;
+      /** 显示名；批量时会自动补 " 1/2/3/4" */
+      name?: string;
     } = {},
   ): ComfyJob[] {
     const requested = Number.isFinite(count) ? Math.trunc(count) : 1;
@@ -584,7 +605,7 @@ export class ComfyWorkflowRunner {
       mkdirSync(this.generatedDir, { recursive: true });
       const file = join(this.generatedDir, `${job.id}${extension}`);
       writeFileSync(file, bytes);
-      const name = generatedName(job.prompt);
+      const name = jobName(job);
       const displayName = job.batchSize && job.batchSize > 1
         ? `${name} ${job.variant ?? 1}`
         : name;
@@ -787,7 +808,7 @@ export class ComfyAudioRunner {
       writeFileSync(
         join(this.generatedDir, `${job.id}.json`),
         `${JSON.stringify({
-          name: generatedName(job.prompt),
+          name: jobName(job),
           prompt: job.prompt,
           seed: job.seed,
           duration: job.duration,

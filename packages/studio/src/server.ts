@@ -2241,6 +2241,8 @@ async function handleApi(
       steps?: unknown;
       /** 图生图：以这张素材为输入（会先上传到 ComfyUI） */
       imageAssetId?: unknown;
+      /** 素材显示名：画布按内容/操作起好后传进来，比从 prompt 猜准得多 */
+      name?: unknown;
     };
     try {
       body = (await readJson(request)) as typeof body;
@@ -2323,7 +2325,9 @@ async function handleApi(
       if (!Number.isFinite(n)) return undefined;
       return Math.max(min, Math.min(max, Math.trunc(n)));
     };
+    const requestedName = typeof body.name === 'string' ? body.name.trim().slice(0, 60) : '';
     const knobs = {
+      ...(requestedName ? { name: requestedName } : {}),
       ...(typeof body.negative === 'string' ? { negative: body.negative.slice(0, 2000) } : {}),
       ...(num(body.width, 256, 2048) !== undefined ? { width: num(body.width, 256, 2048) } : {}),
       ...(num(body.height, 256, 2048) !== undefined ? { height: num(body.height, 256, 2048) } : {}),

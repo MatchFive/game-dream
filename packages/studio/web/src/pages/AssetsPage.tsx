@@ -8,6 +8,7 @@ import { Icon } from '../components/Sprite';
 import { PageHeader, PageTabs } from '../components/PageHeader';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
+import { deriveTitle, derivedTitle, uniqueTitle } from '../lib/naming';
 import type { CanvasNode, ComfyJob, StudioAsset } from '../api/types';
 
 const KINDS = ['all', 'concept', 'sprite', 'screenshot', 'audio'] as const;
@@ -113,6 +114,32 @@ export function AssetsPage() {
   );
 
   /**
+   * 老节点补名字：命名是后加的，之前建出来的节点没有 title。
+   *
+   * 只补一次——补完所有节点都有 title，这段就再也不会命中。
+   * 用 prompt 提；没有 prompt 就用素材名（至少比 "Generated asset 4" 强）。
+   */
+  useEffect(() => {
+    if (nodes.length === 0) return;
+    const missing = nodes.filter((node) => !node.title?.trim());
+    if (missing.length === 0) return;
+    const taken = new Set(nodes.map((node) => node.title ?? '').filter(Boolean));
+    const filled = nodes.map((node) => {
+      if (node.title?.trim()) return node;
+      const asset = assets.find((item) => item.id === node.assetId);
+      const base = node.prompt ? deriveTitle(node.prompt) : (asset?.name ?? '');
+      if (!base) return node;
+      const title = uniqueTitle(base, taken);
+      taken.add(title);
+      return { ...node, title };
+    });
+    if (filled.some((node, index) => node !== nodes[index])) {
+      setNodes(filled);
+      persist(filled);
+    }
+  }, [nodes, assets, persist]);
+
+  /**
    * 把一批生成的图放到画布上，并记下每一张的来历。
    *
    * 一次生成多张时它们共享同一个 parentId、横向排成兄弟——这样"同一次生成的变体"
@@ -120,6 +147,7 @@ export function AssetsPage() {
    */
   const addGeneratedNodes = useCallback(
     (
+      meta: { titleBase: string },
       items: Array<{
         assetId: string;
         prompt?: string;
@@ -146,10 +174,18 @@ export function AssetsPage() {
         : centerX - totalWidth / 2 + stagger;
       const baseY = parent ? parent.y + nodeHeight(parent) + 96 : centerY - 120 + stagger;
 
-      const created: CanvasNode[] = items.map((item, index) => ({
+      // 批量时按 "名 1/2/3/4" 编号，和服务端的素材名保持一致；
+      // 重名（同一句话点了两次）往后加序号，画布上不留两个一样的名字。
+      const taken = nodes.map((node) => node.title ?? '');
+      const created: CanvasNode[] = items.map((item, index) => {
+        const base = items.length > 1 ? `${meta.titleBase} ${index + 1}` : meta.titleBase;
+        const title = uniqueTitle(base, taken);
+        taken.push(title);
+        return {
         id: `gen-${item.assetId}-${Date.now().toString(36)}-${index}`,
         kind: 'asset' as const,
         assetId: item.assetId,
+        title,
         x: Math.max(80, Math.round(baseX + index * (width + gap))),
         y: Math.max(80, Math.round(baseY)),
         width,
@@ -160,7 +196,8 @@ export function AssetsPage() {
         ...(item.workflowId ? { workflowId: item.workflowId } : {}),
         status: 'done' as const,
         createdAt: new Date().toISOString(),
-      }));
+        };
+      });
 
       setNodes((current) => {
         const next = [...current, ...created];
@@ -244,11 +281,21 @@ export function AssetsPage() {
   }
 
   /** 用节点自己的 prompt 重生成，新图以它为父节点落下 */
+  /** 节点现在的名字：老节点可能没 title，用 prompt 提一个，别让派生名变成"undefined_去背景" */
+  function nodeTitleOf(node: CanvasNode): string {
+    if (node.title?.trim()) return node.title.trim();
+    if (node.prompt?.trim()) return deriveTitle(node.prompt);
+    const asset = assets.find((item) => item.id === node.assetId);
+    return asset?.name ?? '素材';
+  }
+
   function editNode(node: CanvasNode, prompt: string) {
     void generate({
       prompt,
       imageAssetId: node.assetId,
       parentId: node.id,
+      titleBase: nodeTitleOf(node),
+      titleSuffix: t('assets.actionEdit'),
       ...(node.params?.width ? { width: String(node.params.width) } : {}),
       ...(node.params?.height ? { height: String(node.params.height) } : {}),
     });
@@ -267,6 +314,8 @@ export function AssetsPage() {
       imageAssetId: node.assetId,
       parentId: node.id,
       count: 4,
+      titleBase: nodeTitleOf(node),
+      titleSuffix: t('assets.actionVariant'),
     });
   }
 
@@ -276,7 +325,16 @@ export function AssetsPage() {
       prompt: t('assets.removeBgPrompt'),
       imageAssetId: node.assetId,
       parentId: node.id,
+      titleBase: nodeTitleOf(node),
+      titleSuffix: t('assets.actionRemoveBg'),
     });
+  }
+
+  /** 改名只动节点标题；素材文件名不动（改文件名会让索引和引用全失效） */
+  function renameNode(id: string, title: string) {
+    const next = nodes.map((node) => (node.id === id ? { ...node, title } : node));
+    setNodes(next);
+    persist(next);
   }
 
   function addToCanvas(asset: StudioAsset) {
@@ -289,6 +347,7 @@ export function AssetsPage() {
         return { x: Math.round(view.x - 90), y: Math.round(view.y - 90) };
       })(),
       width: 180,
+      title: uniqueTitle(asset.name || deriveTitle(asset.prompt ?? ''), nodes.map((node) => node.title ?? '')),
       // 手动拖进来的也记下它自己的 prompt（如果有），否则 inspector 里就是空的
       ...(asset.prompt ? { prompt: asset.prompt } : {}),
       ...(asset.width && asset.height ? { height: Math.round((180 * asset.height) / asset.width) } : {}),
@@ -335,12 +394,22 @@ export function AssetsPage() {
     imageAssetId?: string;
     /** 覆盖下方生成栏的"数量"（节点上的"变体 ×4"用） */
     count?: number;
+    /** 名字的前半截：默认从 prompt 提 */
+    titleBase?: string;
+    /** 派生操作的短标签（去背景 / 变体 / 编辑），会拼成 `父名_标签` */
+    titleSuffix?: string;
   }) {
     const activePrompt = (override?.prompt ?? prompt).trim();
     if (!activePrompt) {
       toast.push(t('assets.promptRequired'), 'error');
       return;
     }
+    // 名字在这里定一次：传给服务端当素材名，也用来做节点标题。
+    // 派生节点不重新起名，而是父名 + 操作后缀。
+    const titleBase = override?.titleBase?.trim() || deriveTitle(activePrompt);
+    const requestName = override?.titleSuffix
+      ? derivedTitle(titleBase, override.titleSuffix)
+      : titleBase;
     setGenerating(true);
     try {
       if (mode === 'animation') {
@@ -355,6 +424,7 @@ export function AssetsPage() {
           sfx: mode === 'sfx',
           duration: mode === 'image' ? undefined : duration,
           workflowId: mode === 'image' || mode === 'audio' ? workflowId || undefined : undefined,
+          name: requestName,
           ...(override?.imageAssetId ? { imageAssetId: override.imageAssetId } : {}),
           ...(mode === 'image' && (override?.width ?? width).trim()
             ? { width: Number(override?.width ?? width) }
@@ -374,6 +444,7 @@ export function AssetsPage() {
         const finished = done.filter((item): item is ComfyJob => Boolean(item?.assetId));
         if (finished.length > 0) {
           addGeneratedNodes(
+            { titleBase: requestName },
             finished.map((item) => ({
               assetId: item.assetId as string,
               prompt: activePrompt,
@@ -616,6 +687,7 @@ export function AssetsPage() {
             onRemoveBackground={removeNodeBackground}
             onResize={resizeNode}
             onVariants={variantNodes}
+            onRename={renameNode}
           />
 
           <div className="generate-dock">
