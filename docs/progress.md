@@ -46,7 +46,7 @@
 
 ```
 pnpm typecheck / build              9 包通过
-pnpm test                           489 passed / 15 skipped / 0 failed
+pnpm test                           566 passed / 15 skipped / 0 failed
 scene 三示例（河湾村/石十字镇/湖畔小村）  闸门全 PASS，入口可达率 1.0
 真实 Godot 4.4.1 导出（六场景）      nav 32/32、65/65、15/15、33/33、60/60、72/72
 CI scene-export job                 有引擎跑真机加载；无引擎仍导出六工程做结构核对并写明 skip
@@ -61,6 +61,10 @@ Studio 导出按钮（产品路径）          26 实例 / 6912 地形格 / nav 
 CLI `--project` 建进真实工程        0 ERROR；res://game/scenes/harbour-quarter；工程根 project.godot 未改
 badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 24 带 unmet；missing-required×3、no-buildings×3
 真模型重跑两条"路宽"需求            2/2 过闸门，unmet 归零（宽阔→6、狭窄→2/1/13）
+交接检查（2026-11-30）              三个场景全部 10/10：sect-arena-art / sect-twin / riverside-town
+  真美术导出（两套 kit）            地形 6 种 + prefab 6 个 + 道具 5 种真图；Godot nav 35/35、18/18、56/56
+  骨架 preset                       center（中心台）/ twin（双台对峙），页面与 CLI 都能选，重解不调模型
+  素材体检 `scene assets verify`    14~15 项，语义（"灰石板路"不像 water）/ 重复（两栋楼同一张图）都能报
 ```
 
 ## 2. 现在能做什么
@@ -206,7 +210,42 @@ badcase 看板（演示数据可复现）       29 场景 / 26 过 / 3 未过 / 
 - 不在 Unity 出口跑通前启动 UE/3D：先让第二个出口真的可用，再摊第三条链路。
 - 不为"看起来完成"补 mock：宁可在表里标 Blocked。
 
-## 8. 维护约定
+## 8. 场景交付（2026-11-30）
+
+这一轮把"能生成场景"推进到"**能交给地编接手**"，操作文档见 [`handoff.md`](handoff.md)。
+
+| 能力 | 位置 | 状态 |
+| --- | --- | --- |
+| 两种布局语法 | `kind`：聚落（village/town/city/camp）/ 空地（arena） | Done |
+| 演武场两种骨架 | `preset`：center / twin | Done（页面可选） |
+| 三套 kit | village-euro / village-cn / sect-arena | Done |
+| 真美术接入 | `scene assets terrain / index / apply / props` | Done（单图集验证，215 张未跑完） |
+| 素材体检 | `scene assets verify` | Done |
+| 交接检查 | 导出时 10 条，CLI 与 Studio 都打 | Done |
+| 场景页预览 | 真瓦片 + 真立绘 + 道具 + 门洞 + 锚点 | Done |
+
+交接检查十条，每条都对应一种"不报错但产物是坏的"：
+
+```
+tiles-complete  漏格（引擎里是纯色空洞）      entrances-free  门开在墙里/房子里
+tileset-unique  重复坐标（调色板出现空瓦片）   names-readable  节点名认不出是什么
+tiles-native    素材尺寸≠格子尺寸（重采样糊）  prefabs-present 引用了没写出来的 prefab
+tiles-usable    素材太暗/太亮/透明（一条黑杠） script-guarded 验收脚本在编辑器里 quit()
+instances-match 实例和布局对不上（偏移/少栋）  walls-gated     有墙没门（把人关在里面）
+```
+
+三个场景的验收（可复跑）：
+
+```
+sect-arena-art  70×60  35 栋  Handoff 10/10  Godot SCENE_OK=1  nav 35/35
+sect-twin       70×60  18 栋  Handoff 10/10  Godot SCENE_OK=1  nav 18/18
+riverside-town 108×76  56 栋  Handoff 10/10  Godot SCENE_OK=1  nav 56/56
+```
+
+**已知未做**：Unity 出口（缺引擎）、`wall` 素材仍缺（重挑到的图亮度 4，被导入守卫拒了）、
+`terrain-picks.json` 里旧条目的 label 为空（语义检查对新挑的才生效）、布局预设只有 arena 有。
+
+## 9. 维护约定
 
 1. 新需求先在本表加一行（ID / 价值 / 验收 / 依赖 / 规模），再动手。
 2. 完成后从"待做"删掉，把证据写进 `roadmap.md` 对应行 + `docs/evidence/`。
