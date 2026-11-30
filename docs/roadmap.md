@@ -128,6 +128,8 @@
 | AS13 | 画布三修：编辑面板改绝对定位（不再撑宽节点）；`findFreeSpot()` 生成/手动加入都做碰撞避让（占位高度按请求宽高比估，缺省方图 286）；生成即放占位节点（虚线+呼吸点+「生成中…」），轮询回写状态、出图填图、失败标红，占位不落盘 | Done |
 | AS14 | 执行过程可见：`readSessionTranscript()` + `/api/session`，前端 `SessionView` 按序列 用户消息 / 工具调用（参数摘要、点开看输出、失败标红）/ 结束原因，自动滚到底；中栏改「运行记录 / 验证日志」页签。**同时修 turn 收尾**：`DEFAULT_MAX_STEPS` 24→60，`READ_LIMIT` 24→10（原本与预算相等，闸门永不触发），只读提醒改为可重复触发；`turn/end` 记 `finished/max-steps/budget/stopped` | Done |
 | AS15 | 任务页重构：中栏「运行记录 / 预览」双页签（默认运行记录）；左栏只做请求列表（去掉重复的计划展开，只留 3/6 进度）；右栏只留计划（全列、内部滚动）+ 验收标记（按第一段分组，91→23 组），删掉与表头重复的「最近执行」；日志行改紧凑单行 | Done |
+| AS16 | 循环治理：`LoopGuard`（同参重复回放 / 周期环 / 无进展注入），`DEFAULT_MAX_STEPS` 60→400 改为熔断，`guard/fire` 落盘并在运行记录里显示；单测 9 条 | Done |
+| AS17 | 任务页：需求列表默认收起（`☰`，localStorage 记忆，收起时栅格改两列）；左栏宽度进设置（`layout.sidebarWidth` 320–720，默认 420） | Done |
 | AS8 | 素材批量与 Asset Agent | 多行批量生成、素材 Agent 工具（生成/批量/图集/入构建/保存工作流）、事件与自动上画布 | Done |
 | AS9 | 多 MCP / 多 skills | 多 server 命名空间、项目/全局配置发现、Claude Code `.claude/skills`、Studio 设置与 Agent 传递 | Done |
 | AS10 | Studio 视觉简化与路径选择 | 暖白/墨黑/单一橄榄色主题；设置页所有路径支持本机文件/文件夹选择器，skills/MCP 为可增删列表 | Done |
