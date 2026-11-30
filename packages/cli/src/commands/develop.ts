@@ -43,6 +43,7 @@ import {
   mergePermissionLists,
 } from './permissions.js';
 import { resolveTokenPricing, tokenCostRates, type TokenPricing } from '../pricing.js';
+import { formatLineStats, lineStats } from './text-diff.js';
 
 export interface DevelopmentCase {
   id: string;
@@ -895,7 +896,11 @@ export const TOOLS: Tool[] = [
           ? text.split(oldString).join(newString)
           : text.replace(oldString, newString);
         writeFileSync(path, next, 'utf8');
-        return { ok: true, output: `edited ${args.path} (${occurrences} match${occurrences > 1 ? 'es' : ''})` };
+        return {
+          ok: true,
+          output: `edited ${args.path} (${occurrences} match${occurrences > 1 ? 'es' : ''})`
+            + formatLineStats(lineStats(text, next)),
+        };
       } catch (error) {
         return { ok: false, output: (error as Error).message };
       }
@@ -911,6 +916,12 @@ export const TOOLS: Tool[] = [
       try {
         const path = inside(context.outDir, String(args.path ?? ''));
         const content = String(args.content ?? '');
+        // 旧内容先读出来：前端要显示"改了多少行"，工具结果是唯一能带出去的通道
+        // （整份 diff 不能塞进这里，它会进模型上下文）
+        const before = existsSync(path) && !statSync(path).isDirectory()
+          ? readFileSync(path, 'utf8')
+          : undefined;
+        const stats = formatLineStats(lineStats(before, content));
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, content, 'utf8');
         if (path.endsWith('.gd')) {
@@ -923,7 +934,7 @@ export const TOOLS: Tool[] = [
             };
           }
         }
-        return { ok: true, output: `Wrote ${content.length} bytes to ${args.path}` };
+        return { ok: true, output: `Wrote ${content.length} bytes to ${args.path}${stats}` };
       } catch (error) {
         return { ok: false, output: (error as Error).message };
       }

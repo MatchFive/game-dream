@@ -418,6 +418,58 @@ describe('development case', () => {
     expect(finishes[1]?.ok).toBe(true);
   }, 30_000);
 
+  it('reports how many lines a write changed', async () => {
+    /**
+     * 会话里"wrote 3200 bytes"说明不了改了多少行——新建空文件和重写 400 行长得一样。
+     * 工具结果里带上 `(+N −M)`，前端才有东西可显示。
+     */
+    const outDir = join(makeTempDir('gamedream lines '), 'survivor-demo');
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'line-stats-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        const steps = [
+          { name: 'todo_write', args: { items: [{ title: '建文件再加一行', status: 'active' }] } },
+          { name: 'write_file', args: { path: 'notes.txt', content: 'a\nb\nc' } },
+          { name: 'write_file', args: { path: 'notes.txt', content: 'a\nb\nc\nd' } },
+          { name: 'review_diff', args: {} },
+          { name: 'finish', args: { summary: 'done', acceptance: [] } },
+        ];
+        const step = steps[Math.min(turn, steps.length - 1)]!;
+        turn += 1;
+        return {
+          content: '',
+          toolCalls: [{ id: `call_${turn}`, name: step.name, arguments: JSON.stringify(step.args) }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    await developCommand({
+      prompt: '写一个三行文件，再加一行',
+      outDir,
+      skillsDir: join(root, 'skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: {},
+      maxSteps: 6,
+      allowMissingEngine: true,
+    });
+    const writes = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { type: string; tool?: string; content?: string })
+      .filter((event) => event.type === 'tool/result' && event.tool === 'write_file')
+      .map((event) => event.content ?? '');
+    expect(writes[0]).toContain('(new file, +3 lines)');
+    // 已存在的文件再写：只多了一行，不是"又新建了 4 行"
+    expect(writes[1]).toContain('(+1');
+    expect(writes[1]).toContain('−0 lines)');
+  }, 30_000);
+
   it('asks the agent to close out when the step budget is nearly used', async () => {
     const outDir = join(makeTempDir('gamedream closing '), 'survivor-demo');
     let turn = 0;

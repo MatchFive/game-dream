@@ -92,6 +92,13 @@ export function SessionView({ data }: { data?: SessionTranscript }) {
                 <span className="session-tool-dot" />
                 <span className="session-tool-name">{entry.tool}</span>
                 {entry.detail && <span className="session-tool-detail">{entry.detail}</span>}
+                {/* 写操作改了多少行：一行 `+18 −4` 比"wrote 3200 bytes"有用得多 */}
+                {(entry.added !== undefined || entry.removed !== undefined) && (
+                  <span className="session-diff" aria-label={t('studio.linesChanged')}>
+                    {entry.added ? <span className="add">+{entry.added}</span> : null}
+                    {entry.removed ? <span className="del">−{entry.removed}</span> : null}
+                  </span>
+                )}
               </button>
               {open && entry.text && <pre className="session-output">{entry.text}</pre>}
             </li>

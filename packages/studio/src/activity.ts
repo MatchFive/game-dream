@@ -196,6 +196,14 @@ export interface SessionEntry {
   detail?: string;
   /** 正文/输出，已截断 */
   text?: string;
+  /**
+   * 写操作改了这里多少行（从工具结果文本里解析）。
+   *
+   * 工具结果是唯一能带出去的通道：整份 diff 进上下文会把模型撑爆，
+   * 所以 write_file/edit_file 只报"增删几行"，前端拿它显示 `+18 −4`。
+   */
+  added?: number;
+  removed?: number;
 }
 
 export interface SessionTurn {
@@ -208,6 +216,25 @@ export interface SessionTurn {
 export interface SessionTranscript {
   entries: SessionEntry[];
   turn?: SessionTurn;
+}
+
+/**
+ * 从写操作的输出里认出行级增删。
+ *
+ * 认三种形态（CLI 的 `formatLineStats` 产出）：
+ *   `(new file, +120 lines)` / `(+18 −4 lines)` / `(~+18 ~−4 lines)`
+ * 减号既有 U+2212 也有 ASCII，两种都认——不然 Windows 上会漏。
+ */
+function parseLineStats(text: string): { added: number; removed: number } | undefined {
+  const created = text.match(/\(new file, \+(\d+) lines?\)/);
+  if (created) return { added: Number(created[1]), removed: 0 };
+  const changed = text.match(/\((?:~?\+(\d+) ~?−(\d+)|~?\+(\d+) -(\d+)) lines?\)/);
+  if (changed) {
+    const added = Number(changed[1] ?? changed[3]);
+    const removed = Number(changed[2] ?? changed[4]);
+    if (Number.isFinite(added) && Number.isFinite(removed)) return { added, removed };
+  }
+  return undefined;
 }
 
 /** 参数只留一行：read_file 的路径、patch 的目标，比整个 JSON 好读 */
@@ -277,7 +304,13 @@ export function readSessionFile(file: string, limit = 200): SessionTranscript {
       const entry = index !== undefined ? entries[index] : undefined;
       if (entry) {
         entry.ok = event.ok !== false;
-        entry.text = String(event.content ?? '').slice(0, 1500);
+        const content = String(event.content ?? '');
+        entry.text = content.slice(0, 1500);
+        const stats = parseLineStats(content);
+        if (stats) {
+          entry.added = stats.added;
+          entry.removed = stats.removed;
+        }
       }
       continue;
     }

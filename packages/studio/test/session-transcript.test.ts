@@ -58,4 +58,31 @@ describe('session transcript', () => {
     expect(entries.filter((entry) => entry.kind === 'user')).toHaveLength(1);
     expect(entries.some((entry) => entry.kind === 'notice')).toBe(true);
   });
+
+  it('picks up how many lines a write changed', () => {
+    /**
+     * 工具结果里带着 `(+18 −4 lines)`（CLI 算出来的），前端才有东西显示。
+     * 这里只验证解析：两种减号（U+2212 / ASCII）都要认，否则 Windows 上会漏。
+     */
+    const root = write([
+      { type: 'user/message', content: '改一下场景表' },
+      {
+        type: 'assistant/tool_calls',
+        content: '',
+        calls: [
+          { id: 'c1', name: 'write_file', arguments: '{"path":"game/scenes/index.json"}' },
+          { id: 'c2', name: 'edit_file', arguments: '{"path":"game/player.gd"}' },
+          { id: 'c3', name: 'write_file', arguments: '{"path":"game/bosses.json"}' },
+        ],
+      },
+      { type: 'tool/result', tool: 'write_file', ok: true, content: 'Wrote 3200 bytes to game/scenes/index.json (+18 −4 lines)' },
+      { type: 'tool/result', tool: 'edit_file', ok: true, content: 'edited game/player.gd (1 match) (+2 -0 lines)' },
+      { type: 'tool/result', tool: 'write_file', ok: true, content: 'Wrote 900 bytes to game/bosses.json (new file, +42 lines)' },
+    ]);
+
+    const tools = readSessionTranscript(root).entries.filter((entry) => entry.kind === 'tool');
+    expect(tools[0]).toMatchObject({ tool: 'write_file', added: 18, removed: 4 });
+    expect(tools[1]).toMatchObject({ tool: 'edit_file', added: 2, removed: 0 });
+    expect(tools[2]).toMatchObject({ tool: 'write_file', added: 42, removed: 0 });
+  });
 });
