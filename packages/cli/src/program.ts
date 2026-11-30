@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import { findRunningStudio, startStudioServer } from '@gamedream/studio';
 import {
   detectGodot,
@@ -1578,7 +1579,11 @@ export function createProgram(): Command {
     .command('index')
     .description('Slice every sheet and ask a vision model what each sprite is')
     .requiredOption('--source <dir>', 'art library root (one folder of sheets)')
-    .requiredOption('--out <file>', 'where to write the index JSON')
+    .option(
+      '--out <file>',
+      "where to write the index JSON (default: <workspace>/.gamedream/studio/art-index.json — "
+      + "the exact path Studio's 素材库 page reads)",
+    )
     .option('--only <name...>', 'only these sheet file names')
     .option('--limit <n>', 'only the first N sheets', (value) => Number(value))
     .option('--match <words>', 'only sheets whose name contains any of these (comma separated)')
@@ -1600,9 +1605,17 @@ export function createProgram(): Command {
       json?: boolean;
     }) => {
       try {
+        // 不指定就写进项目：Studio 素材库读的就是这个文件，
+        // 写到别处的话页面永远显示"还没有素材"（我自己踩过）。
+        const defaultOut = join(
+          options.workspace ?? process.cwd(),
+          '.gamedream',
+          'studio',
+          'art-index.json',
+        );
         const result = await sceneAssetsIndexCommand({
           source: options.source,
-          outPath: options.out,
+          outPath: options.out ?? defaultOut,
           only: options.only,
           limit: options.limit,
           match: options.match,
