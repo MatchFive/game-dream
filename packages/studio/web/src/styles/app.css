@@ -579,9 +579,10 @@
 }
 .rf-ingest-failed { color: var(--danger, #a4442f); }
 
-/* 多选工具条：单张入库在节点操作条上，这里只处理"一次收一批" */
+/* 多选工具条：单张入库在节点操作条上，这里只处理"一次收一批"。
+   放底部居中——节点自己的操作条都在节点上方，放顶部会和它们打架。 */
 .rf-bulk {
-  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
   z-index: 6; display: flex; align-items: center; gap: 8px;
   padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px;
   background: var(--panel); box-shadow: var(--shadow-1);
