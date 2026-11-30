@@ -28,6 +28,15 @@ export interface StudioSettings {
      */
     root: string;
   };
+  art: {
+    /**
+     * 素材库根目录。
+     *
+     * 索引是**素材库级**的资产（一套 216 张图的语义），不是项目私有的：
+     * 放在库里，所有项目共用一份；项目里那份存在时优先用它（可以放子集覆盖）。
+     */
+    library: string;
+  };
 }
 
 export interface PublicStudioSettings extends Omit<StudioSettings, 'model'> {
@@ -68,6 +77,9 @@ export function defaultSettings(env: NodeJS.ProcessEnv = process.env): StudioSet
     projects: {
       root: env.GAMEDREAM_PROJECTS_ROOT ?? '',
     },
+    art: {
+      library: env.GAMEDREAM_ART_LIBRARY ?? '',
+    },
   };
 }
 
@@ -102,6 +114,7 @@ export function loadStudioSettings(
     const engines = (raw.engines ?? {}) as Partial<StudioSettings['engines']>;
     const agent = (raw.agent ?? {}) as Partial<StudioSettings['agent']>;
     const projects = (raw.projects ?? {}) as Partial<StudioSettings['projects']>;
+    const art = (raw.art ?? {}) as Partial<StudioSettings['art']>;
     const provider = model.provider;
     return {
       model: {
@@ -128,6 +141,9 @@ export function loadStudioSettings(
       projects: {
         root: stringValue(projects.root, defaults.projects.root).trim(),
       },
+      art: {
+        library: stringValue(art.library, defaults.art.library).trim(),
+      },
     };
   } catch {
     return defaults;
@@ -143,6 +159,7 @@ export function saveStudioSettings(
     engines?: Partial<StudioSettings['engines']>;
     agent?: Partial<StudioSettings['agent']>;
     projects?: Partial<StudioSettings['projects']>;
+    art?: Partial<StudioSettings['art']>;
   },
 ): StudioSettings {
   const model = { ...current.model, ...(patch.model ?? {}) };
@@ -171,6 +188,9 @@ export function saveStudioSettings(
     projects: {
       root: String(patch.projects?.root ?? current.projects.root).trim(),
     },
+    art: {
+      library: String(patch.art?.library ?? current.art.library).trim(),
+    },
   };
   const file = settingsPath(workspaceDir);
   mkdirSync(dirname(file), { recursive: true });
@@ -184,6 +204,7 @@ export function publicStudioSettings(settings: StudioSettings): PublicStudioSett
     engines: settings.engines,
     agent: settings.agent,
     projects: settings.projects,
+    art: settings.art,
     model: {
       provider: settings.model.provider,
       model: settings.model.model,

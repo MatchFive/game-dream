@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { spawn } from 'node:child_process';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { findRunningStudio, startStudioServer } from '@gamedream/studio';
 import {
   detectGodot,
@@ -1611,16 +1611,10 @@ export function createProgram(): Command {
       json?: boolean;
     }) => {
       try {
-        // 不指定就写进**项目**：Studio 素材库读的就是这个文件，写到别处页面永远是空的。
-        // 注意 project 和 workspace 是两个东西：workspace 是"配置（模型/ComfyUI）从哪读"，
-        // project 是"索引写到哪个项目里"。混成一个参数时，
-        // 配置在 A、项目在 B 的情况下必然写错地方。
-        const defaultOut = join(
-          options.project ?? process.cwd(),
-          '.gamedream',
-          'studio',
-          'art-index.json',
-        );
+        // 默认写进**素材库**，不是项目：索引描述的是"这套图里每块是什么"，
+        // 跟工程无关。放项目里意味着 3 个工程要把 216 张图索引 3 遍（一次十几小时）。
+        // Studio 设置了「素材库目录」后会读这份共享索引，项目本地那份仍然兼容。
+        const defaultOut = join(resolve(options.source), '.gamedream-index.json');
         const result = await sceneAssetsIndexCommand({
           source: options.source,
           outPath: options.out ?? defaultOut,
@@ -1650,6 +1644,9 @@ export function createProgram(): Command {
         if (result.unchanged) {
           printLine(`Nothing new to index (${result.skipped} sheets already there) — file left untouched.`);
           printLine(`Index: ${result.file}`);
+        if (result.file.includes('.gamedream-index.json')) {
+          printLine('Shared index: point Studio 设置 → 素材库目录 at this folder and every project can use it.');
+        }
           return;
         }
         // 断点续跑要让人看见"这次真的没花钱"：跳过 N 张就是省下 N 张的钱

@@ -83,6 +83,7 @@ export interface PublicSettings {
   engines: { godotBin: string; unityBin: string };
   agent: { skillsDirs: string[]; mcpConfigs: string[] };
   projects: { root: string };
+  art: { library: string };
 }
 
 export interface SettingsPayload {

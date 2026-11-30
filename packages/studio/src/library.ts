@@ -22,6 +22,27 @@ export function libraryIndexPath(root: string): string {
   return join(root, '.gamedream', 'studio', 'art-index.json');
 }
 
+/** 素材库里的共享索引文件名（一次索引，所有项目共用）。 */
+export const SHARED_INDEX_FILE = '.gamedream-index.json';
+
+/**
+ * 这次到底读哪份索引。
+ *
+ * 顺序：**素材库共享索引** → 项目本地索引。
+ *
+ * 索引描述的是素材库（一套 216 张图的语义），跟项目无关；放在项目里意味着
+ * 3 个工程要把同一套图索引 3 遍（一次十几小时）。所以共享的那份优先；
+ * 项目里那份保留是为了向后兼容（配素材库目录之前建的索引继续能用）。
+ */
+export function resolveLibraryIndex(root: string, libraryDir?: string): string {
+  const dir = (libraryDir ?? '').trim();
+  if (dir) {
+    const shared = join(dir, SHARED_INDEX_FILE);
+    if (existsSync(shared)) return shared;
+  }
+  return libraryIndexPath(root);
+}
+
 export interface LibrarySummary {
   model: string;
   createdAt: string;
@@ -41,15 +62,15 @@ export interface LibraryState {
   summary?: LibrarySummary;
 }
 
-export function loadLibrary(root: string): ArtIndex | null {
-  const file = libraryIndexPath(root);
+export function loadLibrary(root: string, libraryDir?: string): ArtIndex | null {
+  const file = resolveLibraryIndex(root, libraryDir);
   if (!existsSync(file)) return null;
   return readIndex(file);
 }
 
-export function libraryState(root: string): LibraryState {
-  const file = libraryIndexPath(root);
-  const index = loadLibrary(root);
+export function libraryState(root: string, libraryDir?: string): LibraryState {
+  const file = resolveLibraryIndex(root, libraryDir);
+  const index = loadLibrary(root, libraryDir);
   if (!index) return { ready: false, indexPath: file, sourceExists: false };
   const stats = indexStats(index);
   return {
@@ -94,8 +115,12 @@ export interface LibraryQuery extends ArtQuery {
   prefabs?: string;
 }
 
-export function librarySprites(root: string, query: LibraryQuery = {}): LibrarySpriteView[] {
-  const index = loadLibrary(root);
+export function librarySprites(
+  root: string,
+  query: LibraryQuery = {},
+  libraryDir?: string,
+): LibrarySpriteView[] {
+  const index = loadLibrary(root, libraryDir);
   if (!index) return [];
   const sprites = findSprites(index, {
     kind: query.kind,

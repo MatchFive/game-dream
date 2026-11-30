@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { startStudioServer, type StudioServerHandle } from '../src/index.js';
-import { libraryIndexPath, libraryState, libraryThumbnail, setSpritePrefab } from '../src/library.js';
+import { libraryIndexPath, libraryState, libraryThumbnail, setSpritePrefab, resolveLibraryIndex, SHARED_INDEX_FILE } from '../src/library.js';
 
 /** 一张 120×120 的图集：左上 60×60 的"建筑"，右下 40×40 的"铺地"。 */
 function sheetPng(): Buffer {
@@ -149,5 +149,37 @@ describe('art library', () => {
     const response = await fetch(`http://127.0.0.1:${handle.port}/library`);
     // 没有前端产物时退回 404 也算合格（CI 不跑 web build），但不能是 500
     expect([200, 404]).toContain(response.status);
+  });
+});
+
+describe('shared library index', () => {
+  const minimal = (source: string) => ({
+    version: 1,
+    createdAt: '2026-11-30T00:00:00.000Z',
+    model: 'm',
+    source,
+    sheets: [],
+  });
+
+  it('prefers the index that lives with the art library', () => {
+    // 索引描述的是"这套图里每块是什么"，跟工程无关：
+    // 3 个工程各自索引一遍 216 张图是不可接受的。素材库那份优先。
+    const project = mkdtempSync(join(tmpdir(), 'gamedream lib proj '));
+    const library = mkdtempSync(join(tmpdir(), 'gamedream lib shared '));
+    mkdirSync(join(project, '.gamedream', 'studio'), { recursive: true });
+    writeFileSync(join(project, '.gamedream', 'studio', 'art-index.json'), JSON.stringify(minimal('proj')));
+    writeFileSync(join(library, SHARED_INDEX_FILE), JSON.stringify(minimal('lib')));
+
+    expect(resolveLibraryIndex(project, library)).toBe(join(library, SHARED_INDEX_FILE));
+    // 没配素材库目录 → 回退到项目里那份（向后兼容）
+    expect(resolveLibraryIndex(project)).toBe(join(project, '.gamedream', 'studio', 'art-index.json'));
+  });
+
+  it('falls back to the project index when the shared one is missing', () => {
+    const project = mkdtempSync(join(tmpdir(), 'gamedream lib fallback '));
+    const library = mkdtempSync(join(tmpdir(), 'gamedream lib empty '));
+    mkdirSync(join(project, '.gamedream', 'studio'), { recursive: true });
+    writeFileSync(join(project, '.gamedream', 'studio', 'art-index.json'), JSON.stringify(minimal('proj')));
+    expect(resolveLibraryIndex(project, library)).toBe(join(project, '.gamedream', 'studio', 'art-index.json'));
   });
 });

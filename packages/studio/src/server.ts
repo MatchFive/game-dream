@@ -1755,7 +1755,9 @@ async function handleApi(
   // 素材库：索引由 `dream scene assets index` 写进 .gamedream/studio/art-index.json
   if (method === 'GET' && pathname === '/api/library') {
     const params = new URL(request.url ?? '/', 'http://localhost').searchParams;
-    const state = libraryState(root);
+    // 素材库目录来自设置：索引跟着库走，多个项目共用一份
+    const artLibrary = runtime.getSettings().art.library;
+    const state = libraryState(root, artLibrary);
     if (!state.ready) {
       json(response, 200, { library: state, sprites: [] });
       return;
@@ -1770,7 +1772,7 @@ async function handleApi(
         sheet: params.get('sheet') ?? undefined,
         tileable: params.get('tileable') === '1' ? true : undefined,
         limit: Number.isFinite(limit) ? limit : 240,
-      }),
+      }, artLibrary),
     });
     return;
   }

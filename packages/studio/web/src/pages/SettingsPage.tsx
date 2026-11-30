@@ -23,6 +23,7 @@ interface FormState {
   skillsDirs: string[];
   mcpConfigs: string[];
   projectsRoot: string;
+  artLibrary: string;
 }
 
 function toForm(settings: PublicSettings): FormState {
@@ -39,6 +40,7 @@ function toForm(settings: PublicSettings): FormState {
     skillsDirs: settings.agent.skillsDirs,
     mcpConfigs: settings.agent.mcpConfigs,
     projectsRoot: settings.projects.root,
+    artLibrary: settings.art?.library ?? '',
   };
 }
 
@@ -73,6 +75,7 @@ export function SettingsPage() {
         engines: { godotBin: form.godotBin, unityBin: form.unityBin },
         agent: { skillsDirs: form.skillsDirs, mcpConfigs: form.mcpConfigs },
         projects: { root: form.projectsRoot },
+        art: { library: form.artLibrary },
       });
       await queryClient.invalidateQueries({ queryKey: ['studio'] });
       setStatus(t('settings.saved'));
@@ -185,6 +188,16 @@ export function SettingsPage() {
               onChange={(value) => patch('projectsRoot', value)}
             />
             <p className="context-note">{t('settings.projectsRootHint')}</p>
+
+            <h2>{t('settings.sectionArt')}</h2>
+            <PathField
+              label={t('settings.artLibrary')}
+              kind="folder"
+              value={form.artLibrary}
+              placeholder="F:/美术资产/整理输出/02_独立图块"
+              onChange={(value) => patch('artLibrary', value)}
+            />
+            <p className="context-note">{t('settings.artLibraryHint')}</p>
 
             <h2>{t('settings.sectionEngine')}</h2>
             <PathField
