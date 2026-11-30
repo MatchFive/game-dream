@@ -129,6 +129,11 @@ function AssetNode({ data, selected }: NodeProps) {
       {node.prompt && <div className="rf-node-prompt">{node.prompt}</div>}
       {asset ? (
         <img src={asset.url} alt="" draggable={false} />
+      ) : node.status === 'error' ? (
+        <div className="rf-node-failed">{node.error ?? '生成失败'}</div>
+      ) : node.status === 'queued' || node.status === 'running' ? (
+        // 任务一提交就占位：让人看见"这里会有一张图"，而不是对着空画布等
+        <div className="rf-node-pending">生成中…</div>
       ) : (
         <div className="rf-node-missing">{node.kind}</div>
       )}

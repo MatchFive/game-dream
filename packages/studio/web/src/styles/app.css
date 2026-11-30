@@ -445,7 +445,7 @@
 .rf-wrap .react-flow__node.selected .rf-node {
   outline: 2px solid var(--line-strong); outline-offset: 2px;
 }
-.rf-node { display: grid; gap: 4px; padding: 6px; }
+.rf-node { position: relative; display: grid; gap: 4px; padding: 6px; }
 .rf-node img {
   width: 100%; height: auto; display: block; border-radius: 6px;
   background-color: var(--panel-3);
@@ -469,6 +469,28 @@
   background: var(--panel-2); color: var(--text); font: 10px/1.3 var(--sans);
 }
 .rf-node-missing { display: grid; place-items: center; min-height: 80px; color: var(--dim); font: 10px var(--mono); }
+/* 生成中的占位：任务一提交就出现，别让人对着空画布等 */
+.rf-node-pending {
+  display: grid; place-items: center; gap: 6px; min-height: 140px;
+  border: 1px dashed var(--line-strong); border-radius: 6px;
+  background: var(--panel-3); color: var(--muted); font: 10px/1.3 var(--sans);
+}
+/* 呼吸点：不用转圈，一点点动就够说明"在跑" */
+.rf-node-pending::before {
+  content: ''; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--line-strong);
+  animation: rf-pending-pulse 1.2s ease-in-out infinite;
+}
+@keyframes rf-pending-pulse {
+  0%, 100% { opacity: 0.25; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+.rf-node-failed {
+  display: grid; place-items: center; gap: 4px; min-height: 120px; padding: 8px;
+  border: 1px solid var(--danger, #a4442f); border-radius: 6px;
+  background: color-mix(in srgb, var(--danger, #a4442f) 8%, transparent);
+  color: var(--danger, #a4442f); font: 10px/1.4 var(--sans); text-align: center;
+}
 /* 选中节点浮出的操作条（NodeToolbar 自带定位，这里只管外观） */
 .rf-toolbar { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel); box-shadow: var(--shadow-1); }
 .rf-toolbar button {
@@ -478,14 +500,19 @@
 .rf-toolbar button:hover:not(:disabled) { background: var(--panel-3); border-color: var(--line-strong); }
 .rf-toolbar button:disabled { opacity: 0.45; cursor: default; }
 /* 就地编辑面板：贴在节点图片下面，不动视线 */
+/**
+ * 编辑面板必须**绝对定位**。
+ *
+ * 之前它是节点里的一个 grid 项，还带 min-width: 320px——于是节点只有 180 宽时，
+ * 整个网格轨道被撑到 320，图片跟着放大：打开编辑，图的大小就变了。
+ * 现在脱离布局流挂在节点下方，节点尺寸一动不动。
+ */
 .rf-node-editor {
-  display: grid; gap: 6px; margin-top: 6px; padding: 8px;
+  position: absolute; top: calc(100% + 8px); left: 0; width: 320px;
+  display: grid; gap: 6px; padding: 8px;
   border: 1px solid var(--line-strong); border-radius: 8px;
   background: var(--panel); box-shadow: var(--shadow-1);
-  /* 节点可能被别的节点压住，编辑面板要浮上来 */
-  position: relative; z-index: 5;
-  /* 节点本身可能只有 180 宽，编辑面板不能跟着这么窄——写不下话 */
-  min-width: 320px;
+  z-index: 5;
 }
 .rf-node-editor textarea {
   width: 100%; min-height: 56px; resize: vertical; padding: 6px 7px;

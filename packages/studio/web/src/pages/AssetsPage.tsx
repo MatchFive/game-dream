@@ -145,72 +145,83 @@ export function AssetsPage() {
    * 一次生成多张时它们共享同一个 parentId、横向排成兄弟——这样"同一次生成的变体"
    * 在画布上是一个横排，而不是散落到各处看不出关系。
    */
-  const addGeneratedNodes = useCallback(
-    (
-      meta: { titleBase: string },
-      items: Array<{
-        assetId: string;
-        prompt?: string;
-        negative?: string;
-        params?: CanvasNode['params'];
-        parentId?: string;
-        workflowId?: string;
-      }>,
-    ) => {
-      if (items.length === 0) return;
-      const parent = items[0].parentId
-        ? nodes.find((node) => node.id === items[0].parentId)
-        : undefined;
-      const width = 240;
-      const gap = 24;
-      const totalWidth = items.length * width + (items.length - 1) * gap;
-      // 没有父节点就摆在视口中心（视口由画布自己管，这里问它要）
-      const view = canvas.current?.center() ?? { x: 240, y: 200 };
-      const centerX = view.x;
-      const centerY = view.y;
-      const stagger = (nodes.length % 4) * 26;
-      const baseX = parent
-        ? parent.x + (parent.width - totalWidth) / 2
-        : centerX - totalWidth / 2 + stagger;
-      const baseY = parent ? parent.y + nodeHeight(parent) + 96 : centerY - 120 + stagger;
+  /** 节点在画布上的实际占位（高度按图片比例估） */
+  const nodeRect = useCallback(
+    (node: CanvasNode) => ({ x: node.x, y: node.y, w: node.width, h: nodeHeight(node) }),
+    [nodeHeight],
+  );
 
-      // 批量时按 "名 1/2/3/4" 编号，和服务端的素材名保持一致；
-      // 重名（同一句话点了两次）往后加序号，画布上不留两个一样的名字。
+  /**
+   * 找一块不压住别人的位置。
+   *
+   * 以前是"视口中心 + (节点数 % 4) * 26"的错位，连着生成几张必然叠在一起。
+   * 叠起来比放远更难受：要一张张拖开才知道下面压着什么。
+   * 现在从期望位置往右、往下扫，第一个空位就用。
+   */
+  const findFreeSpot = useCallback(
+    (
+      desired: { x: number; y: number; width: number; height: number },
+      occupied: Array<{ x: number; y: number; w: number; h: number }>,
+      gap = 28,
+    ) => {
+      const hits = (x: number, y: number) =>
+        occupied.some(
+          (rect) =>
+            x < rect.x + rect.w + gap
+            && x + desired.width + gap > rect.x
+            && y < rect.y + rect.h + gap
+            && y + desired.height + gap > rect.y,
+        );
+      if (!hits(desired.x, desired.y)) return { x: desired.x, y: desired.y };
+      for (let row = 0; row < 40; row += 1) {
+        for (let col = 0; col < 12; col += 1) {
+          if (row === 0 && col === 0) continue;
+          const x = desired.x + col * (desired.width + gap);
+          const y = desired.y + row * (desired.height + gap);
+          if (!hits(x, y)) return { x, y };
+        }
+      }
+      return { x: desired.x, y: desired.y };
+    },
+    [],
+  );
+
+  /**
+   * 给一批新节点排位置：优先排在父节点下方、否则排视口中心；
+   * 每个位置都要过一遍避让，同一批之间也不许互相压。
+   */
+  const planNodes = useCallback(
+    (count: number, meta: { titleBase: string; parentId?: string; estimatedHeight?: number }) => {
+      const width = 240;
+      const gap = 28;
+      const height = meta.estimatedHeight ?? 220;
+      const parent = meta.parentId ? nodes.find((node) => node.id === meta.parentId) : undefined;
+      const totalWidth = count * width + (count - 1) * gap;
+      const view = canvas.current?.center() ?? { x: 240, y: 200 };
+      const baseX = parent ? parent.x + (parent.width - totalWidth) / 2 : view.x - totalWidth / 2;
+      const baseY = parent ? parent.y + nodeHeight(parent) + 96 : view.y - height / 2;
+      const occupied = nodes.map(nodeRect);
       const taken = nodes.map((node) => node.title ?? '');
-      const created: CanvasNode[] = items.map((item, index) => {
-        const base = items.length > 1 ? `${meta.titleBase} ${index + 1}` : meta.titleBase;
+      return Array.from({ length: count }, (_, index) => {
+        // 批量时按 "名 1/2/3/4" 编号，和服务端的素材名保持一致；
+        // 重名（同一句话点两次）往后加序号，画布上不留两个一样的名字。
+        const base = count > 1 ? `${meta.titleBase} ${index + 1}` : meta.titleBase;
         const title = uniqueTitle(base, taken);
         taken.push(title);
-        return {
-        id: `gen-${item.assetId}-${Date.now().toString(36)}-${index}`,
-        kind: 'asset' as const,
-        assetId: item.assetId,
-        title,
-        x: Math.max(80, Math.round(baseX + index * (width + gap))),
-        y: Math.max(80, Math.round(baseY)),
-        width,
-        ...(item.prompt ? { prompt: item.prompt } : {}),
-        ...(item.negative ? { negative: item.negative } : {}),
-        ...(item.params ? { params: item.params } : {}),
-        ...(item.parentId ? { parentId: item.parentId } : {}),
-        ...(item.workflowId ? { workflowId: item.workflowId } : {}),
-        status: 'done' as const,
-        createdAt: new Date().toISOString(),
-        };
+        const spot = findFreeSpot(
+          {
+            x: Math.max(80, Math.round(baseX + index * (width + gap))),
+            y: Math.max(80, Math.round(baseY)),
+            width,
+            height,
+          },
+          occupied,
+        );
+        occupied.push({ x: spot.x, y: spot.y, w: width, h: height });
+        return { ...spot, width, title };
       });
-
-      setNodes((current) => {
-        const next = [...current, ...created];
-        persist(next);
-        return next;
-      });
-      setSelectedNodeId(created[created.length - 1].id);
-      // 生成完如果落在视野外，把视野挪过去；已经在视野里就不动（画面突然跳更烦）
-      window.setTimeout(() => {
-        canvas.current?.focusIfOutside(created.map((node) => node.id));
-      }, 80);
     },
-    [nodes, nodeHeight, persist],
+    [nodes, nodeHeight, nodeRect, findFreeSpot],
   );
 
   /**
@@ -338,15 +349,21 @@ export function AssetsPage() {
   }
 
   function addToCanvas(asset: StudioAsset) {
+    const width = 180;
+    const height = asset.width && asset.height ? Math.round((width * asset.height) / asset.width) + 46 : 180;
+    const view = canvas.current?.center() ?? { x: 200, y: 160 };
+    // 手动加的也要避让：不然连点几次全叠在视口中心
+    const spot = findFreeSpot(
+      { x: Math.round(view.x - width / 2), y: Math.round(view.y - height / 2), width, height },
+      nodes.map(nodeRect),
+    );
     const node: CanvasNode = {
       id: `asset-${asset.id}-${Date.now().toString(36)}`,
       kind: 'asset',
       assetId: asset.id,
-      ...(() => {
-        const view = canvas.current?.center() ?? { x: 200, y: 160 };
-        return { x: Math.round(view.x - 90), y: Math.round(view.y - 90) };
-      })(),
-      width: 180,
+      x: spot.x,
+      y: spot.y,
+      width,
       title: uniqueTitle(asset.name || deriveTitle(asset.prompt ?? ''), nodes.map((node) => node.title ?? '')),
       // 手动拖进来的也记下它自己的 prompt（如果有），否则 inspector 里就是空的
       ...(asset.prompt ? { prompt: asset.prompt } : {}),
@@ -433,36 +450,87 @@ export function AssetsPage() {
             ? { height: Number(override?.height ?? height) }
             : {}),
         });
-        // 一次可能提交多个 job（count > 1），全部等完再一起落画布
         const queued = result.jobs?.length ? result.jobs : result.job ? [result.job] : [];
-        const done = queued.length > 1
-          ? await Promise.all(queued.map((item) => pollJob(item.id, true)))
-          : queued.length === 1
-            ? [await pollJob(queued[0].id)]
-            : [];
-        await queryClient.invalidateQueries({ queryKey: ['studio'] });
-        const finished = done.filter((item): item is ComfyJob => Boolean(item?.assetId));
-        if (finished.length > 0) {
-          addGeneratedNodes(
-            { titleBase: requestName },
-            finished.map((item) => ({
-              assetId: item.assetId as string,
-              prompt: activePrompt,
-              params: {
-                ...((override?.width ?? width).trim()
-                  ? { width: Number(override?.width ?? width) }
-                  : {}),
-                ...((override?.height ?? height).trim()
-                  ? { height: Number(override?.height ?? height) }
-                  : {}),
-                ...(mode === 'image' ? { transparent } : {}),
-              },
-              parentId: override?.parentId ?? selectedNodeId ?? undefined,
-              workflowId: item.workflowId,
-            })),
-          );
-          return;
+        const parentId = override?.parentId ?? selectedNodeId;
+        // 先把占位节点铺上画布：任务一提交就该看见"这里会有一张图"，
+        // 而不是盯着空画布等几十秒，也不知道点没点上。
+        // 占位高度必须估准，否则避让算的是 220、真图是 286，落地就压住邻居。
+        // 有请求尺寸就按比例算，没有就按方图（素材里最常见的比例）。
+        const reqWidth = Number((override?.width ?? width).trim() || 0);
+        const reqHeight = Number((override?.height ?? height).trim() || 0);
+        const estimatedHeight = reqWidth > 0 && reqHeight > 0
+          ? Math.round(240 * (reqHeight / reqWidth)) + 46
+          : 286;
+        const plans = planNodes(queued.length, {
+          titleBase: requestName,
+          estimatedHeight,
+          ...(parentId ? { parentId } : {}),
+        });
+        const placeholders: CanvasNode[] = queued.map((job, index) => ({
+          id: `job-${job.id}`,
+          kind: 'asset' as const,
+          x: plans[index].x,
+          y: plans[index].y,
+          width: plans[index].width,
+          title: plans[index].title,
+          status: 'queued' as const,
+          createdAt: new Date().toISOString(),
+          ...(activePrompt ? { prompt: activePrompt } : {}),
+          ...(parentId ? { parentId } : {}),
+          ...(mode === 'image'
+            ? {
+                params: {
+                  ...((override?.width ?? width).trim()
+                    ? { width: Number(override?.width ?? width) }
+                    : {}),
+                  ...((override?.height ?? height).trim()
+                    ? { height: Number(override?.height ?? height) }
+                    : {}),
+                  transparent,
+                },
+              }
+            : {}),
+        }));
+        if (placeholders.length > 0) {
+          setNodes((current) => [...current, ...placeholders]);
+          window.setTimeout(() => {
+            canvas.current?.focusIfOutside(placeholders.map((node) => node.id));
+          }, 80);
         }
+        // 轮询时把状态写回占位节点，让"排队 → 生成中"能被看见
+        const mark = (index: number, patch: Partial<CanvasNode>) => {
+          const id = placeholders[index]?.id;
+          if (!id) return;
+          setNodes((current) => current.map((node) => (node.id === id ? { ...node, ...patch } : node)));
+        };
+        const done = await Promise.all(
+          queued.map((job, index) =>
+            pollJob(job.id, true, (tick) =>
+              mark(index, { status: tick.status === 'running' ? 'running' : 'queued' }),
+            ),
+          ),
+        );
+        await queryClient.invalidateQueries({ queryKey: ['studio'] });
+        // 收尾：出图了就填进占位节点；没出图就标红，别留一个永远转圈的占位
+        setNodes((current) => {
+          const next = current.map((node) => {
+            const index = placeholders.findIndex((item) => item.id === node.id);
+            if (index < 0) return node;
+            const finished = done[index];
+            if (finished?.assetId) {
+              return {
+                ...node,
+                assetId: finished.assetId,
+                status: 'done' as const,
+                ...(finished.workflowId ? { workflowId: finished.workflowId } : {}),
+              };
+            }
+            return { ...node, status: 'error' as const, error: t('assets.generateFailed') };
+          });
+          persist(next);
+          return next;
+        });
+        if (done.some((item) => item?.assetId)) return;
       }
       await queryClient.invalidateQueries({ queryKey: ['studio'] });
     } catch (error) {
@@ -551,9 +619,11 @@ export function AssetsPage() {
     }
   }
 
-  async function pollJob(id: string, quiet = false) {
+  async function pollJob(id: string, quiet = false, onTick?: (job: ComfyJob) => void) {
     for (let attempt = 0; attempt < 600; attempt += 1) {
       const { job } = await api.job(id);
+      // 每次拿到状态都回调一次：占位节点靠它显示"排队 / 生成中"
+      onTick?.(job);
       if (job.status === 'done') {
         if (!quiet) toast.push(t('assets.generated'));
         return job;
