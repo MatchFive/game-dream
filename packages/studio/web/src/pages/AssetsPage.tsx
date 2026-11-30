@@ -314,19 +314,36 @@ export function AssetsPage() {
     return undefined;
   }
 
-  function onWheel(event: React.WheelEvent) {
-    event.preventDefault();
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const nextScale = Math.min(2.4, Math.max(0.3, transform.scale * (event.deltaY < 0 ? 1.1 : 0.9)));
-    const px = event.clientX - rect.left;
-    const py = event.clientY - rect.top;
-    setTransform({
-      scale: nextScale,
-      x: px - ((px - transform.x) / transform.scale) * nextScale,
-      y: py - ((py - transform.y) / transform.scale) * nextScale,
-    });
-  }
+  /**
+   * 画布滚轮缩放。
+   *
+   * 不能用 React 的 onWheel：React 把 wheel 监听注册成 passive，
+   * 里面调 preventDefault() 是无效的，浏览器只会刷警告
+   * （`Unable to preventDefault inside passive event listener`），
+   * 而且页面会跟着一起滚。必须自己挂非 passive 的监听。
+   */
+  useEffect(() => {
+    const element = canvasRef.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = element.getBoundingClientRect();
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      const factor = event.deltaY < 0 ? 1.1 : 0.9;
+      // 用函数式更新：闭包里的 transform 会过期，缩放会跳
+      setTransform((prev) => {
+        const nextScale = Math.min(2.4, Math.max(0.3, prev.scale * factor));
+        return {
+          scale: nextScale,
+          x: px - ((px - prev.x) / prev.scale) * nextScale,
+          y: py - ((py - prev.y) / prev.scale) * nextScale,
+        };
+      });
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, []);
 
   return (
     <>
@@ -444,7 +461,6 @@ export function AssetsPage() {
           <div
             className="canvas-surface"
             ref={canvasRef}
-            onWheel={onWheel}
             onPointerDown={(event) => {
               if (event.button !== 0 || (event.target as HTMLElement).closest('.canvas-node')) return;
               panRef.current = { x: event.clientX, y: event.clientY, tx: transform.x, ty: transform.y };
