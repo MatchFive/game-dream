@@ -24,6 +24,11 @@ export interface WorkflowOutput {
 }
 
 export interface WorkflowTransparentPatch {
+  /**
+   * 加在 prompt 前面。Qwen Image 2.1 认的是这种"前后包裹"的写法：
+   * 光加后缀时它仍可能画白底，把意图同时放在开头和结尾才稳定出 alpha。
+   */
+  promptPrefix?: string;
   promptSuffix?: string;
   nodes?: Record<string, WorkflowNode>;
   output?: WorkflowOutput;
@@ -176,6 +181,9 @@ function parseDescriptor(
   if (transparentRaw !== undefined) {
     if (!isRecord(transparentRaw)) throw new Error('bindings.transparent must be an object');
     transparent = {
+      ...(typeof transparentRaw.promptPrefix === 'string'
+        ? { promptPrefix: transparentRaw.promptPrefix }
+        : {}),
       ...(typeof transparentRaw.promptSuffix === 'string'
         ? { promptSuffix: transparentRaw.promptSuffix }
         : {}),

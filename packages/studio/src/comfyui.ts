@@ -461,8 +461,11 @@ export class ComfyWorkflowRunner {
       const transparent = descriptor.bindings.transparent;
       let finalPrompt = job.prompt;
       if (job.transparent && descriptor.kind === 'image') {
-        finalPrompt += transparent?.promptSuffix
+        // 前后都要写：只加后缀时 Qwen 仍会画成白底（实测 0% 透明）
+        const prefix = transparent?.promptPrefix ?? '';
+        const suffix = transparent?.promptSuffix
           ?? ', transparent background, alpha channel, isolated subject';
+        finalPrompt = `${prefix}${finalPrompt}${suffix}`;
       }
       for (const binding of bindingsOf(descriptor.bindings.prompt)) {
         setBinding(workflow, binding, finalPrompt);

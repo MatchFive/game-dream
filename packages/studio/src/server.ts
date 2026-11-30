@@ -2232,6 +2232,11 @@ async function handleApi(
       duration?: unknown;
       lyrics?: unknown;
       workflowId?: unknown;
+      /** 以下只对绑定了对应口的 workflow 生效（见 workflow descriptor 的 bindings） */
+      negative?: unknown;
+      width?: unknown;
+      height?: unknown;
+      steps?: unknown;
     };
     try {
       body = (await readJson(request)) as typeof body;
@@ -2305,9 +2310,21 @@ async function handleApi(
       json(response, 400, { error: `ComfyUI workflow is not an image workflow: ${selectedWorkflow}` });
       return;
     }
+    // 只透传"给且合法"的口子：非数字或越界的直接忽略，用图里的默认值
+    const num = (value: unknown, min: number, max: number): number | undefined => {
+      const n = typeof value === 'number' ? value : Number(value);
+      if (!Number.isFinite(n)) return undefined;
+      return Math.max(min, Math.min(max, Math.trunc(n)));
+    };
+    const knobs = {
+      ...(typeof body.negative === 'string' ? { negative: body.negative.slice(0, 2000) } : {}),
+      ...(num(body.width, 256, 2048) !== undefined ? { width: num(body.width, 256, 2048) } : {}),
+      ...(num(body.height, 256, 2048) !== undefined ? { height: num(body.height, 256, 2048) } : {}),
+      ...(num(body.steps, 4, 60) !== undefined ? { steps: num(body.steps, 4, 60) } : {}),
+    };
     const jobs = body.animation === true
       ? runner.startAnimation(prompt, body.transparent === true, count, selectedWorkflow)
-      : runner.startBatch(prompt, body.transparent === true, count, selectedWorkflow);
+      : runner.startBatch(prompt, body.transparent === true, count, selectedWorkflow, knobs);
     json(response, 202, {
       job: jobs[0],
       jobs,
