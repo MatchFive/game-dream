@@ -456,7 +456,7 @@ function listFiles(root: string, prefix = ''): string[] {
   return files.sort();
 }
 
-const TOOLS: Tool[] = [
+export const TOOLS: Tool[] = [
   {
     name: 'scaffold',
     description:
@@ -469,10 +469,16 @@ const TOOLS: Tool[] = [
         existsSync(join(context.outDir, '.gamedream')) &&
         args.force !== true
       ) {
+        // 这不是失败，是"已经做过了"。以前返回 ok:false，模型会把它当成
+        // "我操作错了"，于是反复重试 scaffold 或退回读文件——0/7 步、16 步全在读，
+        // 有一半是这么来的。noop 必须用 ok:true 表达，措辞里写明"继续下一步"。
         return {
-          ok: false,
+          ok: true,
           output:
-            'Project is already scaffolded. Edit .gamedream modules/templates and call compose; pass force:true only to reset the project.',
+            'Already scaffolded (noop, not an error). gamedream.yaml and .gamedream/ exist. '
+            + 'Continue with the next step — edit files directly, or call compose to regenerate from modules. '
+            + 'Pass force:true only to wipe and rebuild the project.',
+          data: { status: 'noop' },
         };
       }
       const skillName = String(args.skill ?? context.skill);
@@ -566,7 +572,14 @@ const TOOLS: Tool[] = [
         const root = resolveSkillDirectory(skillRoots(context), skillName);
         const target = inside(root, relative);
         if (!existsSync(target) || statSync(target).isDirectory()) {
-          return { ok: false, output: `skill file not found: ${skillName}/${relative}` };
+          // 只说"没找到"模型会再猜一个路径；把实际有什么列出来，它才能一次改对
+          const available = existsSync(root)
+            ? readdirSync(root).slice(0, 20).join(', ')
+            : '(skill directory is missing)';
+          return {
+            ok: false,
+            output: `skill file not found: ${skillName}/${relative}\nfiles available: ${available}`,
+          };
         }
         const realRoot = realpathSync(root);
         const realTarget = realpathSync(target);
@@ -587,7 +600,14 @@ const TOOLS: Tool[] = [
       + 'for sprite rects and labels.',
     async run(args, context) {
       if (!context.artDir) {
-        return { ok: false, output: 'no art library configured: pass --art-dir <dir> when starting the run' };
+        // 同上：这个能力这次没开，不代表模型做错了。返回 ok:false 会让它反复试。
+        return {
+          ok: true,
+          output:
+            'Art library is not configured for this run (noop, not an error). '
+            + 'Skip art work and continue with code; the user can restart the run with --art-dir to enable it.',
+          data: { status: 'unavailable' },
+        };
       }
       const base = String(args.dir ?? context.artDir);
       const rootResolved = resolve(context.artDir);

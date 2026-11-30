@@ -9,6 +9,7 @@ import {
   developCandidates,
   developCommand,
   loadDevelopmentCase,
+  TOOLS,
 } from '../src/commands/develop.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -691,5 +692,50 @@ describe('development case', () => {
       maxCostUsd: 0.01,
       pricing: { known: false, model: 'mystery', source: 'unknown' },
     })).rejects.toThrow('cost pricing unavailable');
+  });
+});
+
+describe('tool result semantics', () => {
+  // 现场：0/7 计划步骤、16 步全在读文件。根因之一是三个工具把
+  // "已经做过 / 这次没开"报成了 ok:false，模型当成"我操作错了"就反复重试。
+  const context = (outDir: string, extra: Record<string, unknown> = {}) =>
+    ({ outDir, projectDir: outDir, skill: 'survivor', ...extra }) as never;
+
+  it('treats an already-scaffolded project as a no-op, not a failure', async () => {
+    const outDir = join(makeTempDir('gamedream noop '), 'proj');
+    mkdirSync(join(outDir, '.gamedream'), { recursive: true });
+    writeFileSync(join(outDir, 'gamedream.yaml'), 'name: demo\n');
+
+    const scaffold = TOOLS.find((tool) => tool.name === 'scaffold');
+    expect(scaffold).toBeTruthy();
+    const result = await scaffold!.run({}, context(outDir));
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain('noop');
+    expect((result.data as { status?: string }).status).toBe('noop');
+  });
+
+  it('treats a missing art library as unavailable, not a failure', async () => {
+    const outDir = join(makeTempDir('gamedream noart '), 'proj');
+    mkdirSync(outDir, { recursive: true });
+    const listArt = TOOLS.find((tool) => tool.name === 'list_art');
+    expect(listArt).toBeTruthy();
+    // context 里没有 artDir
+    const result = await listArt!.run({}, context(outDir));
+    expect(result.ok).toBe(true);
+    expect((result.data as { status?: string }).status).toBe('unavailable');
+  });
+
+  it('lists what actually exists when a skill file is missing', async () => {
+    const outDir = join(makeTempDir('gamedream noskill '), 'proj');
+    mkdirSync(outDir, { recursive: true });
+    const readSkill = TOOLS.find((tool) => tool.name === 'read_skill');
+    // 用真实存在的 skill，但指向一个不存在的文件：这才是"路径猜错"的真实场景
+    const result = await readSkill!.run(
+      { skill: 'survivor-demo', path: 'references/missing.md' },
+      context(outDir, { skillsDir: join(root, 'skills') }),
+    );
+    expect(result.ok).toBe(false);
+    // 只说"没找到"模型会再猜一个路径；带上目录里有什么，它才能一次改对
+    expect(result.output).toContain('files available');
   });
 });
