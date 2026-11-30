@@ -1,8 +1,9 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useStudioState, useWorkflowsQuery } from '../api/hooks';
 import { AssetAgentDialog } from '../components/AssetAgentDialog';
+import { FlowCanvas } from '../components/FlowCanvas';
 import { Icon } from '../components/Sprite';
 import { PageHeader, PageTabs } from '../components/PageHeader';
 import { useToast } from '../components/Toast';
@@ -47,8 +48,6 @@ export function AssetsPage() {
   const [generating, setGenerating] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const canvasRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ id: string; startX: number; startY: number; nodeX: number; nodeY: number } | null>(null);
-  const panRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
   const fitted = useRef(false);
 
@@ -74,9 +73,6 @@ export function AssetsPage() {
   const [nodePrompt, setNodePrompt] = useState('');
   // 用选中素材当输入图做编辑（图生图/去背景）
   const [editPrompt, setEditPrompt] = useState('');
-  // 就地编辑：操作直接发生在节点上，不用跑去右边面板
-  const [editingNodeId, setEditingNodeId] = useState<string>();
-  const [nodeEditText, setNodeEditText] = useState('');
   useEffect(() => {
     if (selectedNode?.prompt) setNodePrompt(selectedNode.prompt);
   }, [selectedNode?.id, selectedNode?.prompt]);
@@ -258,24 +254,6 @@ export function AssetsPage() {
     setNodes(next);
     persist(next);
     window.setTimeout(() => fitView(next), 60);
-  }
-
-  function deleteNode(id: string) {
-    setNodes((current) => {
-      const next = current.filter((node) => node.id !== id);
-      persist(next);
-      return next;
-    });
-    setEditingNodeId((current) => (current === id ? undefined : current));
-    setSelectedNodeId((current) => (current === id ? undefined : current));
-  }
-
-  function moveNode(id: string, x: number, y: number) {
-    setNodes((current) => {
-      const next = current.map((node) => (node.id === id ? { ...node, x, y } : node));
-      persist(next);
-      return next;
-    });
   }
 
   function addToCanvas(asset: StudioAsset) {
@@ -613,26 +591,7 @@ export function AssetsPage() {
         <section className="assets-col assets-canvas-col" aria-label={t('assets.tagCanvas')}>
           <div className="studio-toolbar">
             <div className="studio-toolbar-actions">
-              <button
-                className="icon-btn"
-                type="button"
-                aria-label="zoom out"
-                onClick={() => setTransform((current) => ({ ...current, scale: Math.max(0.3, current.scale / 1.15) }))}
-              >
-                <Icon name="minus" />
-              </button>
-              <span className="context-path">{Math.round(transform.scale * 100)}%</span>
-              <button
-                className="icon-btn"
-                type="button"
-                aria-label="zoom in"
-                onClick={() => setTransform((current) => ({ ...current, scale: Math.min(2.4, current.scale * 1.15) }))}
-              >
-                <Icon name="plus" />
-              </button>
-              <button className="icon-btn" type="button" aria-label="fit" onClick={() => fitView(nodes)}>
-                <Icon name="fit" />
-              </button>
+              {/* 缩放/适应交给 React Flow 自带的 Controls */}
               <button
                 className="icon-btn"
                 type="button"
@@ -644,231 +603,7 @@ export function AssetsPage() {
               </button>
             </div>
           </div>
-          <div
-            className="canvas-surface"
-            ref={canvasRef}
-            onPointerDown={(event) => {
-              if (event.button !== 0 || (event.target as HTMLElement).closest('.canvas-node')) return;
-              panRef.current = { x: event.clientX, y: event.clientY, tx: transform.x, ty: transform.y };
-            }}
-            onPointerMove={(event) => {
-              if (dragRef.current) {
-                const drag = dragRef.current;
-                moveNode(
-                  drag.id,
-                  drag.nodeX + (event.clientX - drag.startX) / transform.scale,
-                  drag.nodeY + (event.clientY - drag.startY) / transform.scale,
-                );
-                return;
-              }
-              if (!panRef.current) return;
-              const pan = panRef.current;
-              setTransform((current) => ({
-                ...current,
-                x: pan.tx + (event.clientX - pan.x),
-                y: pan.ty + (event.clientY - pan.y),
-              }));
-            }}
-            onPointerUp={() => {
-              dragRef.current = null;
-              panRef.current = null;
-            }}
-            onPointerLeave={() => {
-              dragRef.current = null;
-              panRef.current = null;
-            }}
-          >
-            <div
-              className="canvas-world"
-              style={{ transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})` }}
-            >
-              {/* 血缘连线：从父节点底部到子节点顶部。没有这层，画布上就是一堆孤立的图 */}
-              <svg className="canvas-links" aria-hidden="true">
-                {nodes.map((child) => {
-                  if (!child.parentId) return null;
-                  const parent = nodes.find((item) => item.id === child.parentId);
-                  if (!parent) return null;
-                  const x1 = parent.x + parent.width / 2;
-                  const y1 = parent.y + nodeHeight(parent);
-                  const x2 = child.x + child.width / 2;
-                  const y2 = child.y;
-                  const mid = (y1 + y2) / 2;
-                  return (
-                    <path
-                      key={`link-${child.id}`}
-                      d={`M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`}
-                    />
-                  );
-                })}
-              </svg>
-              {nodes.map((node) => {
-                const asset = assets.find((item) => item.id === node.assetId);
-                return (
-                <Fragment key={node.id}>
-                  <div
-                    className={`canvas-node canvas-node-${node.kind}`}
-                    style={{ left: node.x, top: node.y, width: node.width }}
-                    onPointerDown={(event) => {
-                      event.stopPropagation();
-                      setSelectedId(node.assetId ?? node.assetIds?.[0]);
-                      setSelectedNodeId(node.id);
-                      dragRef.current = {
-                        id: node.id,
-                        startX: event.clientX,
-                        startY: event.clientY,
-                        nodeX: node.x,
-                        nodeY: node.y,
-                      };
-                    }}
-                  >
-                    {/* 操作就在节点上：不用先去右边找一个面板 */}
-                    <div className="node-actions">
-                      <button
-                        type="button"
-                        title={t('assets.nodeEdit')}
-                        aria-label={t('assets.nodeEdit')}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setEditingNodeId(node.id);
-                          setNodeEditText(node.prompt ?? '');
-                        }}
-                      >
-                        <Icon name="spark" />
-                      </button>
-                      {node.assetId && (
-                        <button
-                          type="button"
-                          title={t('assets.removeBg')}
-                          aria-label={t('assets.removeBg')}
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void generate({
-                              prompt: t('assets.removeBgPrompt'),
-                              imageAssetId: node.assetId,
-                              parentId: node.id,
-                            });
-                          }}
-                        >
-                          <Icon name="image" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        title={t('assets.nodeDelete')}
-                        aria-label={t('assets.nodeDelete')}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          deleteNode(node.id);
-                        }}
-                      >
-                        <Icon name="trash" />
-                      </button>
-                    </div>
-                    {(node.prompt || node.parentId) && (
-                      <div className="node-meta">
-                        {node.prompt && <span className="node-prompt">{node.prompt}</span>}
-                        {node.parentId && <span className="node-derived">{t('assets.derivedFrom')}</span>}
-                      </div>
-                    )}
-                    {node.kind === 'brief' && (
-                      <div className="node-brief">
-                        <strong>{t('common.brief')}</strong>
-                        <small>{t('assets.briefHint')}</small>
-                      </div>
-                    )}
-                    {node.kind === 'animation' && (
-                      <div className="node-grid">
-                        {(node.assetIds ?? [])
-                          .slice(0, 4)
-                          .map((id, index) => {
-                            const item = assets.find((entry) => entry.id === id);
-                            return (
-                              <span className="node-cell" key={id}>
-                                {item ? <img src={item.url} alt="" /> : null}
-                                <small>{index + 1}</small>
-                              </span>
-                            );
-                          })}
-                      </div>
-                    )}
-                    {node.kind === 'group' && (
-                      <div className="node-grid">
-                        {(node.assetIds ?? []).map((id) => {
-                          const item = assets.find((entry) => entry.id === id);
-                          return (
-                            <span className="node-cell" key={id}>
-                              {item ? <img src={item.url} alt="" /> : null}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {node.kind === 'asset' && (
-                      <div className="canvas-node-thumb">
-                        {asset?.kind === 'audio' ? (
-                          <Icon name="wave" />
-                        ) : asset ? (
-                          <img src={asset.url} alt="" />
-                        ) : null}
-                      </div>
-                    )}
-                    <span className="canvas-node-label">
-                      {asset?.name
-                        ?? (node.kind === 'group'
-                          ? `${(node.assetIds ?? []).length} ${t('common.assets')}`
-                          : node.title ?? node.kind)}
-                    </span>
-                  </div>
-                  {editingNodeId === node.id && (
-                    <div
-                      className="node-editor"
-                      style={{
-                        left: node.x,
-                        top: node.y + nodeHeight(node) + 10,
-                        width: Math.max(node.width, 280),
-                      }}
-                    >
-                      <textarea
-                        rows={3}
-                        value={nodeEditText}
-                        placeholder={t('assets.editPromptPlaceholder')}
-                        onChange={(event) => setNodeEditText(event.target.value)}
-                      />
-                      <div className="node-editor-actions">
-                        <button
-                          className="button primary"
-                          type="button"
-                          disabled={generating || !nodeEditText.trim()}
-                          onClick={() => {
-                            void generate({
-                              prompt: nodeEditText,
-                              imageAssetId: node.assetId,
-                              parentId: node.id,
-                            });
-                            setEditingNodeId(undefined);
-                          }}
-                        >
-                          {generating ? t('assets.generating') : t('assets.applyEdit')}
-                        </button>
-                        <button
-                          className="button secondary"
-                          type="button"
-                          onClick={() => setEditingNodeId(undefined)}
-                        >
-                          {t('assets.nodeCancel')}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </Fragment>
-                );
-              })}
-            </div>
-            {nodes.length === 0 && <div className="canvas-hint">{t('assets.emptyCanvas')}</div>}
-          </div>
+          <FlowCanvas nodes={nodes} assets={assets} />
 
           <div className="generate-dock">
             <div className="dock-head">
