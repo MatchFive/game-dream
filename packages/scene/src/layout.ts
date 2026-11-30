@@ -407,18 +407,22 @@ function clipAroundPlaza(rect: Rect, plaza: Rect): Rect | null {
  *
  * 只对够大的空地做（<40 格切开反而更碎）。
  */
-function fieldCells(rect: Rect): Rect[] {
-  const block = 5;
+function fieldCells(rect: Rect, rng: { int: (min: number, max: number) => number }): Rect[] {
   const gap = 1;
   const out: Rect[] = [];
-  for (let dy = 0; dy < rect.h; dy += block + gap) {
-    for (let dx = 0; dx < rect.w; dx += block + gap) {
-      const w = Math.min(block, rect.w - dx);
-      const h = Math.min(block, rect.h - dy);
+  // 田块尺寸要抖：全是 5×5 加一棵树，铺满之后像复制的贴图，
+  // 一眼就看得出是程序生成的。3–6 格之间随机，边界再裁。
+  let dy = 0;
+  while (dy < rect.h) {
+    const h = Math.min(3 + rng.int(0, 3), rect.h - dy);
+    let dx = 0;
+    while (dx < rect.w) {
+      const w = Math.min(3 + rng.int(0, 3), rect.w - dx);
       // 太窄的长条不是田，是边角料，留着整条更好看
-      if (w < 2 || h < 2) continue;
-      out.push({ x: rect.x + dx, y: rect.y + dy, w, h });
+      if (w >= 2 && h >= 2) out.push({ x: rect.x + dx, y: rect.y + dy, w, h });
+      dx += w + gap;
     }
+    dy += h + gap;
   }
   return out;
 }
@@ -448,22 +452,30 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
   // 折线的坐标是"带宽的中心格"：贴图与 SVG 都按 p - floor((w-1)/2) 还原成格子，
   // 所以中心格必须是 start + floor((w-1)/2)，否则路面会整体偏一格（老代码就偏了）
   const centreOf = (start: number, width: number) => start + Math.floor((width - 1) / 2);
+  // 聚落的骨架：`grid` 是原来的十字主路 + 次级街网；
+  // `highstreet` 只留一条贯穿主街，横向降成两格窄巷——「一条街长出来的村子」
+  // 该是这个样子：地块多数只能朝主街开门，后面留院子与田。
+  const townMode: 'grid' | 'highstreet' = spec.preset === 'highstreet' ? 'highstreet' : 'grid';
+  const crossW = townMode === 'highstreet' ? 2 : mainW;
+
   const vBands: Array<[number, number]> = [[verticalX, verticalX + mainW]];
-  const hBands: Array<[number, number]> = [[horizontalY, horizontalY + mainW]];
+  const hBands: Array<[number, number]> = [];
 
   grid.fill(verticalX, MARGIN, mainW, H - MARGIN * 2, 'road');
-  grid.fill(MARGIN, horizontalY, W - MARGIN * 2, mainW, 'road');
   roads.push({
     id: 'road-main-v',
     kind: 'main',
     width: mainW,
     points: [[centreOf(verticalX, mainW), MARGIN], [centreOf(verticalX, mainW), H - MARGIN]],
   });
+
+  grid.fill(MARGIN, horizontalY, W - MARGIN * 2, crossW, 'road');
+  hBands.push([horizontalY, horizontalY + crossW]);
   roads.push({
-    id: 'road-main-h',
-    kind: 'main',
-    width: mainW,
-    points: [[MARGIN, centreOf(horizontalY, mainW)], [W - MARGIN, centreOf(horizontalY, mainW)]],
+    id: townMode === 'highstreet' ? 'lane-cross' : 'road-main-h',
+    kind: townMode === 'highstreet' ? 'street' : 'main',
+    width: crossW,
+    points: [[MARGIN, centreOf(horizontalY, crossW)], [W - MARGIN, centreOf(horizontalY, crossW)]],
   });
 
   // 1.5 大图补次级路网：只靠一条十字主路，离路远的地块全成绿地，城市会变成荒地。
@@ -471,7 +483,8 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
   //    村子本来就该是一条街长出来的，不该为了凑街区把巷子铺满。
   //    默认 spacing 18 时，村子阈值 108 格，和原来的 W≥120/H≥100 基本重合。
   const blocksNeeded = spec.kind === 'city' || spec.kind === 'town' ? 4 : 6;
-  if (W >= streetSpacing * blocksNeeded || H >= streetSpacing * blocksNeeded) {
+  // highstreet 不补次级街：再铺就是「多街」，骨架就不是一条街了
+  if (townMode === 'grid' && (W >= streetSpacing * blocksNeeded || H >= streetSpacing * blocksNeeded)) {
     for (let x = MARGIN + streetSpacing; x < W - MARGIN - streetW; x += streetSpacing) {
       if (x + streetW > verticalX - 2 && x < verticalX + mainW + 2) continue; // 让开主路
       grid.fill(x, MARGIN, streetW, H - MARGIN * 2, 'road');
@@ -545,7 +558,7 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
 
   // 3.6 锚点先算出来：城墙要绕开出生点与出口，否则第一步就站在墙里
   const spawnAt: [number, number] = [verticalX + Math.floor(mainW / 2), H - MARGIN - 1];
-  const exitAt: [number, number] = [W - MARGIN - 1, horizontalY + Math.floor(mainW / 2)];
+  const exitAt: [number, number] = [W - MARGIN - 1, horizontalY + Math.floor(crossW / 2)];
 
   // 4. 街区 = 路网带之间的空隙，BSP 再切成地块。
   //    有城墙时城区往内缩一圈：墙外留出田野与牧场，墙才不像"画在地图边上的框"。
@@ -908,7 +921,7 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
 
     if (!placed) {
       // 大块空地切成田垄；切完可能剩不下东西（地块比一块田还小），那就照原样铺
-      const fields = plan.rect.w * plan.rect.h >= 40 ? fieldCells(plan.rect) : [];
+      const fields = plan.rect.w * plan.rect.h >= 40 ? fieldCells(plan.rect, rng) : [];
       const pieces = fields.length > 0 ? fields : [plan.rect];
       pieces.forEach((rect, index) => {
         lots.push({
@@ -936,7 +949,7 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
     if (garden) {
       // 后院同样要切：不切就是一整块绿毯贴在建
       // 筑背后，和城市的土院对比太硬（同一个理由见 fieldCells）
-      const pieces = garden.w * garden.h >= 40 ? fieldCells(garden) : [];
+      const pieces = garden.w * garden.h >= 40 ? fieldCells(garden, rng) : [];
       const gardens = pieces.length > 0 ? pieces : [garden];
       gardens.forEach((rect, index) => {
         lots.push({

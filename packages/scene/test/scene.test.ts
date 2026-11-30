@@ -1559,3 +1559,44 @@ describe('prop footprints', () => {
     expect(stacked).toEqual([]);
   });
 });
+
+describe('settlement presets', () => {
+  const town = (over: Record<string, unknown> = {}) => ({
+    ...baseSpec,
+    id: 'town-preset',
+    kind: 'village' as const,
+    bounds: { width: 108, height: 90 },
+    required: [],
+    decor: 0.5,
+    ...over,
+  });
+
+  it('highstreet keeps one main road and no side streets', () => {
+    // 骨架的差别必须是结构性的：grid 有十字主路 + 次级街网，highstreet 只有一条。
+    const grid = buildSceneWithTrace(town({ preset: 'grid' }), kit);
+    const street = buildSceneWithTrace(town({ preset: 'highstreet' }), kit);
+
+    expect(grid.layout.roads.filter((road) => road.kind === 'main')).toHaveLength(2);
+    expect(street.layout.roads.filter((road) => road.kind === 'main')).toHaveLength(1);
+    // 次级纵街是 grid 才有的：有它才叫街网
+    expect(grid.layout.roads.some((road) => road.id.startsWith('street-v-'))).toBe(true);
+    expect(street.layout.roads.some((road) => road.id.startsWith('street-v-'))).toBe(false);
+    // 横巷还在（两格宽），否则两侧街区进不去
+    expect(street.layout.roads.some((road) => road.id === 'lane-cross')).toBe(true);
+  });
+
+  it('highstreet trades buildings for farmland, and both still pass', () => {
+    const grid = buildSceneWithTrace(town({ preset: 'grid' }), kit);
+    const street = buildSceneWithTrace(town({ preset: 'highstreet' }), kit);
+    expect(grid.validation.pass).toBe(true);
+    expect(street.validation.pass).toBe(true);
+    // 一条街装不下同样多的房子，差出去的面积必须变成田，而不是"没画完"
+    expect(street.layout.buildings.length).toBeLessThan(grid.layout.buildings.length);
+    const greens = (result: typeof grid): number =>
+      result.layout.lots.filter((lot) => lot.kind === 'green').length;
+    expect(greens(street)).toBeGreaterThan(greens(grid));
+    // 田要被切成小块（见 fieldCells），不是几块大绿毯
+    const big = street.layout.lots.filter((lot) => lot.kind === 'green' && lot.rect.w * lot.rect.h >= 80);
+    expect(big.map((lot) => `${lot.rect.w}x${lot.rect.h}`)).toEqual([]);
+  });
+});

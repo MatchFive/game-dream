@@ -22,15 +22,21 @@ export const sceneSpecSchema = z.object({
    */
   kind: z.enum(['village', 'town', 'city', 'camp', 'arena']),
   /**
-   * 演武场的布局原型。只对 `kind=arena` 生效：
+   * 布局原型。按 `kind` 分成两组，用错组的值会被求解器忽略：
+   *
+   * 演武场（`kind=arena`）：
    * - center：中心一块台，四条甬道通到台前（默认）
    * - twin：南北两座台对峙，一条主甬道贯穿，东西两侧排建筑
    * - ring：中心台外面套一圈环形甬道，跑圈/风筝打法的场地
    *
+   * 聚落（village/town/city/camp）：
+   * - grid：十字主路 + 次级街网（默认，即原来的行为）
+   * - highstreet：只有一条贯穿主街，两侧铺开，后面全是田
+   *
    * 为什么要它：光靠 seed 只能换"摆法"，换不了"结构"。地编要的是几种**好用的骨架**，
    * 而不是同一个骨架的一百种抖动。
    */
-  preset: z.enum(['center', 'twin', 'ring']).default('center'),
+  preset: z.enum(['center', 'twin', 'ring', 'grid', 'highstreet']).default('center'),
   kitId: z.string().min(1),
   seed: z.number().int().nonnegative(),
   tileSize: z.number().int().min(8).max(128).default(32),

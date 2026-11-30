@@ -67,10 +67,12 @@ export interface BuildSceneInput {
   prompt?: string;
   kitId?: string;
   /**
-   * 演武场的骨架。模型自己会写，但页面要能直接选——"两块台对峙"是个结构选择，
-   * 不是让模型猜出来的口味。给了就在这里覆盖，然后重新求解一次（秒级，不调模型）。
+   * 布局骨架。模型自己会写，但页面要能直接选——"两块台对峙"还是"一条街"，
+   * 是结构选择，不是让模型猜出来的口味。给了就覆盖，然后重解一次（秒级，不调模型）。
+   *
+   * 两组值互不相通：arena 认 center/twin/ring，聚落认 grid/highstreet。
    */
-  preset?: 'center' | 'twin' | 'ring';
+  preset?: 'center' | 'twin' | 'ring' | 'grid' | 'highstreet';
   kitPath?: string;
   seed?: number;
   attempts?: number;
@@ -242,6 +244,19 @@ export function autoKitId(prompt: string | undefined): string | undefined {
   return pickKitForPrompt(prompt)?.id;
 }
 
+/**
+ * 这个骨架适不适合这类场景。
+ *
+ * 用错组的 preset 必须忽略，而不是照写——`kind=arena` + `preset=highstreet`
+ * 会让 arena 求解器退化成默认的 center，人以为选了却没效果。
+ */
+export function presetFitsKind(preset: string | undefined, kind: string): boolean {
+  if (!preset) return false;
+  const arena = ['center', 'twin', 'ring'];
+  const town = ['grid', 'highstreet'];
+  return kind === 'arena' ? arena.includes(preset) : town.includes(preset);
+}
+
 /** spec.id → 目录名。稳定、可预期：同一个场景反复构建落在同一个名字上。 */
 export function stableSceneId(spec: SceneSpec): string {
   const base = spec.id.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
@@ -359,7 +374,9 @@ export async function buildScene(root: string, input: BuildSceneInput): Promise<
 
   if (input.spec) {
     const parsed = parseSceneSpec(input.spec);
-    const spec = input.preset && parsed.kind === 'arena' ? { ...parsed, preset: input.preset } : parsed;
+    const spec = presetFitsKind(input.preset, parsed.kind)
+      ? { ...parsed, preset: input.preset as typeof parsed.preset }
+      : parsed;
     const built = buildSceneWithTrace(spec, kit, { origin: 'manual' });
     appendTrace(traceFile, built.trace);
     const scene = saveScene(root, {
@@ -409,7 +426,7 @@ export async function buildScene(root: string, input: BuildSceneInput): Promise<
   }
 
   // 页面选了骨架就按它重解一次：spec 是模型的、结构是人的，两者分开
-  const overridePreset = input.preset && usable.spec.kind === 'arena' && usable.spec.preset !== input.preset;
+  const overridePreset = presetFitsKind(input.preset, usable.spec.kind) && usable.spec.preset !== input.preset;
   const finalSpec = overridePreset && input.preset
     ? { ...usable.spec, preset: input.preset }
     : usable.spec;

@@ -24,7 +24,7 @@ export function ScenesPage() {
   // auto = 按描述挑关键词，挑不到用默认。
   const [kitId, setKitId] = useState('auto');
   // 骨架：只对演武场生效。换 seed 是抖动，换骨架是结构——后者得能直接选。
-  const [preset, setPreset] = useState<'auto' | 'center' | 'twin' | 'ring'>('auto');
+  const [preset, setPreset] = useState<'auto' | 'center' | 'twin' | 'ring' | 'grid' | 'highstreet'>('auto');
   const [selectedId, setSelectedId] = useState<string>();
   // 引擎场景（工程自己的 .tscn）和求解器场景是两种东西：选中哪个决定画哪种
   const [enginePath, setEnginePath] = useState<string>();
@@ -147,12 +147,18 @@ export function ScenesPage() {
         value={preset}
         aria-label={t('scenes.preset')}
         title={t('scenes.presetHint')}
-        onChange={(event) => setPreset(event.target.value as 'auto' | 'center' | 'twin' | 'ring')}
+        onChange={(event) => setPreset(event.target.value as 'auto' | 'center' | 'twin' | 'ring' | 'grid' | 'highstreet')}
       >
         <option value="auto">{t('scenes.presetAuto')}</option>
-        <option value="center">{t('scenes.presetCenter')}</option>
-        <option value="twin">{t('scenes.presetTwin')}</option>
-        <option value="ring">{t('scenes.presetRing')}</option>
+        <optgroup label={t('scenes.presetArenaGroup')}>
+          <option value="center">{t('scenes.presetCenter')}</option>
+          <option value="twin">{t('scenes.presetTwin')}</option>
+          <option value="ring">{t('scenes.presetRing')}</option>
+        </optgroup>
+        <optgroup label={t('scenes.presetTownGroup')}>
+          <option value="grid">{t('scenes.presetGrid')}</option>
+          <option value="highstreet">{t('scenes.presetHighstreet')}</option>
+        </optgroup>
       </select>
       <input
         value={prompt}

@@ -1971,8 +1971,10 @@ async function handleApi(
       const prompt = typeof body.prompt === 'string' ? body.prompt : undefined;
       const requestedKit = typeof body.kitId === 'string' ? body.kitId : undefined;
       const kitId = requestedKit && requestedKit !== 'auto' ? requestedKit : autoKitId(prompt);
-      const preset = body.preset === 'twin' || body.preset === 'ring' || body.preset === 'center'
-        ? body.preset as 'center' | 'twin' | 'ring'
+      // 只认已知骨架；用错组的值留给 buildScene 按 kind 判定后忽略
+      const PRESETS = ['center', 'twin', 'ring', 'grid', 'highstreet'] as const;
+      const preset = PRESETS.includes(body.preset as typeof PRESETS[number])
+        ? body.preset as typeof PRESETS[number]
         : undefined;
       const outcome = await buildScene(root, {
         spec: body.spec,
