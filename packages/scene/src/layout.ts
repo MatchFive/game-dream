@@ -398,6 +398,31 @@ function clipAroundPlaza(rect: Rect, plaza: Rect): Rect | null {
   return best.w >= 5 && best.h >= 5 ? best : null;
 }
 
+/**
+ * 把一整块空地切成田垄。
+ *
+ * 一整块铺绿在缩略图里读作「荒地」——这也是 `highstreet` 那次失败的主因：
+ * 1/3 地图是纯色块，没有任何内部结构。切成 5 格左右的小块、每块之间留 1 格缝，
+ * 缝里露出地面色，才有「田」和「埂」的关系。
+ *
+ * 只对够大的空地做（<80 格切开反而更碎）。
+ */
+function fieldCells(rect: Rect): Rect[] {
+  const block = 5;
+  const gap = 1;
+  const out: Rect[] = [];
+  for (let dy = 0; dy < rect.h; dy += block + gap) {
+    for (let dx = 0; dx < rect.w; dx += block + gap) {
+      const w = Math.min(block, rect.w - dx);
+      const h = Math.min(block, rect.h - dy);
+      // 太窄的长条不是田，是边角料，留着整条更好看
+      if (w < 2 || h < 2) continue;
+      out.push({ x: rect.x + dx, y: rect.y + dy, w, h });
+    }
+  }
+  return out;
+}
+
 export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
   // 演武场不是聚落：一块空地 + 四条甬道 + 一圈边界。走另一条求解路径，
   // 不然"临街连排"那套语法会把任何 prompt 都解成一条街。
@@ -882,8 +907,17 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
     }
 
     if (!placed) {
-      lots.push({ id: `lot-${buildingIndex}-green`, kind: 'green', rect: plan.rect });
-      paintGreen(grid, plan.rect);
+      // 大块空地切成田垄；切完可能剩不下东西（地块比一块田还小），那就照原样铺
+      const fields = plan.rect.w * plan.rect.h >= 80 ? fieldCells(plan.rect) : [];
+      const pieces = fields.length > 0 ? fields : [plan.rect];
+      pieces.forEach((rect, index) => {
+        lots.push({
+          id: pieces.length === 1 ? `lot-${buildingIndex}-green` : `lot-${buildingIndex}-field-${index}`,
+          kind: 'green',
+          rect,
+        });
+        paintGreen(grid, rect);
+      });
       continue;
     }
 
@@ -900,8 +934,18 @@ export function buildScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
     rest.sort((a, b) => b.w * b.h - a.w * a.h);
     const garden = rest.find((piece) => piece.w * piece.h >= 48);
     if (garden) {
-      lots.push({ id: `lot-${buildingIndex}-garden`, kind: 'green', rect: garden });
-      paintGreen(grid, garden);
+      // 后院同样要切：不切就是一整块绿毯贴在建
+      // 筑背后，和城市的土院对比太硬（同一个理由见 fieldCells）
+      const pieces = garden.w * garden.h >= 80 ? fieldCells(garden) : [];
+      const gardens = pieces.length > 0 ? pieces : [garden];
+      gardens.forEach((rect, index) => {
+        lots.push({
+          id: gardens.length === 1 ? `lot-${buildingIndex}-garden` : `lot-${buildingIndex}-garden-${index}`,
+          kind: 'green',
+          rect,
+        });
+        paintGreen(grid, rect);
+      });
     }
   }
 

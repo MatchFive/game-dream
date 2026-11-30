@@ -1473,3 +1473,29 @@ describe('arena ring preset', () => {
     }
   });
 });
+
+describe('open ground reads as farmland, not wasteland', () => {
+  it('splits large unused plots into field strips with gaps', () => {
+    // 现场：`highstreet` 那次失败的主因不是路网，是 1/3 地图铺成一整块纯绿，
+    // 读起来像荒地。切成 5 格小块、块间留 1 格缝（露地面色）才有「田」的感觉。
+    const spec = {
+      ...baseSpec,
+      id: 'fields',
+      kind: 'village' as const,
+      bounds: { width: 120, height: 96 },
+      required: [],
+      decor: 0.9,
+    };
+    const { layout } = buildSceneWithTrace(spec, kit);
+    const greens = layout.lots.filter((lot) => lot.kind === 'green');
+    expect(greens.length).toBeGreaterThan(0);
+
+    // 任何一块绿地都不该还是"一大片"：超出一块田的尺寸就说明没切开
+    const huge = greens.filter((lot) => lot.rect.w * lot.rect.h >= 80);
+    expect(huge.map((lot) => `${lot.rect.w}x${lot.rect.h}`)).toEqual([]);
+    // 而且确实切出了田块（5 格见方的小块），不是把大块改成了别的形状。
+    // 面积不足 80 的绿地按规则保留整块，所以这里只数小块数量。
+    const strips = greens.filter((lot) => lot.rect.w <= 5 && lot.rect.h <= 5);
+    expect(strips.length).toBeGreaterThan(5);
+  });
+});
