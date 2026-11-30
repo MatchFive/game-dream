@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useStudioState, useWorkflowsQuery } from '../api/hooks';
 import { AssetAgentDialog } from '../components/AssetAgentDialog';
-import { FlowCanvas } from '../components/FlowCanvas';
+import { FlowCanvas, type FlowCanvasHandle } from '../components/FlowCanvas';
 import { Icon } from '../components/Sprite';
 import { PageHeader, PageTabs } from '../components/PageHeader';
 import { useToast } from '../components/Toast';
@@ -13,11 +13,6 @@ import type { CanvasNode, ComfyJob, StudioAsset } from '../api/types';
 const KINDS = ['all', 'concept', 'sprite', 'screenshot', 'audio'] as const;
 type Kind = (typeof KINDS)[number];
 
-interface Transform {
-  x: number;
-  y: number;
-  scale: number;
-}
 
 export function AssetsPage() {
   const { t } = useI18n();
@@ -31,7 +26,6 @@ export function AssetsPage() {
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>();
   const [nodes, setNodes] = useState<CanvasNode[]>([]);
-  const [transform, setTransform] = useState<Transform>({ x: 40, y: 40, scale: 1 });
   const [prompt, setPrompt] = useState('');
   const [count, setCount] = useState(1);
   const [transparent, setTransparent] = useState(true);
@@ -47,9 +41,8 @@ export function AssetsPage() {
   const [workflowId, setWorkflowId] = useState('');
   const [generating, setGenerating] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
-  const canvasRef = useRef<HTMLDivElement>(null);
+  const canvas = useRef<FlowCanvasHandle>(null);
   const saveTimer = useRef<number | undefined>(undefined);
-  const fitted = useRef(false);
 
   useEffect(() => {
     if (state.data?.canvas.nodes && nodes.length === 0) setNodes(state.data.canvas.nodes);
@@ -107,36 +100,6 @@ export function AssetsPage() {
     [assets],
   );
 
-  const fitView = useCallback(
-    (list: CanvasNode[]) => {
-      const rect = canvasRef.current?.getBoundingClientRect();
-      if (!rect || list.length === 0) {
-        setTransform({ x: 40, y: 40, scale: 1 });
-        return;
-      }
-      const minX = Math.min(...list.map((node) => node.x));
-      const minY = Math.min(...list.map((node) => node.y));
-      const maxX = Math.max(...list.map((node) => node.x + node.width));
-      const maxY = Math.max(...list.map((node) => node.y + nodeHeight(node)));
-      const width = Math.max(1, maxX - minX);
-      const height = Math.max(1, maxY - minY);
-      const scale = Math.min(1, Math.max(0.3, Math.min((rect.width - 72) / width, (rect.height - 72) / height)));
-      setTransform({
-        scale,
-        x: (rect.width - width * scale) / 2 - minX * scale,
-        y: (rect.height - height * scale) / 2 - minY * scale,
-      });
-    },
-    [nodeHeight],
-  );
-
-  useEffect(() => {
-    if (nodes.length > 0 && !fitted.current) {
-      fitted.current = true;
-      fitView(nodes);
-    }
-  }, [nodes, fitView]);
-
   const persist = useCallback(
     (next: CanvasNode[]) => {
       window.clearTimeout(saveTimer.current);
@@ -173,10 +136,10 @@ export function AssetsPage() {
       const width = 240;
       const gap = 24;
       const totalWidth = items.length * width + (items.length - 1) * gap;
-      // 没有父节点就摆在视口中心（连生几张会跑出画布，这里按整排居中）
-      const rect = canvasRef.current?.getBoundingClientRect();
-      const centerX = rect ? (rect.width / 2 - transform.x) / transform.scale : 240;
-      const centerY = rect ? (rect.height / 2 - transform.y) / transform.scale : 200;
+      // 没有父节点就摆在视口中心（视口由画布自己管，这里问它要）
+      const view = canvas.current?.center() ?? { x: 240, y: 200 };
+      const centerX = view.x;
+      const centerY = view.y;
       const stagger = (nodes.length % 4) * 26;
       const baseX = parent
         ? parent.x + (parent.width - totalWidth) / 2
@@ -205,8 +168,12 @@ export function AssetsPage() {
         return next;
       });
       setSelectedNodeId(created[created.length - 1].id);
+      // 生成完如果落在视野外，把视野挪过去；已经在视野里就不动（画面突然跳更烦）
+      window.setTimeout(() => {
+        canvas.current?.focusIfOutside(created.map((node) => node.id));
+      }, 80);
     },
-    [nodes, nodeHeight, persist, transform],
+    [nodes, nodeHeight, persist],
   );
 
   /**
@@ -248,7 +215,7 @@ export function AssetsPage() {
     }
     setNodes(next);
     persist(next);
-    window.setTimeout(() => fitView(next), 60);
+    window.setTimeout(() => canvas.current?.fitAll(), 80);
   }
 
   /** 拖拽结束才调用：把新坐标写回 canvas.json（走统一的 debounce 落盘） */
@@ -287,6 +254,22 @@ export function AssetsPage() {
     });
   }
 
+  /**
+   * 从节点出 4 个变体。
+   *
+   * 走图生图（把当前这张当参考图），所以风格、配色、描边会跟着走；
+   * 纯文生图那 4 张会各自跑偏，做素材根本不能用。
+   */
+  function variantNodes(node: CanvasNode) {
+    if (!node.assetId) return;
+    void generate({
+      prompt: node.prompt?.trim() || t('assets.variantPrompt'),
+      imageAssetId: node.assetId,
+      parentId: node.id,
+      count: 4,
+    });
+  }
+
   function removeNodeBackground(node: CanvasNode) {
     if (!node.assetId) return;
     void generate({
@@ -301,8 +284,10 @@ export function AssetsPage() {
       id: `asset-${asset.id}-${Date.now().toString(36)}`,
       kind: 'asset',
       assetId: asset.id,
-      x: Math.round((-transform.x + 160) / transform.scale),
-      y: Math.round((-transform.y + 140) / transform.scale),
+      ...(() => {
+        const view = canvas.current?.center() ?? { x: 200, y: 160 };
+        return { x: Math.round(view.x - 90), y: Math.round(view.y - 90) };
+      })(),
       width: 180,
       // 手动拖进来的也记下它自己的 prompt（如果有），否则 inspector 里就是空的
       ...(asset.prompt ? { prompt: asset.prompt } : {}),
@@ -348,6 +333,8 @@ export function AssetsPage() {
     parentId?: string;
     /** 图生图：以这张素材为输入 */
     imageAssetId?: string;
+    /** 覆盖下方生成栏的"数量"（节点上的"变体 ×4"用） */
+    count?: number;
   }) {
     const activePrompt = (override?.prompt ?? prompt).trim();
     if (!activePrompt) {
@@ -359,9 +346,10 @@ export function AssetsPage() {
       if (mode === 'animation') {
         await generateAnimation();
       } else {
+        const activeCount = override?.count ?? count;
         const result = await api.generate({
           prompt: activePrompt,
-          count,
+          count: activeCount,
           transparent: mode === 'image' ? transparent : false,
           audio: mode === 'audio',
           sfx: mode === 'sfx',
@@ -509,37 +497,6 @@ export function AssetsPage() {
     return undefined;
   }
 
-  /**
-   * 画布滚轮缩放。
-   *
-   * 不能用 React 的 onWheel：React 把 wheel 监听注册成 passive，
-   * 里面调 preventDefault() 是无效的，浏览器只会刷警告
-   * （`Unable to preventDefault inside passive event listener`），
-   * 而且页面会跟着一起滚。必须自己挂非 passive 的监听。
-   */
-  useEffect(() => {
-    const element = canvasRef.current;
-    if (!element) return;
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const rect = element.getBoundingClientRect();
-      const px = event.clientX - rect.left;
-      const py = event.clientY - rect.top;
-      const factor = event.deltaY < 0 ? 1.1 : 0.9;
-      // 用函数式更新：闭包里的 transform 会过期，缩放会跳
-      setTransform((prev) => {
-        const nextScale = Math.min(2.4, Math.max(0.3, prev.scale * factor));
-        return {
-          scale: nextScale,
-          x: px - ((px - prev.x) / prev.scale) * nextScale,
-          y: py - ((py - prev.y) / prev.scale) * nextScale,
-        };
-      });
-    };
-    element.addEventListener('wheel', onWheel, { passive: false });
-    return () => element.removeEventListener('wheel', onWheel);
-  }, []);
-
   return (
     <>
       <PageHeader
@@ -644,6 +601,7 @@ export function AssetsPage() {
             </div>
           </div>
           <FlowCanvas
+            ref={canvas}
             nodes={nodes}
             assets={assets}
             selectedNodeId={selectedNodeId}
@@ -657,6 +615,7 @@ export function AssetsPage() {
             onEdit={editNode}
             onRemoveBackground={removeNodeBackground}
             onResize={resizeNode}
+            onVariants={variantNodes}
           />
 
           <div className="generate-dock">

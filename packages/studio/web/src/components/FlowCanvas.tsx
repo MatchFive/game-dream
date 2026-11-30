@@ -1,4 +1,14 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  forwardRef,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from 'react';
 import {
   Background,
   Controls,
@@ -7,7 +17,9 @@ import {
   NodeToolbar,
   Position,
   ReactFlow,
+  ReactFlowProvider,
   useNodesState,
+  useReactFlow,
   type Edge,
   type Node,
   type NodeProps,
@@ -46,6 +58,7 @@ interface CanvasApi {
   removeBackground: (node: CanvasNode) => void;
   remove: (node: CanvasNode) => void;
   resize: (node: CanvasNode, width: number) => void;
+  variants: (node: CanvasNode) => void;
 }
 
 const CanvasApiContext = createContext<CanvasApi | null>(null);
@@ -79,6 +92,17 @@ function AssetNode({ data, selected }: NodeProps) {
           >
             编辑
           </button>
+          {node.assetId && (
+            <button
+              type="button"
+              title="以这张图为基础生成 4 个变体"
+              aria-label="变体 ×4"
+              disabled={api?.generating}
+              onClick={() => api?.variants(node)}
+            >
+              变体 ×4
+            </button>
+          )}
           {node.assetId && (
             <button
               type="button"
@@ -145,7 +169,22 @@ function AssetNode({ data, selected }: NodeProps) {
 
 const nodeTypes = { asset: AssetNode };
 
-export function FlowCanvas({
+/**
+ * 画布对外暴露的视口操作。
+ *
+ * 视口由 React Flow 自己管，页面那边再存一份 transform 只会是过期数据
+ * （旧实现就是那样：整理完画布，画面不动）。需要看哪里、放哪里，都问画布。
+ */
+export interface FlowCanvasHandle {
+  /** 缩放到能看见全部节点 */
+  fitAll: () => void;
+  /** 当前视口中心在画布坐标里的位置（新节点放这儿） */
+  center: () => { x: number; y: number };
+  /** 这些节点如果不在视野里，就把视野挪过去 */
+  focusIfOutside: (ids: string[]) => void;
+}
+
+function FlowCanvasInner({
   nodes,
   assets,
   selectedNodeId,
@@ -156,6 +195,8 @@ export function FlowCanvas({
   onEdit,
   onRemoveBackground,
   onResize,
+  onVariants,
+  handleRef,
 }: {
   nodes: CanvasNode[];
   assets: StudioAsset[];
@@ -167,8 +208,12 @@ export function FlowCanvas({
   onEdit: (node: CanvasNode, prompt: string) => void;
   onRemoveBackground: (node: CanvasNode) => void;
   onResize: (id: string, width: number) => void;
+  onVariants: (node: CanvasNode) => void;
+  handleRef: Ref<FlowCanvasHandle>;
 }) {
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<Node>([]);
+  const rf = useReactFlow();
+  const wrapRef = useRef<HTMLDivElement>(null);
   /** 拖拽中不要用外部数据覆盖位置，否则节点会被拉回原位 */
   const dragging = useRef(false);
 
@@ -243,12 +288,57 @@ export function FlowCanvas({
         onDelete(node.id);
       },
       resize: (node, width) => onResize(node.id, width),
+      variants: (node) => onVariants(node),
     }),
-    [selectedNodeId, editingId, generating, editText, onSelect, onEdit, onRemoveBackground, onDelete, onResize],
+    [selectedNodeId, editingId, generating, editText, onSelect, onEdit, onRemoveBackground, onDelete, onResize, onVariants],
+  );
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      fitAll: () => {
+        void rf.fitView({ padding: 0.12, duration: 260, maxZoom: 1.2 });
+      },
+      center: () => {
+        const rect = wrapRef.current?.getBoundingClientRect();
+        if (!rect) return { x: 240, y: 200 };
+        return rf.screenToFlowPosition({
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        });
+      },
+      focusIfOutside: (ids) => {
+        const rect = wrapRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const view = rf.getViewport();
+        const visible = {
+          x1: -view.x / view.zoom,
+          y1: -view.y / view.zoom,
+          x2: (rect.width - view.x) / view.zoom,
+          y2: (rect.height - view.y) / view.zoom,
+        };
+        const targets = flowNodes.filter((node) => ids.includes(node.id));
+        const outside = targets.some((node) => {
+          const width = Number(node.style?.width ?? node.measured?.width ?? 200);
+          const height = node.measured?.height ?? 200;
+          return (
+            node.position.x < visible.x1
+            || node.position.y < visible.y1
+            || node.position.x + width > visible.x2
+            || node.position.y + height > visible.y2
+          );
+        });
+        // 已经在视野里就别动视口——生成完画面突然跳一下比看不见更烦人
+        if (outside && targets.length > 0) {
+          void rf.fitView({ nodes: targets, padding: 0.35, duration: 300, maxZoom: 1 });
+        }
+      },
+    }),
+    [rf, flowNodes],
   );
 
   return (
-    <div className="rf-wrap">
+    <div className="rf-wrap" ref={wrapRef}>
       <CanvasApiContext.Provider value={api}>
         <ReactFlow
           nodes={flowNodes}
@@ -308,3 +398,16 @@ export function FlowCanvas({
     </div>
   );
 }
+
+/**
+ * 外面这层只做一件事：给 `useReactFlow` 提供 provider。
+ * hooks 必须在 `<ReactFlow>` 的 provider 内部调用，否则拿不到实例。
+ */
+export const FlowCanvas = forwardRef<FlowCanvasHandle, Omit<React.ComponentProps<typeof FlowCanvasInner>, 'handleRef'>>(
+  (props, ref) => (
+    <ReactFlowProvider>
+      <FlowCanvasInner {...props} handleRef={ref} />
+    </ReactFlowProvider>
+  ),
+);
+FlowCanvas.displayName = 'FlowCanvas';
