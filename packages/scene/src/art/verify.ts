@@ -87,7 +87,8 @@ export function inspectKitArt(options: {
       checks.push({
         subject: `terrain:${terrain}`,
         used: null,
-        label,
+        // 标签描述的是"这个文件看起来是什么"；文件都不在，标签就是过期记录，不显示
+        label: undefined,
         detail: '没有素材，导出时用调色板色块',
         problems: [],
       });
