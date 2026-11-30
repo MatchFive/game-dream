@@ -69,13 +69,8 @@ export function AssetsPage() {
     () => nodes.find((node) => node.id === selectedNodeId),
     [nodes, selectedNodeId],
   );
-  // 在 inspector 里改 prompt 只影响"重生成"，不动节点上已有的记录
-  const [nodePrompt, setNodePrompt] = useState('');
   // 用选中素材当输入图做编辑（图生图/去背景）
   const [editPrompt, setEditPrompt] = useState('');
-  useEffect(() => {
-    if (selectedNode?.prompt) setNodePrompt(selectedNode.prompt);
-  }, [selectedNode?.id, selectedNode?.prompt]);
   const selectedAnimation = nodes.find(
     (node) => node.id === selectedNodeId && node.kind === 'animation',
   );
@@ -254,6 +249,44 @@ export function AssetsPage() {
     setNodes(next);
     persist(next);
     window.setTimeout(() => fitView(next), 60);
+  }
+
+  /** 拖拽结束才调用：把新坐标写回 canvas.json（走统一的 debounce 落盘） */
+  function moveNode(id: string, x: number, y: number) {
+    const next = nodes.map((node) => (node.id === id ? { ...node, x, y } : node));
+    setNodes(next);
+    persist(next);
+  }
+
+  function deleteNode(id: string) {
+    const next = nodes.filter((node) => node.id !== id);
+    // 子节点不能留着一个指向已删除父节点的 parentId——连线会指向空气
+    const cleaned = next.map((node) =>
+      node.parentId === id ? { ...node, parentId: undefined } : node,
+    );
+    setNodes(cleaned);
+    persist(cleaned);
+    setSelectedNodeId((current) => (current === id ? undefined : current));
+  }
+
+  /** 用节点自己的 prompt 重生成，新图以它为父节点落下 */
+  function editNode(node: CanvasNode, prompt: string) {
+    void generate({
+      prompt,
+      imageAssetId: node.assetId,
+      parentId: node.id,
+      ...(node.params?.width ? { width: String(node.params.width) } : {}),
+      ...(node.params?.height ? { height: String(node.params.height) } : {}),
+    });
+  }
+
+  function removeNodeBackground(node: CanvasNode) {
+    if (!node.assetId) return;
+    void generate({
+      prompt: t('assets.removeBgPrompt'),
+      imageAssetId: node.assetId,
+      parentId: node.id,
+    });
   }
 
   function addToCanvas(asset: StudioAsset) {
@@ -603,7 +636,20 @@ export function AssetsPage() {
               </button>
             </div>
           </div>
-          <FlowCanvas nodes={nodes} assets={assets} />
+          <FlowCanvas
+            nodes={nodes}
+            assets={assets}
+            selectedNodeId={selectedNodeId}
+            generating={generating}
+            onSelect={(node) => {
+              setSelectedNodeId(node?.id);
+              setSelectedId(node?.assetId ?? node?.assetIds?.[0]);
+            }}
+            onMove={moveNode}
+            onDelete={deleteNode}
+            onEdit={editNode}
+            onRemoveBackground={removeNodeBackground}
+          />
 
           <div className="generate-dock">
             <div className="dock-head">
@@ -791,41 +837,13 @@ export function AssetsPage() {
                   </div>
                 )}
               </dl>
-              {selectedNode && (
-                <div className="inspector-lineage">
-                  <label className="settings-field">
-                    <span>{t('assets.promptLabel')}</span>
-                    <textarea
-                      rows={3}
-                      value={nodePrompt}
-                      onChange={(event) => setNodePrompt(event.target.value)}
-                    />
-                  </label>
-                  {selectedNode.params && (
-                    <p className="context-note">
-                      {t('assets.paramsLabel')}: {selectedNode.params.width ?? '—'}×
-                      {selectedNode.params.height ?? '—'}
-                      {selectedNode.params.transparent ? ` · ${t('assets.transparent')}` : ''}
-                    </p>
-                  )}
-                  <div className="inspector-actions">
-                    <button
-                      className="button primary"
-                      type="button"
-                      disabled={generating || !nodePrompt.trim()}
-                      onClick={() =>
-                        void generate({
-                          prompt: nodePrompt,
-                          parentId: selectedNode.id,
-                          ...(selectedNode.params?.width ? { width: String(selectedNode.params.width) } : {}),
-                          ...(selectedNode.params?.height ? { height: String(selectedNode.params.height) } : {}),
-                        })
-                      }
-                    >
-                      <Icon name="spark" /> {t('assets.regenerateFrom')}
-                    </button>
-                  </div>
-                </div>
+              {/* 节点编辑在画布节点上做（选中就浮出操作条）；这里只留只读的参数摘要 */}
+              {selectedNode?.params && (
+                <p className="context-note">
+                  {t('assets.paramsLabel')}: {selectedNode.params.width ?? '—'}×
+                  {selectedNode.params.height ?? '—'}
+                  {selectedNode.params.transparent ? ` · ${t('assets.transparent')}` : ''}
+                </p>
               )}
               {selected.kind !== 'audio' && (
                 <div className="inspector-lineage">

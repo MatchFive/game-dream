@@ -460,16 +460,33 @@
 }
 .rf-node-label { font: 9px/1.2 var(--mono); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rf-node-missing { display: grid; place-items: center; min-height: 80px; color: var(--dim); font: 10px var(--mono); }
-.canvas-world { position: absolute; inset: 0; transform-origin: 0 0; }
-/* 血缘连线在节点下面一层；svg 不撑尺寸，靠 overflow 画到画布外 */
-.canvas-links { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
-.canvas-links path { fill: none; stroke: var(--line-strong); stroke-width: 1.5; stroke-dasharray: 5 5; opacity: 0.75; }
-.node-meta { display: flex; flex-direction: column; gap: 2px; padding: 0 2px 2px; }
-.node-prompt {
-  font: 10px/1.35 var(--sans); color: var(--muted);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+/* 选中节点浮出的操作条（NodeToolbar 自带定位，这里只管外观） */
+.rf-toolbar { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel); box-shadow: var(--shadow-1); }
+.rf-toolbar button {
+  padding: 3px 8px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--panel-2); color: var(--text); font: 10px/1.2 var(--sans); cursor: pointer;
 }
-.node-derived { font: 9px/1.2 var(--mono); color: var(--dim); }
+.rf-toolbar button:hover:not(:disabled) { background: var(--panel-3); border-color: var(--line-strong); }
+.rf-toolbar button:disabled { opacity: 0.45; cursor: default; }
+/* 就地编辑面板：贴在节点图片下面，不动视线 */
+.rf-node-editor {
+  display: grid; gap: 6px; margin-top: 6px; padding: 8px;
+  border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--panel); box-shadow: var(--shadow-1);
+  /* 节点可能被别的节点压住，编辑面板要浮上来 */
+  position: relative; z-index: 5;
+  /* 节点本身可能只有 180 宽，编辑面板不能跟着这么窄——写不下话 */
+  min-width: 320px;
+}
+.rf-node-editor textarea {
+  width: 100%; min-height: 56px; resize: vertical; padding: 6px 7px;
+  border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel-2); color: var(--text); font: 11px/1.5 var(--sans);
+}
+.rf-node-editor-actions { display: flex; gap: 6px; }
+/* 编辑中的节点要跟着变宽一点，否则 textarea 太窄没法写 */
+.react-flow__node:has(.rf-node-editor) { z-index: 20 !important; }
+/* 血缘连线在节点下面一层；svg 不撑尺寸，靠 overflow 画到画布外 */
 .inspector-lineage { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); margin-top: 8px; }
 .inspector-lineage textarea {
   width: 100%; min-height: 64px; resize: vertical; padding: 7px 8px;
@@ -497,32 +514,6 @@
    看上去就是「显示不全」。高度交给图片本身，节点跟着长。 */
 .canvas-node-thumb img { width: 100%; height: auto; display: block; }
 .canvas-node-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 9px/1.3 var(--mono); }
-/* 节点上的操作条：hover 才出现，避免画布全是按钮 */
-.node-actions {
-  position: absolute; top: 4px; right: 4px; display: flex; gap: 4px;
-  opacity: 0; transition: opacity 0.12s ease; z-index: 3;
-}
-.canvas-node:hover .node-actions,
-.canvas-node:focus-within .node-actions { opacity: 1; }
-.node-actions button {
-  display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
-  border: 1px solid var(--line); border-radius: 5px;
-  background: var(--panel); color: var(--text); cursor: pointer;
-}
-.node-actions button svg { width: 12px; height: 12px; }
-.node-actions button:hover { background: var(--panel-3); border-color: var(--line-strong); }
-/* 就地编辑面板：贴在节点正下方，不把视线拽到右边 */
-.node-editor {
-  position: absolute; display: grid; gap: 6px; padding: 10px;
-  border: 1px solid var(--line-strong); border-radius: 8px;
-  background: var(--panel); box-shadow: var(--shadow-1); z-index: 6;
-}
-.node-editor textarea {
-  width: 100%; min-height: 56px; resize: vertical; padding: 7px 8px;
-  border: 1px solid var(--line); border-radius: 6px;
-  background: var(--panel-2); color: var(--text); font: 11px/1.5 var(--sans);
-}
-.node-editor-actions { display: flex; gap: 6px; }
 
 .node-brief { display: grid; gap: 4px; padding: 8px; border-radius: 6px; background: var(--panel-2); }
 .node-brief strong { font: 600 11px/1.3 var(--sans); }
