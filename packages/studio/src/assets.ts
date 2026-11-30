@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -380,6 +383,32 @@ export function syncBuildAssets(root: string): BuildAssetManifest {
   return manifest;
 }
 
+/**
+ * 读 PNG 的像素尺寸：只读前 24 字节（signature + IHDR）。
+ *
+ * 画布排版需要宽高比来定节点高度；为此整张图解码一遍不值得。
+ * 不是 PNG 或读失败就返回 null——尺寸是锦上添花，不该让素材从列表里消失。
+ */
+function readPngSize(file: string): { width: number; height: number } | undefined {
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      const header = Buffer.alloc(24);
+      const read = readSync(fd, header, 0, 24, 0);
+      if (read < 24) return undefined;
+      if (header.toString('ascii', 12, 16) !== 'IHDR') return undefined;
+      const width = header.readUInt32BE(16);
+      const height = header.readUInt32BE(20);
+      if (!width || !height) return undefined;
+      return { width, height };
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 function readAssetNames(root: string): Record<string, string> {
   const file = join(root, ASSET_NAMES_FILE);
   if (!existsSync(file)) return {};
@@ -442,6 +471,8 @@ export function scanAssets(root: string, inBuild: string[] = []): StudioAsset[] 
       prompt,
       seed,
       inBuild: selected.has(id),
+      // 只对 PNG 读；画布排版拿它算节点高度
+      ...(extension === '.png' ? (readPngSize(file) ?? {}) : {}),
     });
   };
 

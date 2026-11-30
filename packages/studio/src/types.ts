@@ -13,6 +13,9 @@ export interface StudioAsset {
   prompt?: string;
   seed?: string;
   inBuild: boolean;
+  /** 像素尺寸（读 PNG header 得来，画布排版要用） */
+  width?: number;
+  height?: number;
 }
 
 export type CanvasNodeKind = 'brief' | 'asset' | 'group' | 'build' | 'animation';
@@ -23,9 +26,24 @@ export interface CanvasNode {
   x: number;
   y: number;
   width: number;
+  height?: number;
   assetId?: string;
   assetIds?: string[];
   title?: string;
+  /**
+   * 血缘：这张图是怎么来的。
+   *
+   * 没有这些字段时，画布上的素材就是一堆孤立的图——看不出哪张是哪个的后代、
+   * 也回不到当初的 prompt。重生成时会带着 parentId 建新节点，画布上因此能连成树。
+   */
+  prompt?: string;
+  negative?: string;
+  params?: { width?: number; height?: number; steps?: number; transparent?: boolean };
+  parentId?: string;
+  workflowId?: string;
+  status?: 'queued' | 'running' | 'done' | 'error';
+  error?: string;
+  createdAt?: string;
 }
 
 export interface CanvasState {

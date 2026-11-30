@@ -66,6 +66,15 @@ export function AssetsPage() {
   }, [assets, kind, query]);
 
   const selected = assets.find((asset) => asset.id === selectedId);
+  const selectedNode = useMemo(
+    () => nodes.find((node) => node.id === selectedNodeId),
+    [nodes, selectedNodeId],
+  );
+  // 在 inspector 里改 prompt 只影响"重生成"，不动节点上已有的记录
+  const [nodePrompt, setNodePrompt] = useState('');
+  useEffect(() => {
+    if (selectedNode?.prompt) setNodePrompt(selectedNode.prompt);
+  }, [selectedNode?.id, selectedNode?.prompt]);
   const selectedAnimation = nodes.find(
     (node) => node.id === selectedNodeId && node.kind === 'animation',
   );
@@ -88,11 +97,18 @@ export function AssetsPage() {
     }
   }
 
-  const nodeHeight = useCallback((node: CanvasNode) => {
-    if (node.kind === 'brief') return 72;
-    if (node.kind === 'group') return node.width / 2 + 24;
-    return 140;
-  }, []);
+  const nodeHeight = useCallback(
+    (node: CanvasNode) => {
+      if (node.kind === 'brief') return 72;
+      if (node.kind === 'group') return node.width / 2 + 24;
+      if (node.height) return node.height;
+      // 按图片真实比例算，连线才不会接在半空中；没有尺寸时退回 4:3
+      const asset = assets.find((item) => item.id === node.assetId);
+      const ratio = asset?.width && asset?.height ? asset.height / asset.width : 0.75;
+      return Math.round(node.width * ratio);
+    },
+    [assets],
+  );
 
   const fitView = useCallback(
     (list: CanvasNode[]) => {
@@ -136,6 +152,68 @@ export function AssetsPage() {
     [state.data?.canvas.inBuild, toast],
   );
 
+  /**
+   * 把一张生成的图放到画布上，并记下它的来历。
+   *
+   * 从某个节点重生成时给 parentId：画布上会连成树，能一眼看出谁是谁的后代；
+   * 没有父节点就摆在新的一列，不压到已有内容上。
+   */
+  const addGeneratedNode = useCallback(
+    (
+      assetId: string,
+      lineage: {
+        prompt?: string;
+        negative?: string;
+        params?: CanvasNode['params'];
+        parentId?: string;
+        workflowId?: string;
+        width?: number;
+        height?: number;
+      },
+    ) => {
+      const parent = lineage.parentId
+        ? nodes.find((node) => node.id === lineage.parentId)
+        : undefined;
+      const width = lineage.width ?? 240;
+      const height = lineage.height;
+      // 没有父节点就放在**当前视口中心**：生成完要能立刻看见它。
+      // 之前用"最右节点 + 96"，连生几张就一路跑出画布了。
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const center = {
+        x: rect ? Math.round((rect.width / 2 - transform.x) / transform.scale - width / 2) : 200,
+        y: rect ? Math.round((rect.height / 2 - transform.y) / transform.scale - 120) : 200,
+      };
+      // 轻微错位，避免连点几次完全叠在一起
+      const stagger = (nodes.length % 4) * 26;
+      const x = parent ? parent.x + (parent.width - width) / 2 : center.x + stagger;
+      const y = parent ? parent.y + nodeHeight(parent) + 96 : center.y + stagger;
+      const node: CanvasNode = {
+        id: `gen-${assetId}-${Date.now().toString(36)}`,
+        kind: 'asset',
+        assetId,
+        x: Math.max(80, x),
+        y: Math.max(80, y),
+        width,
+        ...(height ? { height: Math.round((width * height) / (lineage.width ?? width)) } : {}),
+        ...(lineage.prompt ? { prompt: lineage.prompt } : {}),
+        ...(lineage.negative ? { negative: lineage.negative } : {}),
+        ...(lineage.params ? { params: lineage.params } : {}),
+        ...(lineage.parentId ? { parentId: lineage.parentId } : {}),
+        ...(lineage.workflowId ? { workflowId: lineage.workflowId } : {}),
+        status: 'done' as const,
+        createdAt: new Date().toISOString(),
+      };
+      setNodes((current) => {
+        const next = [...current, node];
+        persist(next);
+        return next;
+      });
+      setSelectedNodeId(node.id);
+      return node;
+    },
+    [nodes, nodeHeight, persist, transform],
+  );
+
   function moveNode(id: string, x: number, y: number) {
     setNodes((current) => {
       const next = current.map((node) => (node.id === id ? { ...node, x, y } : node));
@@ -152,6 +230,9 @@ export function AssetsPage() {
       x: Math.round((-transform.x + 160) / transform.scale),
       y: Math.round((-transform.y + 140) / transform.scale),
       width: 180,
+      // 手动拖进来的也记下它自己的 prompt（如果有），否则 inspector 里就是空的
+      ...(asset.prompt ? { prompt: asset.prompt } : {}),
+      ...(asset.width && asset.height ? { height: Math.round((180 * asset.height) / asset.width) } : {}),
     };
     const next = [...nodes, node];
     setNodes(next);
@@ -186,8 +267,14 @@ export function AssetsPage() {
     }
   }
 
-  async function generate() {
-    if (!prompt.trim()) {
+  async function generate(override?: {
+    prompt?: string;
+    width?: string;
+    height?: string;
+    parentId?: string;
+  }) {
+    const activePrompt = (override?.prompt ?? prompt).trim();
+    if (!activePrompt) {
       toast.push(t('assets.promptRequired'), 'error');
       return;
     }
@@ -197,18 +284,42 @@ export function AssetsPage() {
         await generateAnimation();
       } else {
         const result = await api.generate({
-          prompt,
+          prompt: activePrompt,
           count,
           transparent: mode === 'image' ? transparent : false,
           audio: mode === 'audio',
           sfx: mode === 'sfx',
           duration: mode === 'image' ? undefined : duration,
           workflowId: mode === 'image' || mode === 'audio' ? workflowId || undefined : undefined,
-          ...(mode === 'image' && width.trim() ? { width: Number(width) } : {}),
-          ...(mode === 'image' && height.trim() ? { height: Number(height) } : {}),
+          ...(mode === 'image' && (override?.width ?? width).trim()
+            ? { width: Number(override?.width ?? width) }
+            : {}),
+          ...(mode === 'image' && (override?.height ?? height).trim()
+            ? { height: Number(override?.height ?? height) }
+            : {}),
         });
         const jobId = result.job?.id;
-        if (jobId) await pollJob(jobId);
+        const job = jobId ? await pollJob(jobId) : undefined;
+        await queryClient.invalidateQueries({ queryKey: ['studio'] });
+        if (job?.assetId) {
+          // 生成结果直接落到画布上，带着这次的 prompt/尺寸和父节点——
+          // 否则它只是左侧列表里的又一张图，看不出跟谁有关系。
+          addGeneratedNode(job.assetId, {
+            prompt: activePrompt,
+            params: {
+              ...((override?.width ?? width).trim()
+                ? { width: Number(override?.width ?? width) }
+                : {}),
+              ...((override?.height ?? height).trim()
+                ? { height: Number(override?.height ?? height) }
+                : {}),
+              ...(mode === 'image' ? { transparent } : {}),
+            },
+            parentId: override?.parentId ?? selectedNodeId ?? undefined,
+            workflowId: job.workflowId,
+          });
+          return;
+        }
       }
       await queryClient.invalidateQueries({ queryKey: ['studio'] });
     } catch (error) {
@@ -496,6 +607,25 @@ export function AssetsPage() {
               className="canvas-world"
               style={{ transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})` }}
             >
+              {/* 血缘连线：从父节点底部到子节点顶部。没有这层，画布上就是一堆孤立的图 */}
+              <svg className="canvas-links" aria-hidden="true">
+                {nodes.map((child) => {
+                  if (!child.parentId) return null;
+                  const parent = nodes.find((item) => item.id === child.parentId);
+                  if (!parent) return null;
+                  const x1 = parent.x + parent.width / 2;
+                  const y1 = parent.y + nodeHeight(parent);
+                  const x2 = child.x + child.width / 2;
+                  const y2 = child.y;
+                  const mid = (y1 + y2) / 2;
+                  return (
+                    <path
+                      key={`link-${child.id}`}
+                      d={`M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`}
+                    />
+                  );
+                })}
+              </svg>
               {nodes.map((node) => {
                 const asset = assets.find((item) => item.id === node.assetId);
                 const groupAssets = (node.assetIds ?? [])
@@ -519,6 +649,12 @@ export function AssetsPage() {
                       };
                     }}
                   >
+                    {(node.prompt || node.parentId) && (
+                      <div className="node-meta">
+                        {node.prompt && <span className="node-prompt">{node.prompt}</span>}
+                        {node.parentId && <span className="node-derived">{t('assets.derivedFrom')}</span>}
+                      </div>
+                    )}
                     {node.kind === 'brief' && (
                       <div className="node-brief">
                         <strong>{t('common.brief')}</strong>
@@ -745,6 +881,42 @@ export function AssetsPage() {
                   </div>
                 )}
               </dl>
+              {selectedNode && (
+                <div className="inspector-lineage">
+                  <label className="settings-field">
+                    <span>{t('assets.promptLabel')}</span>
+                    <textarea
+                      rows={3}
+                      value={nodePrompt}
+                      onChange={(event) => setNodePrompt(event.target.value)}
+                    />
+                  </label>
+                  {selectedNode.params && (
+                    <p className="context-note">
+                      {t('assets.paramsLabel')}: {selectedNode.params.width ?? '—'}×
+                      {selectedNode.params.height ?? '—'}
+                      {selectedNode.params.transparent ? ` · ${t('assets.transparent')}` : ''}
+                    </p>
+                  )}
+                  <div className="inspector-actions">
+                    <button
+                      className="button primary"
+                      type="button"
+                      disabled={generating || !nodePrompt.trim()}
+                      onClick={() =>
+                        void generate({
+                          prompt: nodePrompt,
+                          parentId: selectedNode.id,
+                          ...(selectedNode.params?.width ? { width: String(selectedNode.params.width) } : {}),
+                          ...(selectedNode.params?.height ? { height: String(selectedNode.params.height) } : {}),
+                        })
+                      }
+                    >
+                      <Icon name="spark" /> {t('assets.regenerateFrom')}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="inspector-actions">
                 <button className="button primary" type="button" onClick={() => addToCanvas(selected)}>
                   <Icon name="plus" /> {t('assets.addToCanvas')}
