@@ -1,10 +1,10 @@
 /* GameDream Studio —— React 版布局层。
    只新增布局与缺失组件样式；颜色、字体、按钮、表单全部沿用 theme.css / styles.css。 */
 
-/* 三栏：Agent / 产物验证 / 项目上下文 */
+/* 任务页两栏：左边对话，右边产物（列宽由设置里的 sidebarWidth 内联覆盖） */
 .mission-grid {
   display: grid;
-  grid-template-columns: 344px minmax(0, 1fr) 336px;
+  grid-template-columns: 420px minmax(0, 1fr);
   height: calc(100dvh - 52px);
   min-height: 0;
   overflow: hidden;
@@ -16,31 +16,6 @@
   min-height: 0;
   overflow: auto;
   background: var(--panel);
-}
-
-.mission-col-agent {
-  display: flex;
-  flex-direction: column;
-  border-inline-end: 1px solid var(--line);
-  overflow: hidden;
-}
-
-.mission-col-stage {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  overflow: hidden;
-  background: var(--bg);
-}
-
-.mission-col-context {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  overflow-x: hidden;
-  border-inline-start: 1px solid var(--line);
 }
 
 /* Agent 面板在新布局里占满左栏，不再限制 58vh */
@@ -224,23 +199,6 @@
 .context-run .bad { color: var(--coral); }
 
 /* 中间主舞台 */
-.mission-col-stage .studio-toolbar { padding: 0; border: 0; background: transparent; }
-.preview-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
-.preview-frame { flex: 1; min-height: 0; }
-.preview-frame img { width: 100%; height: 100%; object-fit: contain; }
-/* 中栏下半部分：运行记录 / 验证日志 两个页签共用这块高度 */
-.studio-log { flex: 0 0 380px; display: flex; flex-direction: column; min-height: 0; }
-.studio-log pre { max-height: 150px; overflow: auto; }
-.studio-log-tabs { display: flex; gap: 2px; }
-.studio-log-tab {
-  padding: 3px 9px; border: 1px solid transparent; border-radius: 6px;
-  background: transparent; color: var(--dim); font: 10px/1.2 var(--sans); cursor: pointer;
-}
-.studio-log-tab:hover { color: var(--text); }
-.studio-log-tab.is-active {
-  color: var(--text); background: var(--panel-2); border-color: var(--line);
-}
-
 /* ── 运行记录（步骤流水） ── */
 .session-view { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; }
 .session-empty { padding: 12px 10px; color: var(--dim); font: 11px/1.6 var(--sans); }
@@ -1230,23 +1188,6 @@
   border-inline-end: 1px solid var(--line);
 }
 
-.mission-col-stage {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 12px 16px;
-  overflow: hidden;
-}
-
-.mission-col-inspector {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  overflow-x: hidden;
-  border-inline-start: 1px solid var(--line);
-}
-
 .stage-bar {
   display: flex;
   align-items: center;
@@ -1295,13 +1236,6 @@
 .settings-field input[type="number"] { max-width: 140px; }
 
 /* 需求列表的开关：默认收起，需要时再拉出来 */
-.rail-toggle {
-  width: 26px; height: 26px; flex: none; border: 1px solid transparent;
-  border-radius: 7px; background: transparent; color: var(--dim);
-  font: 13px/1 var(--mono); cursor: pointer;
-}
-.rail-toggle:hover { background: var(--panel-3); color: var(--text); border-color: var(--line); }
-
 /* 中栏两个视图：运行记录（默认）/ 预览 */
 .stage-tabs { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
 .stage-tab {
@@ -1315,10 +1249,6 @@
   padding: 0 5px; border-radius: 999px; background: var(--panel-3);
   color: var(--muted); font: 9px/1.6 var(--mono);
 }
-/* 运行记录占满中栏剩余高度 */
-.stage-run { flex: 1; min-height: 0; display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.stage-run .session-view { padding-top: 6px; }
-
 .stage-actions { display: flex; align-items: center; gap: 4px; }
 .stage-actions .icon-btn { width: 32px; height: 32px; border-radius: 8px; }
 
@@ -1522,6 +1452,17 @@
 }
 
 .empty-cta { margin-top: 12px; height: 34px; border-radius: 10px; }
+
+/* 空态：之前完全没有样式，strong/span/button 三个 inline 元素挤在一行互相压 */
+.preview-empty {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+}
+.preview-empty > div { display: grid; justify-items: center; gap: 6px; max-width: 420px; }
+.preview-empty strong { font: 600 13px/1.4 var(--sans); color: var(--text); }
+.preview-empty span { font: 11px/1.6 var(--sans); color: var(--muted); }
 
 /* ---- 应用外壳 -----------------------------------------------------------
    导航只在 StudioShell 里出现一次，四列网格把它钉在固定位置：
@@ -1974,3 +1915,109 @@
 .handoff-checks { margin-top: 6px; }
 .handoff-checks .context-list li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .handoff-detail { color: var(--dim); font: 10px/1.5 var(--mono); }
+
+
+/* ── 任务页 v2：左对话 / 右产物 ── */
+.mission-chat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+  border-inline-end: 1px solid var(--line);
+}
+
+.chat-head { display: grid; gap: 6px; padding: 10px 12px 8px; border-bottom: 1px solid var(--line); }
+.chat-head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.chat-title {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 600 12px/1.35 var(--sans); color: var(--text);
+}
+.chat-progress { display: flex; align-items: center; gap: 8px; color: var(--dim); font: 10px/1.2 var(--mono); }
+/* 进度条要能看出"3/6 是哪一半"，所以给一条细条，不是只有文字 */
+.chat-progress-bar { flex: 1; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.chat-progress-fill { display: block; height: 100%; background: var(--line-strong); }
+.chat-turn { color: var(--muted); }
+
+.chat-menu { position: relative; }
+.chat-menu > summary {
+  list-style: none; cursor: pointer; width: 22px; height: 22px;
+  display: grid; place-items: center; border-radius: 6px;
+  color: var(--dim); font: 14px/1 var(--mono);
+}
+.chat-menu > summary::-webkit-details-marker { display: none; }
+.chat-menu > summary:hover { background: var(--panel-2); color: var(--text); }
+.chat-menu-body {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 20;
+  display: grid; min-width: 132px; padding: 4px;
+  border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--panel); box-shadow: var(--shadow-2);
+}
+.chat-menu-body button {
+  padding: 5px 8px; border: none; border-radius: 6px; background: transparent;
+  color: var(--text); font: 11px/1.3 var(--sans); text-align: left; cursor: pointer;
+}
+.chat-menu-body button:hover:not(:disabled) { background: var(--panel-2); }
+.chat-menu-body button:disabled { color: var(--dim); cursor: default; }
+
+.chat-edit { display: grid; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.chat-edit input,
+.chat-edit textarea {
+  width: 100%; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--text); font: 11px/1.5 var(--sans);
+}
+.chat-edit-actions { display: flex; gap: 6px; }
+
+.chat-body { flex: 1; min-height: 0; display: flex; }
+.chat-body .session-view { padding: 8px 12px 10px; }
+
+.chat-composer { display: grid; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--line); }
+.chat-composer textarea {
+  width: 100%; min-height: 48px; max-height: 180px; resize: vertical; padding: 7px 8px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel-2); color: var(--text); font: 11px/1.5 var(--sans);
+}
+.chat-composer textarea:focus { outline: none; border-color: var(--line-strong); }
+.chat-composer-row { display: flex; align-items: center; gap: 8px; }
+.chat-model {
+  color: var(--dim); font: 10px/1.2 var(--mono);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-send,
+.chat-stop { margin-left: auto; }
+
+/* 需求列表的抽屉：不占首屏，点 ☰ 才出来 */
+.chat-drawer-backdrop { position: absolute; inset: 0; z-index: 10; background: rgba(0, 0, 0, 0.18); }
+.chat-drawer {
+  position: absolute; inset: 0 auto 0 0; z-index: 11; width: 320px;
+  display: flex; border-inline-end: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-2); background: var(--panel);
+}
+.chat-drawer .mission-col { width: 100%; }
+
+.mission-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.stage-stats { display: flex; align-items: center; gap: 14px; color: var(--muted); font: 10px/1.2 var(--mono); }
+.stage-stats strong { color: var(--text); }
+.stage-stats-actions { margin-left: auto; display: flex; gap: 6px; }
+
+/* 验证页签：三块并排写不下就竖排，各自可滚 */
+.verify-grid { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 10px; align-content: start; }
+.stage-verify-log { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.stage-verify-log pre {
+  margin: 0; max-height: 240px; overflow: auto;
+  color: var(--muted); font: 10px/1.5 var(--mono); white-space: pre-wrap;
+}
+.stage-foot { display: flex; justify-content: flex-end; }
+.icon-btn.is-on { background: var(--panel-3); color: var(--text); border-color: var(--line); }
+.stage-tab-count.ok { color: var(--lime); }
+.stage-tab-count.bad { color: var(--coral); }

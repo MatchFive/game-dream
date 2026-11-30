@@ -132,6 +132,7 @@
 | AS18 | 素材入库（阶段 1）：`POST /api/library/ingest` 复制→切分→打标签→合并索引；`labelPrompt` 支持 hint 并强调以像素为准；`pickSprites` 碎片退回整张；已入库默认跳过（`force` 重算）。实测 3 张 13.4s、标签准确且不盲从 prompt | Done |
 | AS17 | 任务页：需求列表默认收起（`☰`，localStorage 记忆，收起时栅格改两列）；左栏宽度进设置（`layout.sidebarWidth` 320–720，默认 420） | Done |
 | AS19 | 素材入库（阶段 2）：画布多选（Shift/框选 → `onSelectionChange` → `selectedIds`）+ 批量工具条「入库 N」；节点操作条加「入库」；新增 `kind:'ingest'` 节点（缩略图 + 排队/切分打标签/`N 个精灵已入库`/失败可重试，多对一 `sourceIds` 连线）；入库中关页面会在重开时标成「被中断」，`重试` 走跳过分支（0.02s）、`重算` 才 `force`；这些状态改成立即落盘（debounce 会被页面关闭带走） | Done |
+| AS22 | 任务页 v2（阶段 1+3）：两栏（左对话 `MissionChat` / 右产物 `MissionStage`）；左栏头部=☰需求抽屉+标题+⋯菜单（编辑/接受/退回）+进度条，主体=SessionView，底部输入框（Enter 发送 / Shift+Enter 换行 / 运行中变停止，发一句不新建需求）；右栏三页签「预览 / 场景 / 验证」；删掉需求卡、执行大按钮、在场景页打开、顶栏刷新与 7 处死样式。**`自动执行` 开关有意未做**（没有消息存储，做出来是假开关） | Done |
 | AS21 | 素材画风预设：生成栏加一行画风 chips（不限 / 水墨国风 / 工笔重彩 / 像素图块 / 卡通贴纸 / 等距斜视 / 厚涂插画），选中拼成 `描述\n风格：<短语>` 并把 `negative` 一起送给工作流；命名取**不带风格**的描述（否则标题变成"青瓦民居风格中国水墨画风格矿物颜料"）；派生操作（编辑/变体/去背景）沿用原节点画风而不是生成栏当前值；`withStyle` 幂等（剥了再拼），老节点用 `styleIdOfPrompt` 从提示词认回画风 | Done |
 | AS20 | agent 看得见素材（阶段 3）：`list_art` 有索引就按"图集 + 精灵(kind/label/tags)"列，没索引才退回列 PNG；`find_art` 返回**绝对路径**+rect+label（下一步 `import_art` 直接可用）；索引解析顺序 `--art-index` > `<素材库>/.gamedream-index.json` > `<out>/.gamedream/art-index.json`；Studio 把 `settings.art.library` 通过 `GAMEDREAM_ART_DIR` → `--art-dir` 传给 develop（此前一个参数都不传，`list_art` 永远 "not configured"） | Done |
 | AS8 | 素材批量与 Asset Agent | 多行批量生成、素材 Agent 工具（生成/批量/图集/入构建/保存工作流）、事件与自动上画布 | Done |

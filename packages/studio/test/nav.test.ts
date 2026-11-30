@@ -38,8 +38,11 @@ describe('studio top bar navigation', () => {
   it('gives every page the same header row', () => {
     for (const page of ['MissionPage.tsx', 'AssetsPage.tsx', 'ScenesPage.tsx', 'LibraryPage.tsx', 'ProjectsPage.tsx', 'SettingsPage.tsx']) {
       const source = read(join('pages', page));
-      expect(source).toMatch(/PageHeader|stage-bar/);
+      // 任务页的标题行在 MissionStage 里（页面本身只剩两栏编排），
+      // 但"每个页面都要有一条标题行"这条规则不变，所以两边一起断言。
+      expect(source).toMatch(/PageHeader|MissionStage/);
     }
+    expect(read(join('components', 'MissionStage.tsx'))).toContain('stage-bar');
   });
 
   it('lets the router own the active state', () => {

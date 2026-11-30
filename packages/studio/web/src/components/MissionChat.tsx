@@ -1,0 +1,271 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  ActivityPlanItem,
+  AgentSnapshots,
+  RequestSummary,
+  SessionTranscript,
+} from '../api/types';
+import { useI18n } from '../i18n';
+import { RequestRail } from './RequestRail';
+import { SessionView } from './SessionView';
+
+export interface RequestEditForm {
+  title: string;
+  prompt: string;
+  acceptance: string;
+  constraints: string;
+}
+
+interface MissionChatProps {
+  request?: RequestSummary;
+  requests: RequestSummary[];
+  plan?: ActivityPlanItem[];
+  agent?: AgentSnapshots;
+  connected: boolean;
+  session?: SessionTranscript;
+  /** 设置里配的模型名，只显示（改模型在设置页，不做假下拉） */
+  model: string;
+  /** 正在提交发送 */
+  busy: boolean;
+  /** 上一轮还在跑（此时发送键变停止） */
+  running: boolean;
+  onSend: (text: string) => void;
+  onStop: () => void;
+  onSelectRequest: (id: string) => void;
+  onCreateRequest: (prompt: string) => Promise<unknown>;
+  onSaveRequest: (form: RequestEditForm) => Promise<void>;
+  onMark: (status: 'done' | 'rejected') => void;
+  onChanged: () => void;
+}
+
+/**
+ * 左栏：这一轮对话发生了什么。
+ *
+ * 之前左栏是"需求列表 + 新建表单 + 原始事件"，一屏四件事，谁都没说清楚。
+ * 现在只有一件事：对话。需求换到抽屉里（☰），输入框贴在底部——
+ * 它属于对话，不属于"新建需求"。发一句话就是接着聊，不是又开一个需求。
+ */
+export function MissionChat({
+  request,
+  requests,
+  plan,
+  agent,
+  connected,
+  session,
+  model,
+  busy,
+  running,
+  onSend,
+  onStop,
+  onSelectRequest,
+  onCreateRequest,
+  onSaveRequest,
+  onMark,
+  onChanged,
+}: MissionChatProps) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState('');
+  const [listOpen, setListOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState<RequestEditForm>({ title: '', prompt: '', acceptance: '', constraints: '' });
+  const [saving, setSaving] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const done = plan?.filter((item) => item.status === 'done').length ?? 0;
+  const total = plan?.length ?? 0;
+  const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+  const turn = session?.turn;
+
+  // 换需求时把草稿与编辑态一起清掉：留着上一需求的半句话，发出去就是错的目标
+  useEffect(() => {
+    setDraft('');
+    setEditing(false);
+  }, [request?.id]);
+
+  const statusLabel = useMemo(() => {
+    if (!request) return undefined;
+    return t(`studio.requestStatus.${request.status}`);
+  }, [request, t]);
+
+  function submit(): void {
+    const text = draft.trim();
+    if (!text || busy || running) return;
+    onSend(text);
+    setDraft('');
+  }
+
+  async function saveEdit(): Promise<void> {
+    setSaving(true);
+    try {
+      await onSaveRequest(form);
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <aside className="mission-chat" aria-label={t('studio.sessionTitle')}>
+      <header className="chat-head">
+        <div className="chat-head-row">
+          <button
+            className={`icon-btn ${listOpen ? 'is-on' : ''}`}
+            type="button"
+            title={t('studio.requests')}
+            aria-label={t('studio.requests')}
+            aria-expanded={listOpen}
+            onClick={() => setListOpen((value) => !value)}
+          >
+            ☰
+          </button>
+          <span className={`request-dot ${request?.status ?? 'open'}`} />
+          <strong className="chat-title" title={request?.prompt ?? ''}>
+            {request?.title ?? t('studio.requestNone')}
+          </strong>
+          {request && (
+            <details className="chat-menu">
+              <summary aria-label={t('studio.more')} title={t('studio.more')}>
+                ⋯
+              </summary>
+              <div className="chat-menu-body">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForm({
+                      title: request.title,
+                      prompt: request.prompt,
+                      acceptance: request.acceptance.join('\n'),
+                      constraints: request.constraints.join('\n'),
+                    });
+                    setEditing(true);
+                  }}
+                >
+                  {t('studio.editRequest')}
+                </button>
+                <button type="button" onClick={() => onMark('done')} disabled={request.status === 'done'}>
+                  {t('studio.markDone')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onMark('rejected')}
+                  disabled={request.status === 'rejected'}
+                >
+                  {t('studio.markRejected')}
+                </button>
+              </div>
+            </details>
+          )}
+        </div>
+        <div className="chat-progress">
+          <span>{statusLabel ?? '—'}</span>
+          <span className="chat-progress-bar" aria-hidden>
+            <span className="chat-progress-fill" style={{ width: `${percent}%` }} />
+          </span>
+          <span>{total > 0 ? `${done}/${total}` : `${request?.stats.passed ?? 0}/${request?.stats.scenes ?? 0}`}</span>
+          {turn && (
+            <span className="chat-turn">
+              {turn.steps} {t('studio.stepCount')}
+            </span>
+          )}
+        </div>
+      </header>
+
+      {editing && (
+        <div className="chat-edit">
+          <input
+            value={form.title}
+            placeholder={t('studio.requestTitle')}
+            onChange={(event) => setForm({ ...form, title: event.target.value })}
+          />
+          <textarea
+            rows={3}
+            value={form.prompt}
+            onChange={(event) => setForm({ ...form, prompt: event.target.value })}
+          />
+          <textarea
+            rows={2}
+            value={form.acceptance}
+            placeholder={t('studio.acceptanceHint')}
+            onChange={(event) => setForm({ ...form, acceptance: event.target.value })}
+          />
+          <textarea
+            rows={2}
+            value={form.constraints}
+            placeholder={t('studio.constraintsHint')}
+            onChange={(event) => setForm({ ...form, constraints: event.target.value })}
+          />
+          <div className="chat-edit-actions">
+            <button className="button primary" type="button" disabled={saving} onClick={() => void saveEdit()}>
+              {t('studio.save')}
+            </button>
+            <button className="button secondary" type="button" onClick={() => setEditing(false)}>
+              {t('studio.cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="chat-body">
+        <SessionView data={session} />
+      </div>
+
+      <div className="chat-composer">
+        <textarea
+          ref={textareaRef}
+          rows={2}
+          value={draft}
+          aria-label={t('studio.continuePrompt')}
+          placeholder={request ? t('studio.continuePrompt') : t('studio.requestPromptPlaceholder')}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            // Enter 发送、Shift+Enter 换行——对话区的通用手感
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <div className="chat-composer-row">
+          <span className="chat-model" title={t('studio.modelHint')}>
+            {model || '—'}
+          </span>
+          {running ? (
+            <button className="button secondary chat-stop" type="button" onClick={onStop}>
+              {t('studio.stopRun')}
+            </button>
+          ) : (
+            <button
+              className="button primary chat-send"
+              type="button"
+              disabled={!draft.trim() || busy}
+              onClick={submit}
+            >
+              {busy ? t('studio.sending') : t('studio.send')}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {listOpen && (
+        <>
+          <div className="chat-drawer-backdrop" role="presentation" onClick={() => setListOpen(false)} />
+          <div className="chat-drawer">
+            <RequestRail
+              requests={requests}
+              activeId={request?.id}
+              plan={plan}
+              agent={agent}
+              connected={connected}
+              onSelect={(id) => {
+                onSelectRequest(id);
+                setListOpen(false);
+              }}
+              onCreate={onCreateRequest}
+              onChanged={onChanged}
+            />
+          </div>
+        </>
+      )}
+    </aside>
+  );
+}
