@@ -134,3 +134,63 @@ describe('asset agent', () => {
     });
   });
 });
+
+describe('save_workflow argument handling', () => {
+  it('says the arguments never arrived, instead of blaming the kind field', async () => {
+    // 现场：模型把整段 workflow JSON 写进**正文**，工具 arguments 传了空对象 {}。
+    // 校验器于是报 "kind must be image or audio"——看起来像字段值不对，
+    // 实际是参数根本没到，改 kind 永远改不对。
+    const root = makeTempDir('gamedream asset empty args ');
+    const workflowsDir = join(root, '.gamedream', 'studio', 'workflows');
+    mkdirSync(workflowsDir, { recursive: true });
+    const manager = new AssetAgentManager({
+      root,
+      getRunner: fakeRunner,
+      getSettings: settings,
+      workflowsDir,
+      generatedDir: join(root, '.gamedream', 'studio', 'generated'),
+      providerFactory: () => new FakeProvider({
+        responses: [
+          JSON.stringify({ tool: 'save_workflow', args: {} }),
+          JSON.stringify({ tool: 'finish', args: {} }),
+        ],
+      }),
+    });
+    const started = manager.start('add a workflow');
+    const run = await waitFinished(manager, started.id);
+    const end = run?.events.find(
+      (event) => event.type === 'tool/end' && event.tool === 'save_workflow',
+    );
+    expect(end).toBeTruthy();
+    expect(end?.ok).toBe(false);
+    expect(String(end?.output)).toContain('no arguments');
+    expect(String(end?.output)).not.toContain('kind must be');
+  });
+
+  it('names the missing fields when only some arrived', async () => {
+    const root = makeTempDir('gamedream asset partial args ');
+    const workflowsDir = join(root, '.gamedream', 'studio', 'workflows');
+    mkdirSync(workflowsDir, { recursive: true });
+    const manager = new AssetAgentManager({
+      root,
+      getRunner: fakeRunner,
+      getSettings: settings,
+      workflowsDir,
+      generatedDir: join(root, '.gamedream', 'studio', 'generated'),
+      providerFactory: () => new FakeProvider({
+        responses: [
+          JSON.stringify({ tool: 'save_workflow', args: { name: 'My Flow', kind: 'image' } }),
+          JSON.stringify({ tool: 'finish', args: {} }),
+        ],
+      }),
+    });
+    const started = manager.start('add a workflow');
+    const run = await waitFinished(manager, started.id);
+    const end = run?.events.find(
+      (event) => event.type === 'tool/end' && event.tool === 'save_workflow',
+    );
+    expect(String(end?.output)).toContain('description');
+    expect(String(end?.output)).toContain('workflow');
+    expect(String(end?.output)).toContain('bindings');
+  });
+});

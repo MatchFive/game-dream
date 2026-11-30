@@ -103,6 +103,8 @@ function systemPrompt(): string {
     'Use generate_asset for one asset or generate_batch for several distinct assets.',
     'Use pack_atlas for animation frames and stage_asset when an asset should enter the build.',
     'Use save_workflow when a new ComfyUI workflow descriptor is needed; then list_workflows again.',
+    'Every tool argument must be passed inside the tool call arguments, never as text in your reply.',
+    'save_workflow expects the whole descriptor as arguments: {name, description, kind, workflow, bindings}.',
     'Call finish only when the requested assets exist and are indexed.',
     'Tools:',
     '- list_workflows {}',
@@ -329,8 +331,30 @@ export class AssetAgentManager {
       },
       {
         name: 'save_workflow',
-        description: 'Save a validated ComfyUI workflow descriptor into the project workflows directory.',
+        description:
+          'Save a validated ComfyUI workflow descriptor into the project workflows directory. '
+          + 'ALL fields (name/description/kind/workflow/bindings) must be passed as tool arguments; '
+          + 'a very large workflow graph is still expected here, not in your reply text.',
         async execute(args, context) {
+          // 实测：模型会把整个 workflow JSON 写进**正文**，arguments 传空对象。
+          // 校验器随后报 "kind must be image or audio"，看起来像值不对，其实是参数没到。
+          // 这里先区分这两种情况，并直接告诉模型该怎么办。
+          const missing = ['name', 'description', 'kind', 'workflow', 'bindings']
+            .filter((key) => args[key] === undefined);
+          if (missing.length === 5) {
+            return {
+              ok: false,
+              output:
+                'save_workflow received no arguments at all. Do not print the descriptor in your reply text — '
+                + 'pass it as the tool arguments: {name, description, kind, workflow, bindings}.',
+            };
+          }
+          if (missing.length > 0) {
+            return {
+              ok: false,
+              output: `save_workflow is missing: ${missing.join(', ')}. Pass them as tool arguments.`,
+            };
+          }
           const fallbackId = typeof args.id === 'string' && /^[A-Za-z0-9_-]+$/.test(args.id)
             ? args.id
             : slug(typeof args.name === 'string' ? args.name : 'workflow');
