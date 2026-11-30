@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useStudioState, useWorkflowsQuery } from '../api/hooks';
@@ -74,6 +74,9 @@ export function AssetsPage() {
   const [nodePrompt, setNodePrompt] = useState('');
   // 用选中素材当输入图做编辑（图生图/去背景）
   const [editPrompt, setEditPrompt] = useState('');
+  // 就地编辑：操作直接发生在节点上，不用跑去右边面板
+  const [editingNodeId, setEditingNodeId] = useState<string>();
+  const [nodeEditText, setNodeEditText] = useState('');
   useEffect(() => {
     if (selectedNode?.prompt) setNodePrompt(selectedNode.prompt);
   }, [selectedNode?.id, selectedNode?.prompt]);
@@ -107,7 +110,8 @@ export function AssetsPage() {
       // 按图片真实比例算，连线才不会接在半空中；没有尺寸时退回 4:3
       const asset = assets.find((item) => item.id === node.assetId);
       const ratio = asset?.width && asset?.height ? asset.height / asset.width : 0.75;
-      return Math.round(node.width * ratio);
+      // 图片高度 + 节点内边距/label/meta 的余量（连线端点靠它，差几像素不明显）
+      return Math.round(node.width * ratio) + 46;
     },
     [assets],
   );
@@ -254,6 +258,16 @@ export function AssetsPage() {
     setNodes(next);
     persist(next);
     window.setTimeout(() => fitView(next), 60);
+  }
+
+  function deleteNode(id: string) {
+    setNodes((current) => {
+      const next = current.filter((node) => node.id !== id);
+      persist(next);
+      return next;
+    });
+    setEditingNodeId((current) => (current === id ? undefined : current));
+    setSelectedNodeId((current) => (current === id ? undefined : current));
   }
 
   function moveNode(id: string, x: number, y: number) {
@@ -689,13 +703,10 @@ export function AssetsPage() {
               </svg>
               {nodes.map((node) => {
                 const asset = assets.find((item) => item.id === node.assetId);
-                const groupAssets = (node.assetIds ?? [])
-                  .map((id) => assets.find((item) => item.id === id))
-                  .filter((item): item is StudioAsset => Boolean(item));
                 return (
+                <Fragment key={node.id}>
                   <div
                     className={`canvas-node canvas-node-${node.kind}`}
-                    key={node.id}
                     style={{ left: node.x, top: node.y, width: node.width }}
                     onPointerDown={(event) => {
                       event.stopPropagation();
@@ -710,6 +721,52 @@ export function AssetsPage() {
                       };
                     }}
                   >
+                    {/* 操作就在节点上：不用先去右边找一个面板 */}
+                    <div className="node-actions">
+                      <button
+                        type="button"
+                        title={t('assets.nodeEdit')}
+                        aria-label={t('assets.nodeEdit')}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setEditingNodeId(node.id);
+                          setNodeEditText(node.prompt ?? '');
+                        }}
+                      >
+                        <Icon name="spark" />
+                      </button>
+                      {node.assetId && (
+                        <button
+                          type="button"
+                          title={t('assets.removeBg')}
+                          aria-label={t('assets.removeBg')}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void generate({
+                              prompt: t('assets.removeBgPrompt'),
+                              imageAssetId: node.assetId,
+                              parentId: node.id,
+                            });
+                          }}
+                        >
+                          <Icon name="image" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title={t('assets.nodeDelete')}
+                        aria-label={t('assets.nodeDelete')}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          deleteNode(node.id);
+                        }}
+                      >
+                        <Icon name="trash" />
+                      </button>
+                    </div>
                     {(node.prompt || node.parentId) && (
                       <div className="node-meta">
                         {node.prompt && <span className="node-prompt">{node.prompt}</span>}
@@ -724,32 +781,89 @@ export function AssetsPage() {
                     )}
                     {node.kind === 'animation' && (
                       <div className="node-grid">
-                        {groupAssets.slice(0, 4).map((item, index) => (
-                          <span className="node-cell" key={item.id}>
-                            <img src={item.url} alt="" />
-                            <small>{index + 1}</small>
-                          </span>
-                        ))}
+                        {(node.assetIds ?? [])
+                          .slice(0, 4)
+                          .map((id, index) => {
+                            const item = assets.find((entry) => entry.id === id);
+                            return (
+                              <span className="node-cell" key={id}>
+                                {item ? <img src={item.url} alt="" /> : null}
+                                <small>{index + 1}</small>
+                              </span>
+                            );
+                          })}
                       </div>
                     )}
                     {node.kind === 'group' && (
                       <div className="node-grid">
-                        {groupAssets.map((item) => (
-                          <span className="node-cell" key={item.id}>
-                            <img src={item.url} alt="" />
-                          </span>
-                        ))}
+                        {(node.assetIds ?? []).map((id) => {
+                          const item = assets.find((entry) => entry.id === id);
+                          return (
+                            <span className="node-cell" key={id}>
+                              {item ? <img src={item.url} alt="" /> : null}
+                            </span>
+                          );
+                        })}
                       </div>
                     )}
                     {node.kind === 'asset' && (
                       <div className="canvas-node-thumb">
-                        {asset?.kind === 'audio' ? <Icon name="wave" /> : asset ? <img src={asset.url} alt="" /> : null}
+                        {asset?.kind === 'audio' ? (
+                          <Icon name="wave" />
+                        ) : asset ? (
+                          <img src={asset.url} alt="" />
+                        ) : null}
                       </div>
                     )}
                     <span className="canvas-node-label">
-                      {asset?.name ?? (node.kind === 'group' ? `${groupAssets.length} ${t('common.assets')}` : node.title ?? node.kind)}
+                      {asset?.name
+                        ?? (node.kind === 'group'
+                          ? `${(node.assetIds ?? []).length} ${t('common.assets')}`
+                          : node.title ?? node.kind)}
                     </span>
                   </div>
+                  {editingNodeId === node.id && (
+                    <div
+                      className="node-editor"
+                      style={{
+                        left: node.x,
+                        top: node.y + nodeHeight(node) + 10,
+                        width: Math.max(node.width, 280),
+                      }}
+                    >
+                      <textarea
+                        rows={3}
+                        value={nodeEditText}
+                        placeholder={t('assets.editPromptPlaceholder')}
+                        onChange={(event) => setNodeEditText(event.target.value)}
+                      />
+                      <div className="node-editor-actions">
+                        <button
+                          className="button primary"
+                          type="button"
+                          disabled={generating || !nodeEditText.trim()}
+                          onClick={() => {
+                            void generate({
+                              prompt: nodeEditText,
+                              imageAssetId: node.assetId,
+                              parentId: node.id,
+                            });
+                            setEditingNodeId(undefined);
+                          }}
+                        >
+                          {generating ? t('assets.generating') : t('assets.applyEdit')}
+                        </button>
+                        <button
+                          className="button secondary"
+                          type="button"
+                          onClick={() => setEditingNodeId(undefined)}
+                        >
+                          {t('assets.nodeCancel')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </Fragment>
                 );
               })}
             </div>
