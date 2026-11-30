@@ -126,6 +126,7 @@
 | AS11 | 画布：节点「变体 ×4」（图生图出 4 个兄弟，保证风格一致）；视口归画布所有（ref 暴露 `fitAll`/`center`/`focusIfOutside`），删掉页面侧遗留的 transform/canvasRef；生成后仅在视野外才挪视野 | Done |
 | AS12 | 命名：生成时按内容起名（`deriveTitle` 取第一句、分层剥祈使语/动词/量词，拉丁文按词边界截），`POST /api/generate` 接 `name` 一路带到素材名；派生节点拼 `父名_去背景/_变体/_编辑`；`uniqueTitle` 防重名；双击节点名可改（只改标题不动文件名）；老节点载入时按 prompt 补名 | Done |
 | AS13 | 画布三修：编辑面板改绝对定位（不再撑宽节点）；`findFreeSpot()` 生成/手动加入都做碰撞避让（占位高度按请求宽高比估，缺省方图 286）；生成即放占位节点（虚线+呼吸点+「生成中…」），轮询回写状态、出图填图、失败标红，占位不落盘 | Done |
+| AS14 | 执行过程可见：`readSessionTranscript()` + `/api/session`，前端 `SessionView` 按序列 用户消息 / 工具调用（参数摘要、点开看输出、失败标红）/ 结束原因，自动滚到底；中栏改「运行记录 / 验证日志」页签。**同时修 turn 收尾**：`DEFAULT_MAX_STEPS` 24→60，`READ_LIMIT` 24→10（原本与预算相等，闸门永不触发），只读提醒改为可重复触发；`turn/end` 记 `finished/max-steps/budget/stopped` | Done |
 | AS8 | 素材批量与 Asset Agent | 多行批量生成、素材 Agent 工具（生成/批量/图集/入构建/保存工作流）、事件与自动上画布 | Done |
 | AS9 | 多 MCP / 多 skills | 多 server 命名空间、项目/全局配置发现、Claude Code `.claude/skills`、Studio 设置与 Agent 传递 | Done |
 | AS10 | Studio 视觉简化与路径选择 | 暖白/墨黑/单一橄榄色主题；设置页所有路径支持本机文件/文件夹选择器，skills/MCP 为可增删列表 | Done |
