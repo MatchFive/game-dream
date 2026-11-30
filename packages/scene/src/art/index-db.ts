@@ -61,7 +61,37 @@ export interface BuildIndexOptions {
    * 真正原因（不是模型慢，是没人敢开一个两小时不能停的任务）。
    */
   skip?: string[];
+  /**
+   * 只索引文件名里含这些词的图集（逗号分隔，任一命中即可）。
+   *
+   * 素材库按题材打包（`Ancient_Chinese_*`、`wuxia-2`、`Ocean`、`Orc_Fortress`…），
+   * 全套 216 张跑完要十几个小时，而其中三分之一和当前套件毫无关系。
+   * 与其"全都跑一遍求心安"，不如按题材推进。
+   */
+  match?: string;
   onProgress?: (event: { sheet: string; done: number; total: number; batch: number; batches: number }) => void;
+}
+
+/**
+ * 这次要处理哪些图集。
+ *
+ * 三件独立的事，顺序有意义：先排掉已索引的（断点续跑），再按题材过滤，
+ * 最后才 `limit` 截断——否则 `--limit 8 --match wuxia` 会先在字母序里取 8 张，
+ * 再过滤，很可能一张都不剩。
+ */
+export function selectSheets(
+  files: string[],
+  options: { skip?: string[]; match?: string; limit?: number },
+): string[] {
+  const skip = new Set(options.skip ?? []);
+  const words = (options.match ?? '')
+    .split(',')
+    .map((word) => word.trim().toLowerCase())
+    .filter(Boolean);
+  const picked = files
+    .filter((file) => !skip.has(file))
+    .filter((file) => words.length === 0 || words.some((word) => file.toLowerCase().includes(word)));
+  return picked.slice(0, options.limit ?? picked.length);
 }
 
 /**
@@ -89,10 +119,10 @@ export async function buildArtIndex(options: BuildIndexOptions): Promise<ArtInde
   const batchSize = options.batch ?? DEFAULT_BATCH;
   const prefabs = options.prefabs ?? [];
   const all = readdirSync(options.source).filter((file) => file.endsWith('.png')).sort();
-  const skip = new Set(options.skip ?? []);
-  const files = (options.files && options.files.length > 0 ? options.files : all)
-    .filter((file) => !skip.has(file))
-    .slice(0, options.limit ?? all.length);
+  const files = selectSheets(
+    options.files && options.files.length > 0 ? options.files : all,
+    options,
+  );
 
   const sheets: SheetIndex[] = [];
   for (const file of files) {

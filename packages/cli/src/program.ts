@@ -1581,6 +1581,7 @@ export function createProgram(): Command {
     .requiredOption('--out <file>', 'where to write the index JSON')
     .option('--only <name...>', 'only these sheet file names')
     .option('--limit <n>', 'only the first N sheets', (value) => Number(value))
+    .option('--match <words>', 'only sheets whose name contains any of these (comma separated)')
     .option('--batch <n>', 'sprites per model call', (value) => Number(value), 16)
     .option('--kit <id>', 'restrict suggested prefabs to this kit')
     .option('--workspace <dir>', 'read model settings from this project')
@@ -1591,6 +1592,7 @@ export function createProgram(): Command {
       out: string;
       only?: string[];
       limit?: number;
+      match?: string;
       batch: number;
       kit?: string;
       workspace?: string;
@@ -1603,6 +1605,7 @@ export function createProgram(): Command {
           outPath: options.out,
           only: options.only,
           limit: options.limit,
+          match: options.match,
           batch: options.batch,
           kitId: options.kit,
           workspace: options.workspace,

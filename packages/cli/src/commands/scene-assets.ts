@@ -62,6 +62,8 @@ export interface SceneAssetsIndexOptions {
   baseUrl?: string;
   apiKey?: string;
   onProgress?: (event: { sheet: string; done: number; total: number; batch: number; batches: number }) => void;
+  /** 只索引文件名含这些词的图集（逗号分隔） */
+  match?: string;
 }
 
 export interface SceneAssetsIndexResult {
@@ -120,6 +122,7 @@ export async function sceneAssetsIndexCommand(
     describer,
     prefabs: kit?.prefabs.map((prefab) => prefab.id) ?? [],
     skip: [...done],
+    match: options.match,
     onProgress: options.onProgress,
   });
   // 合并：旧的在前面，新的接上去。同一张图集以新结果为准。

@@ -78,6 +78,7 @@ export {
   findSprites,
   indexStats,
   mergeIndexes,
+  selectSheets,
   allowKindsForPrefab,
   pickPrefabArt,
   pickPropArt,

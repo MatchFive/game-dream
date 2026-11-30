@@ -9,6 +9,7 @@ import {
   indexStats,
   allowKindsForPrefab,
   mergeIndexes,
+  selectSheets,
   pickPrefabArt,
   pickPropArt,
   readIndex,
@@ -380,5 +381,28 @@ describe('resumable index', () => {
     expect(merged.sheets.map((item) => item.file)).toEqual(['a.png', 'b.png', 'c.png']);
     // 同名图集以新一轮为准，不能留着旧标签
     expect(merged.sheets[0].sprites[0].label).toBe('新A');
+  });
+});
+
+describe('sheet selection', () => {
+  const files = ['Ancient_Chinese_Inn_01.png', 'Ancient_Chinese_Market_01.png', 'Ocean_01.png', 'wuxia-2_01.png'];
+
+  it('filters by topic before applying the limit', () => {
+    // 顺序错了就会出现"取了 8 张再过滤，结果一张不剩"
+    expect(selectSheets(files, { match: 'wuxia', limit: 8 })).toEqual(['wuxia-2_01.png']);
+    expect(selectSheets(files, { match: 'Ancient_Chinese', limit: 1 })).toEqual(['Ancient_Chinese_Inn_01.png']);
+  });
+
+  it('drops already-indexed sheets first, then filters, then limits', () => {
+    const picked = selectSheets(files, {
+      skip: ['Ancient_Chinese_Inn_01.png'],
+      match: 'ancient_chinese',
+      limit: 5,
+    });
+    expect(picked).toEqual(['Ancient_Chinese_Market_01.png']);
+  });
+
+  it('takes everything when nothing is specified', () => {
+    expect(selectSheets(files, {})).toEqual(files);
   });
 });
