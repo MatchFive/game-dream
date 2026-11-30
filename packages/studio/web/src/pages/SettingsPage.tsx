@@ -24,6 +24,7 @@ interface FormState {
   mcpConfigs: string[];
   projectsRoot: string;
   artLibrary: string;
+  sidebarWidth: string;
 }
 
 function toForm(settings: PublicSettings): FormState {
@@ -41,6 +42,7 @@ function toForm(settings: PublicSettings): FormState {
     mcpConfigs: settings.agent.mcpConfigs,
     projectsRoot: settings.projects.root,
     artLibrary: settings.art?.library ?? '',
+    sidebarWidth: String(settings.layout?.sidebarWidth ?? 420),
   };
 }
 
@@ -76,6 +78,7 @@ export function SettingsPage() {
         agent: { skillsDirs: form.skillsDirs, mcpConfigs: form.mcpConfigs },
         projects: { root: form.projectsRoot },
         art: { library: form.artLibrary },
+        layout: { sidebarWidth: Number(form.sidebarWidth) || 420 },
       });
       await queryClient.invalidateQueries({ queryKey: ['studio'] });
       setStatus(t('settings.saved'));
@@ -198,6 +201,19 @@ export function SettingsPage() {
               onChange={(value) => patch('artLibrary', value)}
             />
             <p className="context-note">{t('settings.artLibraryHint')}</p>
+
+            <label className="settings-field">
+              <span>{t('settings.sidebarWidth')}</span>
+              <input
+                type="number"
+                min={320}
+                max={720}
+                step={20}
+                value={form.sidebarWidth}
+                onChange={(event) => patch('sidebarWidth', event.target.value)}
+              />
+            </label>
+            <p className="context-note">{t('settings.sidebarWidthHint')}</p>
 
             <h2>{t('settings.sectionEngine')}</h2>
             <PathField

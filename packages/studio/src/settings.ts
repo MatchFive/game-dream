@@ -28,6 +28,16 @@ export interface StudioSettings {
      */
     root: string;
   };
+  layout: {
+    /**
+     * 任务页左栏宽度（px）。
+     *
+     * 左边是对话、右边是产物，谁更重要取决于当下在干什么：
+     * 读代码时想把对话拉宽，看画面时想收窄。做成设置而不是拖拽手柄，
+     * 是因为拖拽状态没法同步、也不好解释"为什么我的布局和别人的不一样"。
+     */
+    sidebarWidth: number;
+  };
   art: {
     /**
      * 素材库根目录。
@@ -80,6 +90,9 @@ export function defaultSettings(env: NodeJS.ProcessEnv = process.env): StudioSet
     art: {
       library: env.GAMEDREAM_ART_LIBRARY ?? '',
     },
+    layout: {
+      sidebarWidth: Number(env.GAMEDREAM_SIDEBAR_WIDTH ?? 420),
+    },
   };
 }
 
@@ -100,6 +113,12 @@ function stringValue(value: unknown, fallback: string): string {
   return typeof value === 'string' ? value : fallback;
 }
 
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
 export function loadStudioSettings(
   workspaceDir: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -115,6 +134,7 @@ export function loadStudioSettings(
     const agent = (raw.agent ?? {}) as Partial<StudioSettings['agent']>;
     const projects = (raw.projects ?? {}) as Partial<StudioSettings['projects']>;
     const art = (raw.art ?? {}) as Partial<StudioSettings['art']>;
+    const layout = (raw.layout ?? {}) as Partial<StudioSettings['layout']>;
     const provider = model.provider;
     return {
       model: {
@@ -144,6 +164,10 @@ export function loadStudioSettings(
       art: {
         library: stringValue(art.library, defaults.art.library).trim(),
       },
+      layout: {
+        // 夹在可用区间里：太窄放不下输入框，太宽把产物挤没了
+        sidebarWidth: clampNumber(layout.sidebarWidth, 320, 720, defaults.layout.sidebarWidth),
+      },
     };
   } catch {
     return defaults;
@@ -160,6 +184,7 @@ export function saveStudioSettings(
     agent?: Partial<StudioSettings['agent']>;
     projects?: Partial<StudioSettings['projects']>;
     art?: Partial<StudioSettings['art']>;
+    layout?: Partial<StudioSettings['layout']>;
   },
 ): StudioSettings {
   const model = { ...current.model, ...(patch.model ?? {}) };
@@ -191,6 +216,9 @@ export function saveStudioSettings(
     art: {
       library: String(patch.art?.library ?? current.art.library).trim(),
     },
+    layout: {
+      sidebarWidth: clampNumber(patch.layout?.sidebarWidth, 320, 720, current.layout.sidebarWidth),
+    },
   };
   const file = settingsPath(workspaceDir);
   mkdirSync(dirname(file), { recursive: true });
@@ -205,6 +233,7 @@ export function publicStudioSettings(settings: StudioSettings): PublicStudioSett
     agent: settings.agent,
     projects: settings.projects,
     art: settings.art,
+    layout: settings.layout,
     model: {
       provider: settings.model.provider,
       model: settings.model.model,

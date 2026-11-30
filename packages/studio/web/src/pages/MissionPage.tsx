@@ -133,6 +133,33 @@ export function MissionPage() {
 
   const requestsQuery = useQuery({ queryKey: ['studio', 'requests'], queryFn: api.requests });
   // 实现情况：计划 / 最近一轮执行 / 源码标记。CLI 跑的也算，所以这里读盘而不是读本进程的批次。
+  const settingsQuery = useQuery({
+    queryKey: ['studio', 'settings'],
+    queryFn: api.settings,
+    staleTime: 60_000,
+  });
+  /**
+   * 需求列表默认收起。
+   *
+   * 常驻一条 344px 的列表，等于把产物挤掉四分之一屏；而它一天里真正被点的次数
+   * 可能只有几次。像 Claude Code 的历史会话那样，需要时拉出来。
+   */
+  const [railOpen, setRailOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('gamedream:rail') === 'open';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('gamedream:rail', railOpen ? 'open' : 'closed');
+    } catch {
+      // 隐私模式下 localStorage 会抛，扁平处理
+    }
+  }, [railOpen]);
+  const sidebarWidth = Math.min(720, Math.max(320, settingsQuery.data?.settings.layout?.sidebarWidth ?? 420));
+
   const sessionQuery = useQuery({
     queryKey: ['studio', 'session'],
     queryFn: api.session,
@@ -353,7 +380,16 @@ export function MissionPage() {
 
   return (
     <>
-      <main className="mission-grid">
+      <main
+        className="mission-grid"
+        // 收起时必须是**两列**：留一个 0px 的列会让后面两栏错位，产物压到检查器下面
+        style={{
+          gridTemplateColumns: railOpen
+            ? `${sidebarWidth}px minmax(0, 1fr) 336px`
+            : 'minmax(0, 1fr) 336px',
+        }}
+      >
+        {railOpen && (
         <RequestRail
           requests={requests}
           activeId={activeRequest?.id}
@@ -368,10 +404,20 @@ export function MissionPage() {
           onCreate={createRequest}
           onChanged={() => void queryClient.invalidateQueries({ queryKey: ['studio'] })}
         />
+        )}
 
 
         <section className="mission-col mission-col-stage" aria-label={t('studio.stage')}>
           <div className="stage-bar">
+            <button
+              className="icon-btn rail-toggle"
+              type="button"
+              title={railOpen ? t('studio.hideRequests') : t('studio.showRequests')}
+              aria-label={railOpen ? t('studio.hideRequests') : t('studio.showRequests')}
+              onClick={() => setRailOpen((current) => !current)}
+            >
+              ☰
+            </button>
             <div className="stage-heading">
               <span className={`stage-dot ${latest?.ok ? 'ok' : latest ? 'bad' : ''}`} />
               <strong>{stageName}</strong>

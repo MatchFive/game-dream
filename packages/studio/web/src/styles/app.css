@@ -1239,6 +1239,17 @@
 .stage-dot.ok { background: var(--lime); }
 .stage-dot.bad { background: var(--coral); }
 
+/* 设置里的数字项不需要占满整行（文本路径才需要） */
+.settings-field input[type="number"] { max-width: 140px; }
+
+/* 需求列表的开关：默认收起，需要时再拉出来 */
+.rail-toggle {
+  width: 26px; height: 26px; flex: none; border: 1px solid transparent;
+  border-radius: 7px; background: transparent; color: var(--dim);
+  font: 13px/1 var(--mono); cursor: pointer;
+}
+.rail-toggle:hover { background: var(--panel-3); color: var(--text); border-color: var(--line); }
+
 /* 中栏两个视图：运行记录（默认）/ 预览 */
 .stage-tabs { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
 .stage-tab {

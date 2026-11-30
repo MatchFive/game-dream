@@ -90,6 +90,7 @@ export interface PublicSettings {
   agent: { skillsDirs: string[]; mcpConfigs: string[] };
   projects: { root: string };
   art: { library: string };
+  layout: { sidebarWidth: number };
 }
 
 export interface SettingsPayload {
