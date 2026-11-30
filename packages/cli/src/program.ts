@@ -15,6 +15,7 @@ import {
   sceneAssetsApplyCommand,
   sceneAssetsPropsCommand,
   sceneAssetsVerifyCommand,
+  sceneAssetsDescribeCommand,
   sceneAssetsFindCommand,
   sceneAssetsIndexCommand,
   sceneAssetsTerrainCommand,
@@ -1782,6 +1783,54 @@ export function createProgram(): Command {
           printLine(`no artwork for: ${result.missing.join(', ')}`);
         }
         for (const file of result.files) printLine(`  ${file}`);
+      } catch (error) {
+        const formatted = formatCliError(error);
+        printLine(formatted.message);
+        process.exitCode = formatted.exitCode;
+      }
+    });
+
+  assetsCommand
+    .command('describe')
+    .description('Label the terrain tiles already imported (writes <art>/<kit>/tiles.json)')
+    .requiredOption('--out <dir>', 'art dir, usually <project>/.gamedream/studio/art')
+    .requiredOption('--kit <id>', 'kit whose tiles should be labelled')
+    .option('--key <list>', 'only these terrains (comma separated)')
+    .option('--workspace <dir>', 'project whose settings.json holds the vision model')
+    .option('--json', 'print JSON')
+    .action(async (options: {
+      out: string;
+      kit: string;
+      key?: string;
+      workspace?: string;
+      json?: boolean;
+    }) => {
+      try {
+        const only = options.key
+          ? options.key.split(',').map((item) => item.trim()).filter(Boolean)
+          : undefined;
+        const result = await sceneAssetsDescribeCommand({
+          artDir: options.out,
+          kitId: options.kit,
+          only,
+          workspace: options.workspace,
+          onProgress: options.json
+            ? undefined
+            : (event) => {
+                printLine(event.error
+                  ? `  ! ${event.terrain}: ${event.error}`
+                  : `  ${event.terrain.padEnd(7)} ${event.label}${event.label && /[\u4e00-\u9fa5]/.test(event.label) ? '' : '  '}`);
+              },
+        });
+        if (options.json) {
+          printJson({ file: result.file, tiles: result.tiles, failed: result.failed });
+          return;
+        }
+        if (result.failed.length > 0) {
+          // 失败的没写进 tiles.json，verify 那边会显示成"未审计"——这里先说出来
+          printLine(`failed: ${result.failed.join(', ')}`);
+        }
+        printLine(`Labels: ${result.file}`);
       } catch (error) {
         const formatted = formatCliError(error);
         printLine(formatted.message);

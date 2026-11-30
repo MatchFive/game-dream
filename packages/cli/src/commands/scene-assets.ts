@@ -22,7 +22,15 @@ import {
   type IndexedSprite,
   type SpriteLabel,
 } from '@gamedream/scene';
-import { findBuiltinKit, formatArtReport, inspectKitArt, PROP_KINDS, readPrefabPicks } from '@gamedream/scene';
+import {
+  describeTiles,
+  findBuiltinKit,
+  TERRAINS,
+  formatArtReport,
+  inspectKitArt,
+  PROP_KINDS,
+  readPrefabPicks,
+} from '@gamedream/scene';
 
 /** 有 workspace 时把 Studio 设置里的模型配置合进 env（设置优先）。 */
 async function withStudioEnv(
@@ -205,15 +213,13 @@ export async function sceneAssetsTerrainCommand(
   // 选取表落盘：它是"agent 这一次的决定"，要能复现、能 diff。
   // **合并**而不是覆盖：`--key plaza` 只挑了石板，覆盖写会把 ground/road 的记录抹掉，
   // 之后就再也没法用 `scene tiles import --picks` 复现整套地形（只能重花钱跑模型）。
-  const picksFile = join(dirname(resolve(options.artDir)), 'terrain-picks.json');
+  const picksFile = picksPath(options.artDir, 'terrain', options.kitId);
   mkdirSync(dirname(picksFile), { recursive: true });
-  const previous = ((): TilePicks | undefined => {
-    try {
-      return JSON.parse(readFileSync(picksFile, 'utf8')) as TilePicks;
-    } catch {
-      return undefined;
-    }
-  })();
+  const previous = readPicksFile<TilePicks>(
+    picksFile,
+    join(dirname(resolve(options.artDir)), 'terrain-picks.json'),
+    options.kitId,
+  );
   const merged = mergePicks(previous, picked.picks);
   writeFileSync(picksFile, `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
 
@@ -302,7 +308,7 @@ export function sceneAssetsApplyCommand(options: SceneAssetsApplyOptions): {
   const missing = prefabIds.filter((id) => !picked.has(id));
   // 记下"谁用了哪张精灵"：和 terrain-picks 同一个理由——要能复现、能事后核对，
   // `scene assets verify` 也靠它把模型的说法摆出来。
-  const picksFile = join(dirname(resolve(options.artDir)), 'prefab-picks.json');
+  const picksFile = picksPath(options.artDir, 'prefab', options.kitId);
   mkdirSync(dirname(picksFile), { recursive: true });
   writeFileSync(picksFile, `${JSON.stringify({
     kitId: options.kitId,
@@ -312,12 +318,57 @@ export function sceneAssetsApplyCommand(options: SceneAssetsApplyOptions): {
 }
 
 /** 索引的文本摘要：CLI 打印用，也可直接贴进 issue。 */
+export interface SceneAssetsDescribeOptions {
+  artDir: string;
+  kitId: string;
+  /** 只补这几个地形（默认全部已有 png 的）；非法名字直接报错，不静默忽略 */
+  only?: readonly string[];
+  workspace?: string;
+  env?: NodeJS.ProcessEnv;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  fetchImpl?: typeof fetch;
+  onProgress?: (event: { terrain: Terrain; label?: string; error?: string }) => void;
+}
+
+/**
+ * 给已导入的地形瓦片补标签，写进 `<art>/<kit>/tiles.json`。
+ *
+ * 存在的理由：picks 记录"从哪来"（可复现），但它会随 kit 覆盖、随迁移丢失——
+ * 丢了之后 `verify` 的语义检查就静默跳过，报告还显示"0 个问题"。
+ * 标签跟 png 放在一起，审计对象就变成产物本身，不再依赖任何上游记录。
+ */
+export async function sceneAssetsDescribeCommand(options: SceneAssetsDescribeOptions) {
+  const env = await withStudioEnv(options.workspace, options.env ?? process.env);
+  const apiKey = options.apiKey ?? env.OPENAI_API_KEY;
+  const baseUrl = options.baseUrl ?? env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
+  const model = options.model ?? env.GAMEDREAM_VISION_MODEL ?? env.GAMEDREAM_MODEL;
+  if (!apiKey || !model) {
+    throw new Error('vision model not configured: set OPENAI_API_KEY and GAMEDREAM_VISION_MODEL (or --workspace <project>)');
+  }
+  if (!findBuiltinKit(options.kitId)) throw new Error(`unknown kit: ${options.kitId}`);
+  // 名字打错要报出来，不能悄悄少描一个地形——那样 verify 会显示"未审计"，很难联想到是 typo
+  const unknown = (options.only ?? []).filter((item) => !(TERRAINS as readonly string[]).includes(item));
+  if (unknown.length > 0) throw new Error(`unknown terrain: ${unknown.join(', ')}`);
+  const only = options.only && options.only.length > 0
+    ? (TERRAINS.filter((terrain) => options.only?.includes(terrain)))
+    : undefined;
+  return describeTiles({
+    artDir: resolve(options.artDir),
+    kitId: options.kitId,
+    describer: createOpenAIDescriber({ apiKey, baseUrl, model, fetchImpl: options.fetchImpl }),
+    only,
+    onProgress: options.onProgress,
+  });
+}
+
 export interface SceneAssetsVerifyOptions {
   artDir: string;
   kitId: string;
-  /** 地形选取表，默认 `<artDir>/../terrain-picks.json` */
+  /** 地形选取表，默认 `<artDir>/../terrain-picks/<kit>.json` */
   picksFile?: string;
-  /** prefab 选取表，默认 `<artDir>/../prefab-picks.json` */
+  /** prefab 选取表，默认 `<artDir>/../prefab-picks/<kit>.json` */
   prefabPicksFile?: string;
 }
 
@@ -334,11 +385,13 @@ export function sceneAssetsVerifyCommand(options: SceneAssetsVerifyOptions): {
   const kit = findBuiltinKit(options.kitId);
   if (!kit) throw new Error(`unknown kit: ${options.kitId}`);
   const artDir = resolve(options.artDir);
-  const picksFile = resolve(options.picksFile ?? join(dirname(artDir), 'terrain-picks.json'));
-  const prefabPicksFile = resolve(options.prefabPicksFile ?? join(dirname(artDir), 'prefab-picks.json'));
-  const picks = existsSync(picksFile)
-    ? (JSON.parse(readFileSync(picksFile, 'utf8')) as TilePicks)
-    : undefined;
+  const picksFile = resolve(options.picksFile ?? picksPath(artDir, 'terrain', kit.id));
+  const prefabPicksFile = resolve(options.prefabPicksFile ?? picksPath(artDir, 'prefab', kit.id));
+  const picks = readPicksFile<TilePicks>(
+    picksFile,
+    join(dirname(artDir), 'terrain-picks.json'),
+    kit.id,
+  );
   const report = inspectKitArt({
     artDir,
     kit,
@@ -346,6 +399,38 @@ export function sceneAssetsVerifyCommand(options: SceneAssetsVerifyOptions): {
     prefabPicks: readPrefabPicks(prefabPicksFile),
   });
   return { report, lines: formatArtReport(report, kit.id) };
+}
+
+/**
+ * 选取表的位置：**按 kit 分文件**。
+ *
+ * 以前两个 kit 共写一份 `terrain-picks.json`，后跑的那次整份覆盖前一个——
+ * sect-arena 的六个地形记录就是这么没的（只剩最后一次 `--key wall` 的一条），
+ * 而 `art/sect-arena/tiles/*.png` 还完好躺在那里。记录与产物脱节之后，
+ * 既不能复现（不知道那张图是从哪格切的），也不能审计（verify 没标签可看）。
+ */
+export function picksPath(artDir: string, kind: 'terrain' | 'prefab', kitId: string): string {
+  return join(dirname(resolve(artDir)), `${kind}-picks`, `${kitId}.json`);
+}
+
+/**
+ * 读选取表：先看新路径（按 kit 分文件），没有再回退到旧的无 kit 单文件。
+ * 旧文件只在 `kitId` 对得上时才认——那是它唯一能证明自己属于哪个 kit 的方式。
+ */
+function readPicksFile<T extends { kitId?: string }>(
+  file: string,
+  legacyFile: string,
+  kitId: string,
+): T | undefined {
+  for (const candidate of [file, legacyFile]) {
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as T;
+      if (parsed.kitId === kitId) return parsed;
+    } catch {
+      // 试下一个
+    }
+  }
+  return undefined;
 }
 
 export interface SceneAssetsPropsOptions {

@@ -82,3 +82,41 @@ describe('art verify', () => {
     expect(text).toContain('prefab：');
   });
 });
+
+describe('verify without picks', () => {
+  it('says how many tiles it could not audit instead of passing them silently', () => {
+    // 现场：picks 被另一个 kit 覆盖掉了，art 里 6 张 png 都在、都没标签。
+    // 老行为是每项都打 ✓、总计"0 个问题"——读的人以为验过了。
+    const art = mkdtempSync(join(tmpdir(), 'gamedream verify unaudited '));
+    const dir = join(art, villageEuroKit.id, 'tiles');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'ground.png'), tile(32, [150, 130, 100]));
+
+    const report = inspectKitArt({ artDir: art, kit: villageEuroKit });
+    expect(report.problems).toBe(0);
+    expect(report.unlabeled).toBeGreaterThan(0);
+
+    const text = formatArtReport(report, villageEuroKit.id).join('\n');
+    expect(text).toContain('未审计');
+    // 没有标签的地形不能显示成 ✓
+    expect(text).not.toMatch(/✓ ground/);
+  });
+
+  it('reads the label from tiles.json when the picks file is gone', () => {
+    // 标签跟 png 放同一个目录：picks 丢了也还能判语义，审计对象是产物本身
+    const art = mkdtempSync(join(tmpdir(), 'gamedream verify tiles json '));
+    const kitDir = join(art, villageEuroKit.id);
+    mkdirSync(join(kitDir, 'tiles'), { recursive: true });
+    writeFileSync(join(kitDir, 'tiles', 'water.png'), tile(32, [150, 150, 150]));
+    writeFileSync(
+      join(kitDir, 'tiles.json'),
+      JSON.stringify({ kitId: villageEuroKit.id, tiles: { water: { label: '灰石板路', confidence: 0.9 } } }),
+    );
+
+    const report = inspectKitArt({ artDir: art, kit: villageEuroKit });
+    const water = report.checks.find((check) => check.subject === 'terrain:water');
+    expect(water?.label).toBe('灰石板路');
+    expect(water?.problems.join(' ')).toContain('不像 water');
+    expect(report.unlabeled).toBe(0);
+  });
+});

@@ -31,6 +31,14 @@ export interface ArtCheck {
 export interface ArtReport {
   checks: ArtCheck[];
   problems: number;
+  /**
+   * 没有标签、语义压根没查过的项数。
+   *
+   * 这个数字必须单独存在：以前没有 label 时检查静默跳过，报告照样显示"0 个问题"——
+   * 看起来全绿，其实一条语义都没验过（`art/*.png` 还在，但 picks 记录早被覆盖丢了）。
+   * 假绿比红更贵。
+   */
+  unlabeled: number;
 }
 
 /** 每种地形"应该"出现的词。缺词不代表错，只在少数高风险地形上报警。 */
@@ -61,18 +69,25 @@ export function inspectKitArt(options: {
 }): ArtReport {
   const { kit } = options;
   const kitDir = join(options.artDir, kit.id);
+  // 产物旁的自带标签：`<art>/<kit>/tiles.json`。
+  // 优先于 picks——picks 记的是"当初从哪张图哪一格切出来的"（可复现），
+  // tiles.json 记的是"这个文件现在看起来是什么"（可审计）。两件事分开存，
+  // 一边丢数据不会让另一边失效。
+  const described = readTileLabels(kitDir);
   const checks: ArtCheck[] = [];
   const problems: string[] = [];
 
   // 地形：文件在不在、能不能用、语义对不对
+  let unlabeled = 0;
   for (const terrain of TERRAINS) {
     const file = join(kitDir, 'tiles', `${terrain}.png`);
     const pick = options.picks?.terrain?.[terrain]?.[0];
+    const label = described[terrain]?.label ?? pick?.label;
     if (!existsSync(file)) {
       checks.push({
         subject: `terrain:${terrain}`,
         used: null,
-        label: pick?.label,
+        label,
         detail: '没有素材，导出时用调色板色块',
         problems: [],
       });
@@ -81,9 +96,12 @@ export function inspectKitArt(options: {
     const image = decodePngImage(readFileSync(file));
     const verdict = inspectTile(image);
     const luma = meanLuma(image);
-    const label = pick?.label;
     const localProblems: string[] = [];
     if (!verdict.ok) localProblems.push(verdict.reason ?? '不可用');
+    // 没有标签就是没查过语义——不管是不是严格地形。
+    // 只把严格地形算未审计的话，ground/road/plaza 会显示成 ✓，
+    // 读的人会以为"验过了"，其实连它长什么样都不知道。
+    if (!label) unlabeled += 1;
     if (label && STRICT_TERRAINS.includes(terrain)) {
       const words = TERRAIN_WORDS[terrain];
       const hit = words.some((word) => label.toLowerCase().includes(word.toLowerCase()));
@@ -136,7 +154,7 @@ export function inspectKitArt(options: {
     problems.push(...localProblems.map((problem) => `${prefab.id}: ${problem}`));
   }
 
-  return { checks, problems: problems.length };
+  return { checks, problems: problems.length, unlabeled };
 }
 
 /** 立绘版的可用性判断：不要求和地形一样铺满，只要求有东西且有明暗。 */
@@ -170,16 +188,41 @@ function meanLuma(image: { width: number; height: number; data: Uint8Array }): n
 }
 
 /** `scene assets verify` 的文本输出：一屏看完"这套素材现在长什么样"。 */
+/**
+ * 读 `<art>/<kit>/tiles.json`——产物自带的标签。
+ *
+ * 为什么要有这份文件：picks 记"从哪张图哪一格切的"，写在别处、按 kit 分文件；
+ * 它一旦被覆盖或迁移，标签就跟着没了（`verify` 于是静默跳过语义检查）。
+ * 把标签跟 png 放在同一个目录里，审计的对象就是产物本身，不依赖任何上游记录。
+ */
+function readTileLabels(kitDir: string): Partial<Record<Terrain, { label?: string; confidence?: number }>> {
+  try {
+    const raw = JSON.parse(readFileSync(join(kitDir, 'tiles.json'), 'utf8')) as {
+      tiles?: Partial<Record<Terrain, { label?: string; confidence?: number }>>;
+    };
+    return raw.tiles ?? {};
+  } catch {
+    return {};
+  }
+}
+
 export function formatArtReport(report: ArtReport, kitId: string): string[] {
-  const lines = [`Kit ${kitId} — ${report.checks.length} 项，${report.problems} 个问题`];
+  // 未审计必须出现在首行：否则"0 个问题"会被读成"都查过了、都没问题"
+  const unauditedNote = report.unlabeled > 0
+    ? `，${report.unlabeled} 项未审计（没有标签，语义没查过）`
+    : '';
+  const lines = [`Kit ${kitId} — ${report.checks.length} 项，${report.problems} 个问题${unauditedNote}`];
   const terrains = report.checks.filter((check) => check.subject.startsWith('terrain:'));
   const prefabs = report.checks.filter((check) => check.subject.startsWith('prefab:'));
   lines.push('', '地形：');
   for (const check of terrains) {
-    const mark = check.problems.length > 0 ? '!' : check.used ? '✓' : '·';
+    const terrain = check.subject.replace('terrain:', '') as Terrain;
+    const unaudited = Boolean(check.used) && !check.label;
+    const mark = check.problems.length > 0 ? '!' : !check.used ? '·' : unaudited ? '?' : '✓';
     const label = check.label ? `「${check.label}」` : '';
     const conf = check.confidence === undefined ? '' : ` conf ${check.confidence}`;
-    lines.push(`  ${mark} ${check.subject.replace('terrain:', '').padEnd(7)} ${label}${conf} ${check.detail}`);
+    const tail = unaudited ? ' · 未审计' : '';
+    lines.push(`  ${mark} ${terrain.padEnd(7)} ${label}${conf} ${check.detail}${tail}`);
     for (const problem of check.problems) lines.push(`      ! ${problem}`);
   }
   lines.push('', 'prefab：');

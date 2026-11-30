@@ -60,15 +60,26 @@ dream scene assets apply --index art-index.json --source "…/02_独立图块" \
 # 道具（树/灯/箱/牌…）：同索引，配到 7 种道具类型
 dream scene assets props --index art-index.json --source "…/02_独立图块" \
   --out <project>/.gamedream/studio/art --kit sect-arena
+
+# 给已经导入的瓦片打标签（不重新挑图，只问"这个文件看起来是什么"）
+dream scene assets describe --out <project>/.gamedream/studio/art \
+  --kit sect-arena --workspace .
 ```
+
+`describe` 写的 `<art>/<kit>/tiles.json` 是**审计的依据**：picks 记录"从哪张图哪一格切的"
+（可复现），tiles.json 记录"这个文件现在看起来是什么"（可审计）。两件事分开存，
+一边丢数据不会让另一边失效——第一次出现"picks 被另一个 kit 覆盖、verify 静默全绿"
+就是因为把它们当成了一份数据。
 
 关键约束：
 
 - `--tile-size` 必须和场景的 `tileSize` 一致。96px 的素材切成 16px 再铺满地图，
   是一团噪点——不报错，只是难看。（`tiles-native` 会拦）
 - 只挑了一部分 key 是正常操作：**不会**删掉其它 key 的产物（见 §4 坑 1）。
-- 模型挑错了怎么办？看 §2 的 `verify`，再到 `terrain-picks.json` 里改，然后
+- 模型挑错了怎么办？看 §2 的 `verify`，再到 `terrain-picks/<kit>.json` 里改，然后
   `dream scene tiles import --picks …` 重建，不花模型钱。
+- 选取表按 kit 分文件（`terrain-picks/<kit>.json`、`prefab-picks/<kit>.json`）。
+  以前两套 kit 共写一份，后跑的整份覆盖前一个——`sect-arena` 的六条记录就是这么没的。
 
 ### 1.3 体检 + 验收
 

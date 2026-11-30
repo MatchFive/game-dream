@@ -61,7 +61,7 @@ export {
   type HandoffCheck,
 } from './export/godot.js';
 export { loadTileSource, describeTileSource } from './export/tile-art.js';
-export { PROP_KINDS } from './export/tiles.js';
+export { PROP_KINDS, TERRAINS } from './export/tiles.js';
 export type { Terrain, PropKind, TileImage, TileSource } from './export/tiles.js';
 export {
   sliceSheet,
@@ -90,6 +90,10 @@ export {
   type PrefabArtPick,
   type PropArtPick,
 } from './art/index-db.js';
+export {
+  describeTiles,
+  type TileLabel,
+} from './art/describe-tiles.js';
 export {
   inspectKitArt,
   formatArtReport,
