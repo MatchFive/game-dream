@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ComfyWorkflowInfo } from './types.js';
 
 export interface WorkflowNode {
@@ -34,9 +35,21 @@ export interface WorkflowDescriptor {
   description: string;
   kind: 'image' | 'audio';
   workflow: Record<string, WorkflowNode>;
+  /**
+   * 图固定，只有这些口子可以改。
+   *
+   * 为什么把口子写死在 descriptor 里：让模型"生成整个工作流"这条路走不通——
+   * 一段几十个节点的 graph 塞进 tool arguments 会被截断或干脆传空
+   * （实测 save_workflow 收到的是 `{}`）。口子固定之后，模型只需要填几个值。
+   */
   bindings: {
     prompt?: WorkflowBinding | WorkflowBinding[];
+    negative?: WorkflowBinding | WorkflowBinding[];
     seed?: WorkflowBinding | WorkflowBinding[];
+    steps?: WorkflowBinding | WorkflowBinding[];
+    width?: WorkflowBinding | WorkflowBinding[];
+    height?: WorkflowBinding | WorkflowBinding[];
+    cfg?: WorkflowBinding | WorkflowBinding[];
     duration?: WorkflowBinding | WorkflowBinding[];
     lyrics?: WorkflowBinding | WorkflowBinding[];
     output: WorkflowOutput;
@@ -182,7 +195,12 @@ function parseDescriptor(
     workflow: raw.workflow as Record<string, WorkflowNode>,
     bindings: {
       ...(bindings.prompt !== undefined ? { prompt: parseBindings(bindings.prompt) } : {}),
+      ...(bindings.negative !== undefined ? { negative: parseBindings(bindings.negative) } : {}),
       ...(bindings.seed !== undefined ? { seed: parseBindings(bindings.seed) } : {}),
+      ...(bindings.steps !== undefined ? { steps: parseBindings(bindings.steps) } : {}),
+      ...(bindings.width !== undefined ? { width: parseBindings(bindings.width) } : {}),
+      ...(bindings.height !== undefined ? { height: parseBindings(bindings.height) } : {}),
+      ...(bindings.cfg !== undefined ? { cfg: parseBindings(bindings.cfg) } : {}),
       ...(bindings.duration !== undefined
         ? { duration: parseBindings(bindings.duration) }
         : {}),
@@ -302,6 +320,27 @@ const AUDIO_MODELS = {
   vae: 'minimax_music3_dav.safetensors',
 };
 
+/**
+ * 内置的文生图工作流：Qwen Image 2.1。
+ *
+ * 从 ComfyUI 里那份 `image_qwen_image_2_1_t2i.json` 导出成 API 格式后固化在这里
+ * （subgraph 已展开成 `459:xxx` 这样的扁平节点）。图不再由模型生成，模型只能改
+ * prompt / negative / 尺寸 / 步数 / seed —— 见 bindings。
+ *
+ * 文件放在 `assets/workflows/` 而不是写进 TS：18KB 的节点图放进源码，
+ * diff 会变成一片噪声。
+ */
+function builtinQwenT2I(): WorkflowDescriptor | undefined {
+  try {
+    const file = fileURLToPath(new URL('../assets/workflows/qwen-image-t2i.json', import.meta.url));
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    return parseDescriptor(raw, 'builtin-qwen-image-t2i', 'builtin');
+  } catch {
+    // 资源缺失不该让整个 registry 挂掉：没有内置图就退回"只有项目里配的"
+    return undefined;
+  }
+}
+
 function builtinBgm(): WorkflowDescriptor {
   return {
     id: 'builtin-bgm',
@@ -411,6 +450,21 @@ export class WorkflowRegistry {
     if (legacy && !seen.has(legacy.info.id)) {
       seen.add(legacy.info.id);
       loaded.push(legacy);
+    }
+    const image = builtinQwenT2I();
+    if (image && !seen.has(image.id)) {
+      seen.add(image.id);
+      loaded.push({
+        info: {
+          id: image.id,
+          name: image.name,
+          description: image.description,
+          kind: image.kind,
+          source: 'builtin',
+          valid: true,
+        },
+        descriptor: image,
+      });
     }
     const bgm = builtinBgm();
     if (!seen.has(bgm.id)) {

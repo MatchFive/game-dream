@@ -102,9 +102,9 @@ function systemPrompt(): string {
     'Start with list_workflows and list_assets. Reuse existing assets instead of duplicating them.',
     'Use generate_asset for one asset or generate_batch for several distinct assets.',
     'Use pack_atlas for animation frames and stage_asset when an asset should enter the build.',
-    'Use save_workflow when a new ComfyUI workflow descriptor is needed; then list_workflows again.',
+    'Workflows are FIXED. A built-in image workflow (builtin-qwen-image-t2i, kind=image) is always available.',
+    'Never author or save a workflow graph. Only adjust its parameters: prompt, negative, width, height, steps.',
     'Every tool argument must be passed inside the tool call arguments, never as text in your reply.',
-    'save_workflow expects the whole descriptor as arguments: {name, description, kind, workflow, bindings}.',
     'Call finish only when the requested assets exist and are indexed.',
     'Tools:',
     '- list_workflows {}',
@@ -117,6 +117,28 @@ function systemPrompt(): string {
     '- finish {summary}',
   ].join('\n');
 }
+
+/**
+ * 生成一个素材能调的参数。
+ *
+ * 这份 schema 是**给模型看的接口说明**：没有 properties，模型只会回 `{}`
+ * （这正是素材 Agent 一直失败的真正原因之一）。图本身固定，能动的就这几个值。
+ */
+const ASSET_PARAMS = {
+  type: 'object',
+  properties: {
+    prompt: { type: 'string', description: '画面描述，中文即可，写清楚主体、场景、画风' },
+    negative: { type: 'string', description: '不想出现的内容（负面提示词）' },
+    width: { type: 'integer', minimum: 256, maximum: 2048, description: '宽，默认沿用图里的 1024' },
+    height: { type: 'integer', minimum: 256, maximum: 2048, description: '高，默认沿用图里的 1024' },
+    steps: { type: 'integer', minimum: 4, maximum: 60, description: '采样步数，默认沿用图里的 25' },
+    kind: { type: 'string', enum: ['image', 'audio'], description: '素材类型，默认 image' },
+    count: { type: 'integer', minimum: 1, maximum: 4, description: '一次出几张，默认 1' },
+    transparent: { type: 'boolean', description: '是否要透明背景' },
+    workflowId: { type: 'string', description: '用哪个工作流；不填就用内置的文生图' },
+  },
+  required: ['prompt'],
+} as const;
 
 export class AssetAgentManager {
   private readonly runs = new Map<string, AssetAgentRun>();
@@ -244,6 +266,8 @@ export class AssetAgentManager {
     const raw: Array<{
       name: string;
       description: string;
+      /** 给模型的 JSON Schema。没有它模型根本不知道该传什么——实测会直接传 {} */
+      parameters?: Record<string, unknown>;
       execute: (args: Record<string, unknown>, context: AssetContext) => Promise<HarnessToolResult>;
     }> = [
       {
@@ -272,12 +296,27 @@ export class AssetAgentManager {
       },
       {
         name: 'generate_asset',
-        description: 'Generate one image or audio asset through a ComfyUI workflow.',
+        description:
+          'Generate one image or audio asset. The workflow graph is fixed; '
+          + 'you only choose prompt/negative/width/height/steps.',
+        parameters: ASSET_PARAMS,
         execute: async (args, context) => this.generateOne(args, context),
       },
       {
         name: 'generate_batch',
-        description: 'Generate several distinct assets in one call.',
+        description: 'Generate several distinct assets in one call. Each item takes the same fields as generate_asset.',
+        parameters: {
+          type: 'object',
+          properties: {
+            items: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 12,
+              items: ASSET_PARAMS,
+            },
+          },
+          required: ['items'],
+        },
         execute: async (args, context) => {
           const items = Array.isArray(args.items) ? args.items.slice(0, 12) : [];
           if (items.length === 0) return { ok: false, output: 'items must be a non-empty array' };
@@ -332,44 +371,16 @@ export class AssetAgentManager {
       {
         name: 'save_workflow',
         description:
-          'Save a validated ComfyUI workflow descriptor into the project workflows directory. '
-          + 'ALL fields (name/description/kind/workflow/bindings) must be passed as tool arguments; '
-          + 'a very large workflow graph is still expected here, not in your reply text.',
-        async execute(args, context) {
-          // 实测：模型会把整个 workflow JSON 写进**正文**，arguments 传空对象。
-          // 校验器随后报 "kind must be image or audio"，看起来像值不对，其实是参数没到。
-          // 这里先区分这两种情况，并直接告诉模型该怎么办。
-          const missing = ['name', 'description', 'kind', 'workflow', 'bindings']
-            .filter((key) => args[key] === undefined);
-          if (missing.length === 5) {
-            return {
-              ok: false,
-              output:
-                'save_workflow received no arguments at all. Do not print the descriptor in your reply text — '
-                + 'pass it as the tool arguments: {name, description, kind, workflow, bindings}.',
-            };
-          }
-          if (missing.length > 0) {
-            return {
-              ok: false,
-              output: `save_workflow is missing: ${missing.join(', ')}. Pass them as tool arguments.`,
-            };
-          }
-          const fallbackId = typeof args.id === 'string' && /^[A-Za-z0-9_-]+$/.test(args.id)
-            ? args.id
-            : slug(typeof args.name === 'string' ? args.name : 'workflow');
-          const descriptor = parseWorkflowDescriptor(args, fallbackId, 'project');
-          mkdirSync(context.workflowsDir, { recursive: true });
-          const file = join(context.workflowsDir, `${descriptor.id}.json`);
-          writeFileSync(
-            file,
-            `${JSON.stringify(workflowDescriptorFile(descriptor), null, 2)}\n`,
-            'utf8',
-          );
+          'Disabled. Workflows are fixed by the project; do not author a workflow graph. '
+          + 'Call generate_asset with prompt/negative/width/height/steps instead.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        async execute() {
           return {
-            ok: true,
-            output: `Saved workflow ${descriptor.id} to ${file}`,
-            data: { id: descriptor.id, file },
+            ok: false,
+            output:
+              'Workflows are fixed — do not create one. The graph is already available '
+              + '(builtin-qwen-image-t2i, kind=image). Call generate_asset with '
+              + '{prompt, negative, width, height, steps} and only change those values.',
           };
         },
       },
@@ -384,7 +395,7 @@ export class AssetAgentManager {
     return raw.map((tool) => ({
       name: tool.name,
       description: tool.description,
-      inputSchema: {
+      inputSchema: tool.parameters ?? {
         type: 'object',
         properties: {},
         additionalProperties: true,
@@ -419,9 +430,17 @@ export class AssetAgentManager {
       };
     }
     const count = typeof args.count === 'number' ? Math.max(1, Math.min(4, Math.trunc(args.count))) : 1;
+    // 只有 bindings 里声明过的口子会被写进图；没声明的图会忽略这些值
+    const params = {
+      ...(typeof args.negative === 'string' ? { negative: args.negative } : {}),
+      ...(typeof args.width === 'number' ? { width: Math.max(256, Math.min(2048, Math.trunc(args.width))) } : {}),
+      ...(typeof args.height === 'number' ? { height: Math.max(256, Math.min(2048, Math.trunc(args.height))) } : {}),
+      ...(typeof args.steps === 'number' ? { steps: Math.max(4, Math.min(60, Math.trunc(args.steps))) } : {}),
+      ...(typeof args.seed === 'number' ? { seed: Math.trunc(args.seed) } : {}),
+    };
     let jobs;
     try {
-      jobs = context.runner.startBatch(prompt, args.transparent === true, count, workflowId);
+      jobs = context.runner.startBatch(prompt, args.transparent === true, count, workflowId, params);
     } catch (error) {
       return { ok: false, output: (error as Error).message };
     }

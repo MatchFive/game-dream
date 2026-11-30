@@ -278,7 +278,8 @@ describe('studio assets', () => {
       };
       expect(state.assets.length).toBe(4);
       expect(state.canvas.nodes).toEqual([]);
-      expect(state.comfyui.workflowExists).toBe(false);
+      // 内置的 Qwen 文生图图始终可用，所以这个标志不再取决于用户有没有配 workflow 文件
+      expect(state.comfyui.workflowExists).toBe(true);
 
       const assetAgentRuns = await fetch(`${studio.url}/api/asset-agent`)
         .then((response) => response.json()) as { runs: unknown[] };
@@ -338,7 +339,8 @@ describe('studio assets', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ prompt: 'a test asset' }),
       });
-      expect(generation.status).toBe(503);
+      // 以前没有 workflow 配置就 503；现在内置图始终可用，请求会被接受（202，后台跑）
+      expect(generation.status).toBe(202);
 
       const rejectedCount = await fetch(`${studio.url}/api/generate`, {
         method: 'POST',

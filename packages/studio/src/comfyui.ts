@@ -325,6 +325,13 @@ export class ComfyWorkflowRunner {
     variant?: number;
     batchSize?: number;
     animation?: { id: string; index: number; count: number };
+    /** 只对绑定了对应口的 workflow 生效；没绑定的图会忽略它们 */
+    negative?: string;
+    width?: number;
+    height?: number;
+    steps?: number;
+    cfg?: number;
+    seed?: number;
   }): ComfyJob {
     const workflowId = input.workflowId ?? this.registry.defaultId('image');
     if (!workflowId) throw new Error('no ComfyUI workflow is available');
@@ -336,7 +343,7 @@ export class ComfyWorkflowRunner {
       status: 'queued',
       prompt: input.prompt,
       transparent: input.transparent,
-      seed: Math.floor(Math.random() * 2_147_483_647),
+      seed: input.seed ?? Math.floor(Math.random() * 2_147_483_647),
       createdAt: now,
       updatedAt: now,
       progress: 'queued',
@@ -348,15 +355,36 @@ export class ComfyWorkflowRunner {
       kind: descriptor.kind,
       duration: input.duration,
       workflowId: descriptor.id,
+      ...(input.negative !== undefined ? { negative: input.negative } : {}),
+      ...(input.width !== undefined ? { width: input.width } : {}),
+      ...(input.height !== undefined ? { height: input.height } : {}),
+      ...(input.steps !== undefined ? { steps: input.steps } : {}),
+      ...(input.cfg !== undefined ? { cfg: input.cfg } : {}),
     };
     this.jobs.set(job.id, job);
     void this.run(job, descriptor, input.lyrics ?? '');
     return { ...job };
   }
 
-  startBatch(prompt: string, transparent: boolean, count: number, workflowId?: string): ComfyJob[] {
+  startBatch(
+    prompt: string,
+    transparent: boolean,
+    count: number,
+    workflowId?: string,
+    /** 只允许改这几个口子（见 workflow descriptor 的 bindings） */
+    params: {
+      negative?: string;
+      width?: number;
+      height?: number;
+      steps?: number;
+      cfg?: number;
+      seed?: number;
+    } = {},
+  ): ComfyJob[] {
     const requested = Number.isFinite(count) ? Math.trunc(count) : 1;
     const safeCount = Math.max(1, Math.min(4, requested));
+    // 批量时每张换一个 seed，否则四张图一模一样
+    const baseSeed = params.seed;
     return Array.from({ length: safeCount }, (_, index) =>
       this.start({
         prompt,
@@ -364,6 +392,8 @@ export class ComfyWorkflowRunner {
         workflowId,
         variant: index + 1,
         batchSize: safeCount,
+        ...params,
+        ...(baseSeed !== undefined ? { seed: baseSeed + index } : {}),
       }),
     );
   }
@@ -439,6 +469,21 @@ export class ComfyWorkflowRunner {
       }
       for (const binding of bindingsOf(descriptor.bindings.seed)) {
         setBinding(workflow, binding, job.seed);
+      }
+      // 只写"绑定了的口子"且"这次给了值"的：没给的保持图里的原值，
+      // 这样固定图的行为不会被"没传参"悄悄改掉。
+      const optional: Array<[keyof typeof descriptor.bindings, unknown]> = [
+        ['negative', job.negative],
+        ['width', job.width],
+        ['height', job.height],
+        ['steps', job.steps],
+        ['cfg', job.cfg],
+      ];
+      for (const [key, value] of optional) {
+        if (value === undefined) continue;
+        for (const binding of bindingsOf(descriptor.bindings[key] as WorkflowBinding | WorkflowBinding[] | undefined)) {
+          setBinding(workflow, binding, value);
+        }
       }
       for (const binding of bindingsOf(descriptor.bindings.duration)) {
         setBinding(workflow, binding, job.duration ?? 30);

@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FakeProvider } from '@gamedream/agent';
 import { makeTempDir } from '@gamedream/testing';
 import { AssetAgentManager } from '../src/asset-agent.js';
+import { WorkflowRegistry } from '../src/workflows.js';
 import type { ComfyWorkflowRunner } from '../src/comfyui.js';
 import type { StudioSettings } from '../src/settings.js';
 
@@ -91,56 +92,10 @@ describe('asset agent', () => {
     expect(run?.events.some((event) => event.type === 'asset/end')).toBe(true);
   });
 
-  it('saves a validated workflow descriptor into the project directory', async () => {
-    const root = makeTempDir('gamedream asset workflow ');
-    const workflowsDir = join(root, '.gamedream', 'studio', 'workflows');
-    mkdirSync(workflowsDir, { recursive: true });
-    const manager = new AssetAgentManager({
-      root,
-      getRunner: fakeRunner,
-      getSettings: settings,
-      workflowsDir,
-      generatedDir: join(root, '.gamedream', 'studio', 'generated'),
-      providerFactory: () => new FakeProvider({
-        responses: [
-          JSON.stringify({
-            tool: 'save_workflow',
-            args: {
-              name: 'My Flow',
-              description: 'A custom flow',
-              kind: 'image',
-              workflow: {
-                '1': { class_type: 'TextEncode', inputs: { prompt: '' } },
-                '2': { class_type: 'SaveImage', inputs: { images: [] } },
-              },
-              bindings: {
-                prompt: { node: '1', input: 'prompt' },
-                output: { node: '2', output: 'images' },
-              },
-            },
-          }),
-          JSON.stringify({ tool: 'finish', args: {} }),
-        ],
-      }),
-    });
-    const started = manager.start('add a workflow');
-    const run = await waitFinished(manager, started.id);
-    expect(run?.status).toBe('finished');
-    const file = join(workflowsDir, 'my-flow.json');
-    expect(existsSync(file)).toBe(true);
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
-      name: 'My Flow',
-      kind: 'image',
-    });
-  });
-});
-
-describe('save_workflow argument handling', () => {
-  it('says the arguments never arrived, instead of blaming the kind field', async () => {
-    // 现场：模型把整段 workflow JSON 写进**正文**，工具 arguments 传了空对象 {}。
-    // 校验器于是报 "kind must be image or audio"——看起来像字段值不对，
-    // 实际是参数根本没到，改 kind 永远改不对。
-    const root = makeTempDir('gamedream asset empty args ');
+  it('refuses to author a workflow and points at the fixed one', async () => {
+    // 模型造不出几十个节点的图：把 graph 塞进 tool arguments 会被截断或传空。
+    // 现在图是固定的，save_workflow 只负责把模型引回正确路径。
+    const root = makeTempDir('gamedream asset fixed wf ');
     const workflowsDir = join(root, '.gamedream', 'studio', 'workflows');
     mkdirSync(workflowsDir, { recursive: true });
     const manager = new AssetAgentManager({
@@ -158,39 +113,79 @@ describe('save_workflow argument handling', () => {
     });
     const started = manager.start('add a workflow');
     const run = await waitFinished(manager, started.id);
-    const end = run?.events.find(
-      (event) => event.type === 'tool/end' && event.tool === 'save_workflow',
-    );
-    expect(end).toBeTruthy();
-    expect(end?.ok).toBe(false);
-    expect(String(end?.output)).toContain('no arguments');
-    expect(String(end?.output)).not.toContain('kind must be');
+    const end2 = run?.events.find((event) => event.type === 'tool/end' && event.tool === 'save_workflow');
+    expect(end2?.ok).toBe(false);
+    expect(String(end2?.output)).toContain('Workflows are fixed');
+    expect(String(end2?.output)).toContain('generate_asset');
+    // 项目里不该多出任何 workflow 文件
+    expect(readdirSync(workflowsDir)).toHaveLength(0);
+  });
+});
+
+describe('fixed workflow with knobs', () => {
+  it('exposes the built-in qwen image workflow', () => {
+    const registry = new WorkflowRegistry({ dirs: [] });
+    const image = registry.list().find((item) => item.id === 'builtin-qwen-image-t2i');
+    expect(image).toBeTruthy();
+    expect(image?.kind).toBe('image');
+    expect(image?.source).toBe('builtin');
   });
 
-  it('names the missing fields when only some arrived', async () => {
-    const root = makeTempDir('gamedream asset partial args ');
-    const workflowsDir = join(root, '.gamedream', 'studio', 'workflows');
-    mkdirSync(workflowsDir, { recursive: true });
+  it('passes only prompt/negative/size/steps down to the runner', async () => {
+    // 图是固定的，能动的只有这几个值；多出来的参数不该被悄悄塞进图里
+    const calls: unknown[][] = [];
+    const root = makeTempDir('gamedream asset knobs ');
     const manager = new AssetAgentManager({
       root,
-      getRunner: fakeRunner,
+      getRunner: () => ({
+        listWorkflows: () => [],
+        startBatch: (...args: unknown[]) => {
+          calls.push(args);
+          return [{
+            id: 'job-9',
+            status: 'queued',
+            prompt: 'x',
+            transparent: false,
+            seed: 1,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            progress: 'queued',
+            assetId: 'asset-9',
+          }];
+        },
+        getJob: () => ({
+          id: 'job-9',
+          status: 'done',
+          prompt: 'x',
+          transparent: false,
+          seed: 1,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          progress: 'ready',
+          assetId: 'asset-9',
+        }),
+      }) as unknown as ComfyWorkflowRunner,
       getSettings: settings,
-      workflowsDir,
+      workflowsDir: join(root, '.gamedream', 'studio', 'workflows'),
       generatedDir: join(root, '.gamedream', 'studio', 'generated'),
       providerFactory: () => new FakeProvider({
         responses: [
-          JSON.stringify({ tool: 'save_workflow', args: { name: 'My Flow', kind: 'image' } }),
+          JSON.stringify({
+            tool: 'generate_asset',
+            args: { prompt: '森林地貌', negative: '现代建筑', width: 512, height: 512, steps: 12 },
+          }),
           JSON.stringify({ tool: 'finish', args: {} }),
         ],
       }),
     });
-    const started = manager.start('add a workflow');
-    const run = await waitFinished(manager, started.id);
-    const end = run?.events.find(
-      (event) => event.type === 'tool/end' && event.tool === 'save_workflow',
-    );
-    expect(String(end?.output)).toContain('description');
-    expect(String(end?.output)).toContain('workflow');
-    expect(String(end?.output)).toContain('bindings');
+    const started = manager.start('make a tile');
+    await waitFinished(manager, started.id);
+    expect(calls).toHaveLength(1);
+    const [prompt, transparent, count, workflowId, params] = calls[0];
+    expect(prompt).toBe('森林地貌');
+    expect(transparent).toBe(false);
+    expect(count).toBe(1);
+    expect(workflowId).toBeUndefined();
+    expect(params).toEqual({ negative: '现代建筑', width: 512, height: 512, steps: 12 });
   });
 });

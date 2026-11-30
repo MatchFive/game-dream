@@ -91,4 +91,13 @@ export interface ComfyJob {
   kind?: 'image' | 'audio';
   duration?: number;
   workflowId?: string;
+  /**
+   * 允许 agent 调的生成参数。没传就用图里写死的值——
+   * "固定图、只开几个口子"里，口子就是这几个。
+   */
+  negative?: string;
+  width?: number;
+  height?: number;
+  steps?: number;
+  cfg?: number;
 }
