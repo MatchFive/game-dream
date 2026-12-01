@@ -25,20 +25,41 @@ const MAX_TOOL_OUTPUT = 40_000;
 /** 只看不改的提醒：换动作比讲道理有用，模型对这个指令反应很直接。 */
 const READ_NUDGE =
   'You have spent several steps reading without changing anything. Stop exploring: '
-  + 'edit the files named in the request with write_file or patch now, then verify.';
+  + 'pick the closest existing file — list_files its directory if you are unsure of the path — '
+  + 'change it with edit_file, then verify. Reading more files will not finish the task.';
 
 /**
- * 连续读满这么多步之后，读工具直接拒绝——只能写。
+ * 连续读满这么多步之后，读结果里加一段警告。
  *
  * 这个数**必须明显小于步数预算**，否则保险永远来不及触发：
  * 原来两者都是 24，最后一步正好用完预算，闸门一次都没关上，
  * 于是整个 turn 全是 read_file（现场：24 步、52 次工具调用、0 处修改）。
+ *
+ * 注意它**只警告、不拦截**。一度是硬拒，结果现场 400 步里有 116 次被拒：
+ * 模型要改的文件偏偏还没读过，读不到就只能换着路径继续猜，越猜越读不到。
+ * 扣住信息从来不能让它写出正确的代码，只会把步数烧在试探上。
  */
 const READ_LIMIT = 10;
 
-const READ_LIMIT_MESSAGE =
-  `Read budget exhausted for this turn: ${READ_LIMIT}+ steps of reading without a single edit. `
-  + 'Do not read more. Use write_file or patch on the file named in the request, then verify.';
+/**
+ * 连续这么多步没有一次成功写入，就认定这一轮在原地打转，提前收工。
+ *
+ * 现场：400 步用完、669 次工具调用、只有 1 个文件真的变了——模型不是不想做，
+ * 是它已经陷在"读不到 → 换个路径读 → 还是读不到"里出不来。让它跑满 400 步
+ * 只是把 27 分钟和几百万 token 换成一句"步数熔断"，不如在 30 步时说实话。
+ */
+const STALL_LIMIT = 30;
+
+/** 只有这些工具算"改了东西"。todo_write 也算"有动作"，但它不是进展。 */
+const WRITE_TOOLS = new Set([
+  'write_file', 'edit_file', 'patch', 'apply_patch', 'delete_file',
+  'scaffold', 'compose', 'import_art', 'generate_art',
+]);
+
+const readWarning = (idle: number): string =>
+  `[warning] ${idle} consecutive steps without a single file change. `
+  + 'More reading will not finish the task: the result below is returned anyway, '
+  + 'but the next step should be a write (edit_file / write_file) or verify.';
 
 /** 守卫拦下之后给模型的一句说明（会作为 user 消息追加） */
 function describeGuard(event: { kind: string; tool: string; step: number; refStep?: number }): string {
@@ -109,6 +130,8 @@ export interface HarnessLoopOptions<TContext> {
   tools: HarnessTool<TContext>[];
   context: TContext;
   maxSteps: number;
+  /** 连续多少步没有成功写入就提前结束（默认 30） */
+  stallSteps?: number;
   maxTokens?: number;
   maxPromptTokens?: number;
   maxCostUsd?: number;
@@ -135,6 +158,10 @@ export interface HarnessLoopResult {
   actions: string[];
   steps: number;
   finished: boolean;
+  /** 提前结束：连续多步没有任何文件改动（不是步数用尽，也不是验收失败） */
+  stalled?: boolean;
+  /** finished / stalled / max-steps / budget / stopped */
+  stopReason?: string;
   usage: HarnessUsage;
   budgetExceeded?: BudgetExceeded;
 }
@@ -249,14 +276,23 @@ export class AgentLoop<TContext> {
     /**
      * 连续"只看不改"的步数，到 6 步就明确要求动手。
      * 实测推理模型会一路 read_file / list_files，把 32 步全花在探索上，一步不写。
+     *
+     * 只由**真的改了文件**清零：一度是"任何非读工具都清零"，于是模型学会了
+     * 每读 10 个文件调一次 todo_write，把预算无限刷回来（现场 21 次 todo_write）。
      */
-    let idleReads = 0;
+    let idleSteps = 0;
+    let stalled = false;
+    /** 这一轮为什么结束；在 finally 里定稿，随结果带出去 */
+    let reason = 'stopped';
+    const stallSteps = options.stallSteps && options.stallSteps > 0
+      ? Math.min(options.stallSteps, options.maxSteps)
+      : STALL_LIMIT;
     let lastNudgedAt = -1;
     // 提醒要能重复：只提醒一次的话，模型那一步没听就再没机会了
   const maybeNudgeReading = (): boolean => {
-      if (idleReads < 6) return false;
-      if (idleReads === lastNudgedAt) return false;
-      lastNudgedAt = idleReads;
+      if (idleSteps < 6) return false;
+      if (idleSteps === lastNudgedAt) return false;
+      lastNudgedAt = idleSteps;
       return true;
     };
     const canNudgeFinish = (): boolean =>
@@ -277,6 +313,8 @@ export class AgentLoop<TContext> {
         session.record('step/start', steps);
         await options.pluginTree?.onStepStart(pluginContext(steps));
         usage.calls += 1;
+        /** 这一步有没有真的改到文件；没有就是"空转一步" */
+        let wroteThisStep = false;
         let raw: string;
         let nativeCalls: ChatToolCall[] = [];
         if (options.stream && options.provider.completeChatStream) {
@@ -359,8 +397,10 @@ export class AgentLoop<TContext> {
                     tool: verdict.event.tool,
                     ...(verdict.event.refStep ? { refStep: verdict.event.refStep } : {}),
                   });
-                } else if (READ_ONLY.has(call.name) && idleReads >= READ_LIMIT) {
-                  result = { ok: false, output: READ_LIMIT_MESSAGE };
+                } else if (READ_ONLY.has(call.name) && idleSteps >= READ_LIMIT) {
+                  // 只警告不拦：扣住内容只会让模型换着路径继续猜
+                  result = await tool.execute(args, options.context);
+                  result = { ...result, output: `${readWarning(idleSteps)}\n\n${result.output}` };
                 } else {
                   result = await tool.execute(args, options.context);
                 }
@@ -385,9 +425,10 @@ export class AgentLoop<TContext> {
             // 只有"执行成功"的 finish 才算收工：参数被截断、验收证据不足、计划没勾完，
             // 这些都会让 finish 返回 ok:false，不能因为"名字叫 finish"就判定完成。
             if (call.name === 'finish' && result.ok) finishRequested = true;
-            idleReads = READ_ONLY.has(call.name) ? idleReads + 1 : 0;
+            if (WRITE_TOOLS.has(call.name) && result.ok) wroteThisStep = true;
           }
           session.record('step/end', steps);
+          idleSteps = wroteThisStep ? 0 : idleSteps + 1;
           const decision = options.canFinish();
           if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
           if (canNudgeFinish()) {
@@ -407,6 +448,10 @@ export class AgentLoop<TContext> {
               continue;
             }
             finished = true;
+            break;
+          }
+          if (idleSteps >= stallSteps) {
+            stalled = true;
             break;
           }
           continue;
@@ -446,9 +491,10 @@ export class AgentLoop<TContext> {
             ...(verdict.event.refStep ? { refStep: verdict.event.refStep } : {}),
           });
         } else {
-          result = READ_ONLY.has(action.tool) && idleReads >= READ_LIMIT
-            ? { ok: false, output: READ_LIMIT_MESSAGE }
-            : await tool.execute(action.args, options.context);
+          result = await tool.execute(action.args, options.context);
+          if (READ_ONLY.has(action.tool) && idleSteps >= READ_LIMIT) {
+            result = { ...result, output: `${readWarning(idleSteps)}\n\n${result.output}` };
+          }
         }
         session.appendAssistant(raw);
         session.appendTool(result.output.slice(0, MAX_TOOL_OUTPUT), action.tool, result.ok);
@@ -468,7 +514,8 @@ export class AgentLoop<TContext> {
         });
         session.record('step/end', steps);
 
-        idleReads = READ_ONLY.has(action.tool) ? idleReads + 1 : 0;
+        if (WRITE_TOOLS.has(action.tool) && result.ok) wroteThisStep = true;
+        idleSteps = wroteThisStep ? 0 : idleSteps + 1;
         const decision = options.canFinish();
         if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
         if (canNudgeFinish()) {
@@ -502,20 +549,44 @@ export class AgentLoop<TContext> {
           finished = true;
           break;
         }
+        if (idleSteps >= stallSteps) {
+          stalled = true;
+          break;
+        }
       }
     } finally {
-      const reason = finished
+      if (stalled) {
+        // 说清事实，别让人去猜"是卡住了还是还在跑"
+        session.appendNudge(
+          `Stopped after ${idleSteps} steps with no file change: the loop is not making progress. `
+          + `Last changes were seen at step ${steps - idleSteps}. `
+          + 'Next attempt: change one concrete file first (edit_file on an existing loader/runtime), then verify.',
+          'stalled',
+        );
+      }
+      reason = finished
         ? 'finished'
         : budgetExceeded
           ? 'budget'
-          : steps >= options.maxSteps
-            ? 'max-steps'
-            : 'stopped';
+          : stalled
+            ? 'stalled'
+            : steps >= options.maxSteps
+              ? 'max-steps'
+              : 'stopped';
       session.recordTurnEnd(finished, steps, reason);
       save();
     }
 
-    const result: HarnessLoopResult = { session, actions, steps, finished, usage, budgetExceeded };
+    const result: HarnessLoopResult = {
+      session,
+      actions,
+      steps,
+      finished,
+      usage,
+      budgetExceeded,
+      stopReason: reason,
+      ...(stalled ? { stalled: true } : {}),
+    };
     await options.pluginTree?.onFinish(pluginContext(steps), result);
     return result;
   }

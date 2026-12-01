@@ -54,7 +54,9 @@ export function readBudgetPlugin<TContext>(
   const maxReads = options.maxReads ?? 5;
   const message =
     options.message ??
-    'You have read enough context. Stop reading files. Make one small, safe improvement with write_file under .gamedream, run compose/check_script/verify, then call finish.';
+    'You have read enough context. Stop reading and change the game: edit the project copy of the code '
+    + '(modules/<id>/src, game/) with edit_file or write_file, then run check_script/verify. '
+    + 'Never write into .gamedream/ — that is the toolchain mirror, not the game.';
   let reads = 0;
   let nudged = false;
   return {

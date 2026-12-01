@@ -139,3 +139,37 @@ describe('AgentSession', () => {
     expect(session.events.some((event) => event.type === 'turn/end')).toBe(true);
   });
 });
+
+/**
+ * 压缩必须留住"已经改过什么"。
+ *
+ * 现场 400 步压了 31 次：每次压完模型都不记得自己写过哪个文件，于是重新探索，
+ * 再压一次——自己喂自己的死循环。工作日志从 events 合成，压多少次都在。
+ */
+describe('AgentSession compaction', () => {
+  it('keeps a work log of changed files and the plan across compaction', () => {
+    const session = new AgentSession('system', '把九天雷池接进战斗流程');
+    session.appendAssistant('{"tool":"write_file"}');
+    session.appendTool('Wrote 900 bytes to modules/system.survivor/src/arena.gd (+33 −3 lines)', 'write_file', true);
+    session.appendAssistant('{"tool":"edit_file"}');
+    session.appendTool('edited modules/system.survivor/src/survivor.gd (1 match) (+2 −0 lines)', 'edit_file', true);
+    session.appendAssistant('{"tool":"verify"}');
+    session.appendTool('G1 pass / G2 fail', 'verify', true);
+    session.appendAssistant('{"tool":"todo_write"}');
+    session.appendTool('1. [x] loader\n2. [ ] 接出生点 (1/2 done)', 'todo_write', true);
+    // 撑爆预算，逼它压缩
+    session.appendAssistant('x'.repeat(2000));
+
+    expect(session.compact(200)).toBe(true);
+    const compact = session.events.filter((event) => event.type === 'session/compact').at(-1);
+    expect(compact).toBeDefined();
+    const text = JSON.stringify(compact);
+    expect(text).toContain('modules/system.survivor/src/arena.gd');
+    expect(text).toContain('+33');
+    expect(text).toContain('survivor.gd');
+    expect(text).toContain('G1 pass');
+    expect(text).toContain('接出生点');
+    // 原始需求永远不能被压掉
+    expect(text).toContain('把九天雷池接进战斗流程');
+  });
+});

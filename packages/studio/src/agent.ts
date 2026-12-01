@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { copyPath } from '@gamedream/core';
-import { sessionFileFor, writeRoundMeta } from './sessions.js';
+import { readRound, sessionFileFor, writeRoundMeta } from './sessions.js';
 
 export type AgentRunStatus =
   | 'queued'
@@ -112,6 +112,8 @@ export interface AgentBudgetExceeded {
 export interface AgentReport {
   finished?: boolean;
   steps?: number;
+  /** finished / stalled / max-steps / budget / stopped */
+  reason?: string;
   actions?: string[];
   missingMarkers?: string[];
   provider?: string;
@@ -217,6 +219,10 @@ interface AgentManagerOptions {
  */
 function describeFailure(report: AgentReport | undefined, maxSteps?: number): string {
   const steps = report?.steps ?? 0;
+  // 空转早停要先说清楚：它和"步数用尽"是两种病，治法不一样
+  if (report?.reason === 'stalled') {
+    return `空转早停：连续多步没有改动任何文件（第 ${steps} 步停下）`;
+  }
   if (maxSteps && steps >= maxSteps) {
     return `步数熔断：${steps}/${maxSteps} 步用完还没收工`;
   }
@@ -511,6 +517,73 @@ function listCandidateFiles(root: string, prefix = ''): string[] {
   return files;
 }
 
+/**
+ * 重跑时把上一轮**已经做过的事**带过去。
+ *
+ * 现场最贵的一次重复劳动：同一条"接入竞技场场景"的需求跑了 6 轮，每轮都从零探索，
+ * 于是 `modules/system.survivor/src/` 里并排躺着 arena.gd、arena_stage.gd、
+ * arena_world_loader.gd、arena_level_loader.gd、arena_scene_loader.gd、
+ * arena_scene_runtime.gd —— 六个文件各做了一半，谁也没接完。
+ *
+ * 这不是模型不会做，是它压根不知道上一轮已经建过东西：prompt 一模一样，
+ * session 也不复用。所以重跑前把事实写进 prompt：改了哪些文件、上一轮为什么停。
+ */
+export function previousRoundHandoff(root: string, batch: AgentBatch): string {
+  const run = [...batch.candidates]
+    .reverse()
+    .find((candidate) => existsSync(sessionFileFor(root, candidate.id)));
+  if (!run) return '';
+  let transcript;
+  try {
+    transcript = readRound(root, run.id, 800);
+  } catch {
+    return '';
+  }
+  const changed = new Map<string, { added: number; removed: number }>();
+  let lastGate = '';
+  for (const entry of transcript.entries) {
+    if (entry.kind !== 'tool' || !entry.detail) continue;
+    if (entry.tool === 'write_file' || entry.tool === 'edit_file') {
+      const current = changed.get(entry.detail) ?? { added: 0, removed: 0 };
+      current.added += entry.added ?? 0;
+      current.removed += entry.removed ?? 0;
+      changed.set(entry.detail, current);
+    } else if (entry.ok && (entry.tool === 'verify' || entry.tool === 'run_game')) {
+      lastGate = `${entry.tool}: ${String(entry.text ?? '').split('\n')[0].slice(0, 160)}`;
+    }
+  }
+  const reason = transcript.turn?.reason;
+  if (changed.size === 0 && !reason) return '';
+  const lines = [
+    '',
+    '---',
+    '上一轮已经做了什么（同一条需求的上一轮，**先看这一段再动手**）：',
+  ];
+  if (changed.size > 0) {
+    lines.push('这一轮之前已经改过这些文件，它们就在项目里，接着改它们，不要新建同类文件：');
+    for (const [path, stats] of [...changed.entries()].slice(-12)) {
+      lines.push(`- ${path}  (+${stats.added} −${stats.removed})`);
+    }
+  } else {
+    lines.push('上一轮没有产生任何文件改动。');
+  }
+  if (lastGate) lines.push(`上一轮最后一次验收输出：${lastGate}`);
+  if (reason) {
+    lines.push(
+      reason === 'stalled'
+        ? '上一轮因为"连续多步没有改动文件"被提前结束：它卡在反复读取、找不到正确路径上。'
+        : reason === 'max-steps'
+          ? '上一轮把步数用完了还没收工：说明它一直在探索/试探，没有落到具体文件的修改上。'
+          : `上一轮结束原因：${reason}。`,
+    );
+  }
+  lines.push(
+    '这一轮的要求：先 list_files 看清已有文件（尤其是上面这些），再对其中一个文件做一次具体修改；'
+    + '路径不确定时用 list_files 而不是猜。',
+  );
+  return lines.join('\n');
+}
+
 export class AgentManager {
   private readonly root: string;
   private readonly cliEntry?: string;
@@ -770,8 +843,19 @@ export class AgentManager {
     const inheritedSteps = previous.maxSteps && previous.maxSteps > LEGACY_CAPPED_STEPS
       ? previous.maxSteps
       : undefined;
+    // 上一轮的事实先写进 prompt：不这么做，重跑就是"同样的输入再赌一次"
+    const handoff = previousRoundHandoff(this.root, previous);
+    const room = Math.max(0, 6000 - previous.prompt.length);
+    let prompt = previous.prompt;
+    if (handoff) {
+      const budget = Math.max(0, room - 1);
+      const fitted = handoff.length <= budget
+        ? handoff
+        : handoff.slice(0, handoff.lastIndexOf('\n', budget) > 0 ? handoff.lastIndexOf('\n', budget) : budget);
+      if (fitted.trim()) prompt = `${previous.prompt}\n${fitted}`;
+    }
     const batch = await this.start({
-      prompt: previous.prompt,
+      prompt,
       // 重跑属于同一条需求：不带这个，新的一轮不进需求的历史、结果条也读不到它
       ...(previous.requestId ? { requestId: previous.requestId } : {}),
       provider: previous.provider,

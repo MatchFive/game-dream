@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { listRounds, readRound, sessionFileFor, writeRoundMeta } from '../src/sessions.js';
+import { previousRoundHandoff } from '../src/agent.js';
 import { startStudioServer } from '../src/server.js';
 
 /**
@@ -117,4 +118,76 @@ describe('session rounds', () => {
       await studio.close();
     }
   }, 20_000);
+});
+
+/**
+ * 重跑必须带上"上一轮做过什么"。
+ *
+ * 同一条需求跑了 6 轮，每轮 prompt 一模一样、session 不复用，于是
+ * modules/system.survivor/src/ 里并排留下 6 个各做一半的 loader，
+ * 人看到的是"400 步只动了一个文件"。
+ */
+describe('retry handoff', () => {
+  const root = (): string => mkdtempSync(join(tmpdir(), 'gamedream handoff '));
+
+  it('carries the files the previous round changed into the next prompt', () => {
+    const dir = root();
+    const id = 'agent-test-1';
+    const sessions = join(dir, '.gamedream', 'studio', 'sessions');
+    mkdirSync(sessions, { recursive: true });
+    // 存在性靠 .json 判断，内容靠 .jsonl 解析（sessions.ts 的分工）
+    writeFileSync(sessionFileFor(dir, id), '{}', 'utf8');
+    writeFileSync(
+      join(sessions, `${id}.jsonl`),
+      [
+        JSON.stringify({
+          type: 'assistant/tool_calls',
+          content: '',
+          calls: [{
+            id: 'c1',
+            name: 'write_file',
+            arguments: '{"path":"modules/system.survivor/src/arena.gd"}',
+          }],
+        }),
+        JSON.stringify({
+          type: 'tool/result',
+          tool: 'write_file',
+          ok: true,
+          content: 'Wrote 900 bytes to modules/system.survivor/src/arena.gd (+33 −3 lines)',
+        }),
+        JSON.stringify({
+          type: 'assistant/tool_calls',
+          content: '',
+          calls: [{
+            id: 'c2',
+            name: 'edit_file',
+            arguments: '{"path":"modules/system.survivor/src/survivor.gd"}',
+          }],
+        }),
+        JSON.stringify({
+          type: 'tool/result',
+          tool: 'edit_file',
+          ok: true,
+          content: 'edited modules/system.survivor/src/survivor.gd (1 match) (+2 −0 lines)',
+        }),
+        JSON.stringify({ type: 'turn/end', finished: false, steps: 400, reason: 'stalled' }),
+      ].join('\n'),
+      'utf8',
+    );
+
+    const handoff = previousRoundHandoff(dir, {
+      candidates: [{ id }],
+    } as never);
+    expect(handoff).toContain('modules/system.survivor/src/arena.gd');
+    expect(handoff).toContain('modules/system.survivor/src/survivor.gd');
+    expect(handoff).toContain('+33');
+    // 要说清上一轮为什么停：是空转，不是"步数用完了"
+    expect(handoff).toContain('没有改动文件');
+    // 并且明确要求"接着改已有的，不要新建同类文件"
+    expect(handoff).toContain('不要新建同类文件');
+  });
+
+  it('stays empty when there is no previous round to hand off', () => {
+    expect(previousRoundHandoff(root(), { candidates: [{ id: 'missing-1' }] } as never)).toBe('');
+  });
 });

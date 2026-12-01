@@ -155,6 +155,13 @@ export interface DevelopReport {
   steps: number;
   actions: string[];
   finished: boolean;
+  /**
+   * 这一轮为什么结束：finished / stalled / max-steps / budget / stopped。
+   *
+   * 只有 finished 是"做完了"。`stalled` 是"连续多步没有改动文件"被提前结束——
+   * 以前这种情况要磨到步数上限才停，界面上只会看到一句"步数熔断"，看不出是空转。
+   */
+  reason?: string;
   missingMarkers: string[];
   mcpTools: string[];
   sessionPath: string;
@@ -178,6 +185,43 @@ interface Tool {
   name: string;
   description: string;
   run(args: Record<string, unknown>, context: DevelopContext): Promise<HarnessToolResult>;
+}
+
+interface MirrorState {
+  ok: boolean;
+  restored: string[];
+  error?: string;
+}
+
+/**
+ * `.gamedream/modules` 与 `.gamedream/templates` 是 skill kit 的镜像，compose 只认这里。
+ *
+ * 镜像缺了（老项目、或者被 rm 过）时 compose 会永远 ENOENT——现场这一轮因此连
+ * 12 次失败，而模型把"compose 失败"读成了"我应该直接改镜像里的源码"，
+ * 于是 8 次写全落在镜像上，游戏一点没变。scaffold 的 noop 分支顺手补回：
+ * 这是唯一一次"本来什么都不做、却能顺手把项目救活"的机会。
+ */
+function ensureKitMirror(context: DevelopContext): MirrorState {
+  const modulesDir = join(context.outDir, '.gamedream', 'modules');
+  const templatesDir = join(context.outDir, '.gamedream', 'templates');
+  if (existsSync(modulesDir) && existsSync(templatesDir)) return { ok: true, restored: [] };
+  try {
+    const kit = join(resolveSkillDirectory(skillRoots(context), String(context.skill)), 'kit');
+    const restored: string[] = [];
+    const pairs: Array<[string, string, string]> = [
+      [join(kit, 'modules'), modulesDir, '.gamedream/modules'],
+      [join(kit, 'templates'), templatesDir, '.gamedream/templates'],
+    ];
+    for (const [source, target, label] of pairs) {
+      if (existsSync(target) || !existsSync(source)) continue;
+      mkdirSync(dirname(target), { recursive: true });
+      copyPath(source, target);
+      restored.push(label);
+    }
+    return { ok: true, restored };
+  } catch (error) {
+    return { ok: false, restored: [], error: (error as Error).message };
+  }
 }
 
 /**
@@ -471,6 +515,114 @@ function listFiles(root: string, prefix = ''): string[] {
   return files.sort();
 }
 
+/** 建议路径时不必走进去的目录：素材/构建产物几千个文件，扫一遍只为了找 .gd 没意义。 */
+const SUGGEST_SKIP = [
+  'node_modules', '.git', '.godot', '.import', 'build', 'dist', 'export',
+  '.gamedream/studio', '.gamedream/generated', 'assets/art', 'tmp',
+];
+
+function walkForSuggestions(root: string, prefix = '', depth = 0, out: string[] = []): string[] {
+  if (depth > 8 || out.length > 4000 || !existsSync(root)) return out;
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (SUGGEST_SKIP.some((skip) => relative === skip || relative.startsWith(`${skip}/`))) continue;
+    if (entry.isDirectory()) walkForSuggestions(join(root, entry.name), relative, depth + 1, out);
+    else out.push(relative);
+  }
+  return out;
+}
+
+/**
+ * "not a file" 之后给候选路径。
+ *
+ * 现场：`.gamedream/modules/system.survivor/src/survivor.gd` 被读了 11 次、`module.yaml` 4 次，
+ * 每次只回一句 "not a file"，模型只能换着拼路径继续猜。真实文件一直在
+ * `modules/system.survivor/src/`，一句话就能说清的事，白烧了 18 次调用。
+ */
+export function suggestPaths(root: string, badPath: string, limit = 4): string[] {
+  const wanted = badPath.replaceAll('\\', '/').replace(/^\.\//, '');
+  if (!wanted) return [];
+  const found: string[] = [];
+  const push = (candidate: string) => {
+    if (candidate && !found.includes(candidate) && found.length < limit) found.push(candidate);
+  };
+  // 镜像前缀直接换成真身：`.gamedream/modules/x` → `modules/x`
+  const stripped = wanted.replace(/^\.gamedream\/(modules|templates)\//, '$1/');
+  if (stripped !== wanted && existsSync(join(root, stripped))) push(stripped);
+
+  const lowerWanted = wanted.toLowerCase();
+  const wantedBase = lowerWanted.split('/').pop() ?? '';
+  const wantedStem = wantedBase.replace(/\.[^.]+$/, '');
+  const dirHints = lowerWanted.split('/').slice(0, -1).filter((part) => part.length > 3);
+  const scored = walkForSuggestions(root)
+    .map((file) => {
+      const lower = file.toLowerCase();
+      const base = lower.split('/').pop() ?? '';
+      let score = 0;
+      if (lower === lowerWanted) score = 120;
+      else if (lower.endsWith(`/${lowerWanted}`)) score = 100;
+      else if (base === wantedBase) score = 60;
+      else if (wantedStem.length > 3 && base.replace(/\.[^.]+$/, '') === wantedStem) score = 50;
+      else if (wantedStem.length > 4 && base.startsWith(wantedStem)) score = 30;
+      if (score === 0) return { file, score };
+      for (const hint of dirHints) if (lower.includes(hint)) score += 4;
+      return { file, score };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((left, right) => right.score - left.score || left.file.length - right.file.length);
+  for (const entry of scored) push(entry.file);
+  return found;
+}
+
+/** `.gamedream/modules|templates` 是工具链镜像，写它等于没写。 */
+const MIRROR_PATH = /^\.gamedream\/(modules|templates)(\/|$)/;
+
+/**
+ * 写工具的统一拒绝：镜像目录不是游戏源码。
+ *
+ * 现场最贵的一次事故：8 次成功的 write_file/edit_file 全落在
+ * `.gamedream/modules/system.survivor/src/`，compose 又是坏的，于是整轮 400 步
+ * 对游戏零影响——人看到的就是"400 步只动了一个文件"。
+ */
+function mirrorWriteDenied(relative: string): HarnessToolResult | null {
+  const normalized = relative.replaceAll('\\', '/').replace(/^\.\//, '');
+  if (!MIRROR_PATH.test(normalized)) return null;
+  const target = normalized.replace(/^\.gamedream\//, '');
+  return {
+    ok: false,
+    output: [
+      `Refusing to write ${normalized}.`,
+      '.gamedream/modules and .gamedream/templates are the toolchain kit mirror: files there never reach the game',
+      'unless compose regenerates them, and compose overwrites them anyway.',
+      `Write the project copy instead: ${target}`,
+      'Game source lives in modules/<module-id>/ and game/.',
+    ].join(' '),
+  };
+}
+
+/** 读不到路径时的统一回复：说清哪条错，并给最近的真实路径。 */
+function missingPathResult(root: string, relative: string): HarnessToolResult {
+  const normalized = relative.replaceAll('\\', '/');
+  const hints = suggestPaths(root, normalized);
+  const lines = [`not a file: ${relative}`];
+  if (hints.length > 0) {
+    lines.push('Closest existing paths:');
+    for (const hint of hints) lines.push(`  ${hint}`);
+  } else {
+    lines.push('No similar path exists in the project. Use list_files to see what is really there.');
+  }
+  if (MIRROR_PATH.test(normalized.replace(/^\.\//, ''))) {
+    lines.push('(.gamedream/ is the toolchain mirror — the game source is modules/<module-id>/ and game/.)');
+  }
+  return { ok: false, output: lines.join('\n') };
+}
+
 interface ArtIndexSheet {
   file?: string;
   width?: number;
@@ -524,13 +676,19 @@ export const TOOLS: Tool[] = [
         // 这不是失败，是"已经做过了"。以前返回 ok:false，模型会把它当成
         // "我操作错了"，于是反复重试 scaffold 或退回读文件——0/7 步、16 步全在读，
         // 有一半是这么来的。noop 必须用 ok:true 表达，措辞里写明"继续下一步"。
+        // 顺带修一件只有这里能修的事：kit 镜像缺了（compose 会永远 ENOENT）。
+        const mirror = ensureKitMirror(context);
+        const mirrorNote = mirror.restored.length > 0
+          ? ` Kit mirror was missing and has been restored (${mirror.restored.join(', ')}); compose works again.`
+          : (mirror.ok ? '' : ` Kit mirror is missing and could not be restored (${mirror.error}); do not call compose.`);
         return {
           ok: true,
           output:
-            'Already scaffolded (noop, not an error). gamedream.yaml and .gamedream/ exist. '
-            + 'Continue with the next step — edit files directly, or call compose to regenerate from modules. '
-            + 'Pass force:true only to wipe and rebuild the project.',
-          data: { status: 'noop' },
+            'Already scaffolded (noop, not an error). gamedream.yaml and .gamedream/ exist.'
+            + mirrorNote
+            + ' Continue with the next step — edit the project copies under modules/ and game/ directly.'
+            + ' Pass force:true only to wipe and rebuild the project.',
+          data: { status: 'noop', ...(mirror.restored.length ? { restored: mirror.restored } : {}) },
         };
       }
       const skillName = String(args.skill ?? context.skill);
@@ -595,6 +753,17 @@ export const TOOLS: Tool[] = [
       const templatesDir = join(context.outDir, '.gamedream', 'templates');
       if (!existsSync(specPath)) {
         return { ok: false, output: 'gamedream.yaml not found; run scaffold first' };
+      }
+      const mirror = ensureKitMirror(context);
+      if (!mirror.ok || !existsSync(modulesDir) || !existsSync(templatesDir)) {
+        return {
+          ok: false,
+          output:
+            'compose needs the kit mirror at .gamedream/modules and .gamedream/templates, and it is missing'
+            + (mirror.error ? ` (${mirror.error})` : '')
+            + '. Either call scaffold with force:true, or edit modules/<id>/ and game/ directly — '
+            + 'changing game code does not require compose.',
+        };
       }
       try {
         const composed = await composeProject({
@@ -835,7 +1004,7 @@ export const TOOLS: Tool[] = [
       try {
         const path = inside(context.outDir, String(args.path ?? ''));
         if (!existsSync(path) || statSync(path).isDirectory()) {
-          return { ok: false, output: `not a file: ${args.path}` };
+          return missingPathResult(context.outDir, String(args.path ?? ''));
         }
         const text = readFileSync(path, 'utf8');
         const lines = text.split('\n');
@@ -870,10 +1039,12 @@ export const TOOLS: Tool[] = [
     async run(args, context) {
       const denied = readOnlyDenied(context, 'write_file');
       if (denied) return denied;
+      const mirror = mirrorWriteDenied(String(args.path ?? ''));
+      if (mirror) return mirror;
       try {
         const path = inside(context.outDir, String(args.path ?? ''));
         if (!existsSync(path) || statSync(path).isDirectory()) {
-          return { ok: false, output: `not a file: ${args.path}` };
+          return missingPathResult(context.outDir, String(args.path ?? ''));
         }
         const text = readFileSync(path, 'utf8');
         const oldString = String(args.old_string ?? '');
@@ -913,6 +1084,8 @@ export const TOOLS: Tool[] = [
     async run(args, context) {
       const denied = readOnlyDenied(context, 'write_file');
       if (denied) return denied;
+      const mirror = mirrorWriteDenied(String(args.path ?? ''));
+      if (mirror) return mirror;
       try {
         const path = inside(context.outDir, String(args.path ?? ''));
         const content = String(args.content ?? '');
@@ -1209,6 +1382,10 @@ function systemPrompt(
     'Then execute the plan step by step: read only that step\'s files, edit them, mark the step done in todo_write, move to the next. Never try to write the whole feature in one reply.',
     'Start with scaffold only if the project is empty. Verify, inspect failures, then change code with edit_file (small, exact snippets) or write_file (whole file), and verify again.',
     'modules/ and game/ inside the project are THIS GAME copies of the preset systems — edit them freely.',
+    '`.gamedream/` is the toolchain kit mirror (.gamedream/modules, .gamedream/templates). Never write game code there:',
+    'writes there never reach the game and the harness refuses them. compose only regenerates from that mirror.',
+    'Prefer editing an existing file over creating a new one. Before you create a file, list_files its directory:',
+    'if a similar loader/runtime already exists (from an earlier round), extend it instead of adding a sibling.',
     'Never edit the shared kit (skills/, templates/, modules shipped with the CLI) unless the request explicitly asks to improve the shared system itself.',
     'Read what you need (2-5 files), then write. The work counts only when files change.',
     'Call finish only when verification passes AND every acceptance item in the request is met.',
@@ -1510,6 +1687,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     },
   });
   let finished = false;
+  let stopReason: string | undefined;
   let steps = 0;
   let actions: string[] = [];
   let usage: UsageTotals = {
@@ -1859,6 +2037,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
       actions = result.actions;
       steps = result.steps;
       finished = result.finished;
+      stopReason = result.stopReason;
       usage = result.usage;
       budgetExceeded = result.budgetExceeded;
       if (budgetExceeded) {
@@ -1881,6 +2060,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
       steps,
       actions,
       finished,
+      ...(stopReason ? { reason: stopReason } : {}),
       missingMarkers: missingExpectedMarkers(options.outDir, options.expectedMarkers),
       mcpTools,
       sessionPath,

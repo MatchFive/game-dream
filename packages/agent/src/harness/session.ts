@@ -40,6 +40,12 @@ export interface SessionGeneration {
 
 export type SessionEventListener = (event: SessionEvent) => void;
 
+/** 压缩工作日志里算"改动"的工具（todo_write 不是改动，只算计划） */
+const WRITE_TOOL_NAMES = new Set([
+  'write_file', 'edit_file', 'patch', 'apply_patch', 'delete_file',
+  'scaffold', 'compose', 'import_art', 'generate_art',
+]);
+
 function projectMessages(events: SessionEvent[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   for (const event of events) {
@@ -178,6 +184,49 @@ export class AgentSession {
   }
 
   /**
+   * 这一轮**真的改过什么**——压缩时唯一必须留住的事实。
+   *
+   * 原来压缩只留 initialUser + 最近 16 条，工具历史和计划全没了。现场 400 步里
+   * 压缩了 31 次：每次压完模型都不记得自己写过哪个文件，于是重新探索一遍，
+   * 再压一次——一个自己喂自己的循环。工作日志从 events 里重新合成，
+   * 压多少次都不会丢。
+   */
+  private workLog(): string {
+    const changes = new Map<string, { added: number; removed: number }>();
+    let lastGate = '';
+    let todos = '';
+    for (const event of this.events) {
+      if (event.type !== 'tool/result' || !event.ok) continue;
+      if (WRITE_TOOL_NAMES.has(event.tool)) {
+        const path = /(?:to|edited)\s+([^\s(]+)/.exec(event.content)?.[1];
+        if (!path) continue;
+        const stats = /\+(\d+)\s+[−-](\d+)/.exec(event.content);
+        const current = changes.get(path) ?? { added: 0, removed: 0 };
+        current.added += Number(stats?.[1] ?? 0);
+        current.removed += Number(stats?.[2] ?? 0);
+        changes.set(path, current);
+      } else if (event.tool === 'verify' || event.tool === 'run_game') {
+        lastGate = `${event.tool}: ${event.content.split('\n')[0].slice(0, 160)}`;
+      } else if (event.tool === 'todo_write') {
+        todos = event.content.slice(0, 500);
+      }
+    }
+    if (changes.size === 0 && !lastGate && !todos) return '';
+    const lines = ['[Work already done in this turn — do not redo it]'];
+    if (changes.size > 0) {
+      lines.push('Files changed:');
+      const entries = [...changes.entries()].slice(-12);
+      for (const [path, stats] of entries) {
+        lines.push(`  ${path} (+${stats.added} −${stats.removed})`);
+      }
+      if (changes.size > entries.length) lines.push(`  … ${changes.size - entries.length} more`);
+    }
+    if (lastGate) lines.push(`Last gate run — ${lastGate}`);
+    if (todos) lines.push(`Current plan:\n${todos}`);
+    return lines.join('\n');
+  }
+
+  /**
    * Keep the stable initial user request and the newest exchange, replacing
    * older tool output with a small summary. This intentionally breaks the
    * cache only when the context budget is actually exceeded.
@@ -185,6 +234,7 @@ export class AgentSession {
   compact(maxChars = 80_000): boolean {
     if (this.charCount() <= maxChars || this.messages.length <= 8) return false;
     const recent = this.messages.slice(-16);
+    const log = this.workLog();
     this.push({
       type: 'session/compact',
       messages: [
@@ -192,7 +242,9 @@ export class AgentSession {
         {
           role: 'user',
           content:
-            '[Earlier tool history compacted to fit the context budget. Re-read files if exact content is needed.]',
+            '[Earlier tool history compacted to fit the context budget. '
+            + 'Re-read a file only when you need its exact text.]'
+            + (log ? `\n\n${log}` : ''),
         },
         ...recent,
       ],

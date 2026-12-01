@@ -878,3 +878,66 @@ describe('tool result semantics', () => {
     expect(result.output).toContain('files available');
   });
 });
+
+/**
+ * 路径错了要说清"对的在哪"。
+ *
+ * 现场 400 步里，18 次读 `.gamedream/modules/.../survivor.gd`（不存在）、
+ * 12 次 compose（镜像缺了跑不了）、8 次成功写入全落在镜像目录里——
+ * 游戏一点没变，人看到的是"400 步只动了一个文件"。
+ */
+describe('path errors are actionable', () => {
+  const context = (outDir: string, extra: Record<string, unknown> = {}) =>
+    ({ outDir, projectDir: outDir, skill: 'survivor-demo', ...extra }) as never;
+
+  const project = () => {
+    const outDir = join(makeTempDir('gamedream path '), 'proj');
+    mkdirSync(join(outDir, 'modules', 'system.survivor', 'src'), { recursive: true });
+    writeFileSync(
+      join(outDir, 'modules', 'system.survivor', 'src', 'survivor.gd'),
+      'extends Node\n',
+      'utf8',
+    );
+    return outDir;
+  };
+
+  it('points at the project copy when the mirror path is read', async () => {
+    const outDir = project();
+    const read = TOOLS.find((tool) => tool.name === 'read_file')!;
+    const result = await read.run(
+      { path: '.gamedream/modules/system.survivor/src/survivor.gd' },
+      context(outDir),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('not a file');
+    expect(result.output).toContain('modules/system.survivor/src/survivor.gd');
+    expect(result.output).toContain('mirror');
+  });
+
+  it('refuses to write into the kit mirror and names the real target', async () => {
+    const outDir = project();
+    const write = TOOLS.find((tool) => tool.name === 'write_file')!;
+    const result = await write.run(
+      { path: '.gamedream/modules/system.survivor/src/arena.gd', content: 'extends Node\n' },
+      context(outDir),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('modules/system.survivor/src/arena.gd');
+    // 真的没写进去：拒绝必须是拒绝，不能"骂完照写"
+    expect(existsSync(join(outDir, '.gamedream', 'modules', 'system.survivor', 'src', 'arena.gd')))
+      .toBe(false);
+  });
+
+  it('restores a missing kit mirror on scaffold noop so compose works again', async () => {
+    const outDir = join(makeTempDir('gamedream mirror '), 'proj');
+    mkdirSync(join(outDir, '.gamedream'), { recursive: true });
+    writeFileSync(join(outDir, 'gamedream.yaml'), 'name: demo\n');
+    const scaffold = TOOLS.find((tool) => tool.name === 'scaffold')!;
+    const result = await scaffold.run({}, context(outDir, { skillsDir: join(root, 'skills') }));
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain('noop');
+    expect(result.output).toContain('restored');
+    expect(existsSync(join(outDir, '.gamedream', 'modules'))).toBe(true);
+    expect(existsSync(join(outDir, '.gamedream', 'templates'))).toBe(true);
+  });
+});
