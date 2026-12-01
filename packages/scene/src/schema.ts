@@ -52,6 +52,14 @@ export const sceneSpecSchema = z.object({
   /** 水域：river/pond 在地图中间，coast 沿一条边铺开海面 */
   water: z.enum(['none', 'pond', 'river', 'coast']).default('none'),
   /**
+   * 地形贴图换皮：`{ "ground": "sand" }` 表示这张图的夯土地面改用 sand.png。
+   *
+   * 为什么需要它：同一套 kit 的所有场景共用一套贴图，五张"不同"的图只有布局不同，
+   * 进去看就是同一块地换了个地名——这正是"只看到颜色变化"的来源。换皮让每个场景
+   * 有自己的地表材质（草地 / 沙地 / 岩石 / 石板），而不用为每张图画一套新 kit。
+   */
+  terrain: z.record(z.string(), z.string()).default({}),
+  /**
    * 路网尺度。
    *
    * 这是"这是条什么街"最直接的表达：主干道 4 格能过马车，2 格只能过人；
@@ -298,6 +306,8 @@ export const sceneLayoutSchema = z.object({
   tileSize: z.number().int(),
   bounds: z.object({ width: z.number().int(), height: z.number().int() }),
   palette: kitSchema.shape.palette,
+  /** 地形换皮：terrain → 素材目录里另一张瓦片的名字（见 SceneSpec.terrain） */
+  terrain: z.record(z.string(), z.string()).default({}),
   roads: z.array(roadSchema),
   lots: z.array(lotSchema),
   buildings: z.array(buildingSchema),

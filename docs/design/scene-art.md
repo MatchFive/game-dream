@@ -117,3 +117,53 @@ planKitArtwork(root, kit) ──► items[]: 每种 prefab / 道具 / 地形 的
 场景页在导出按钮上方直接说：「素材补过了，但导出的 tiles/props 还是旧的——重新导出一次」。
 
 所以答案是：**不用新建任务**。预览会自己跟上；要游戏里也换图，点一次「导出当前场景」。
+
+## 5. 游戏里真的换图了（2026-12-01 晚）
+
+用户跑起 `xianxia-survivors` 截图：`地图 · 荒漠古战场` 和 `地图 · 九天雷池` 长得一模一样，
+只有色罩不同。两个层面的原因：
+
+**① 游戏根本没加载这些关卡**
+
+`survivor.gd` 里只有 `SCENE_THEMES`（五个颜色 + 一套程序搭的草地/布景），
+`game/scenes/arena-*` 是 Studio 产出的真关卡，但那轮"接进游戏"的 agent 任务被取消了。
+所以游戏里"换图"= 换色罩 + 换布景组。
+
+改成：`_set_arena_scene()` 直接实例化 `game/scenes/<id>/scene.tscn`（TileMapLayer +
+Props + Buildings），按**视口铺满**缩放并居中，撤掉地表色罩（0）、色调降到 4%、
+雾压到 0.16。同时把程序搭的 `ArenaGround` / `ArenaDecor` 隐藏——它们压在关卡上面，
+屏幕边缘会露出一圈旧地图，像两张图叠着。
+
+- 场景根节点挂着"无头自检"脚本（headless 下会 `quit` 整棵树），加载后先 `set_script(null)`。
+- 出生点取 `layout.anchors` 的 spawn，夹进 `ARENA` 再给玩家。
+- 标记：`GAMEDREAM_ARENA_SCENE / _BOUNDS / _SPAWN`；`-- --map=<n>` 可直接进第 n 张图。
+
+**② 五张图共用一套瓦片，换关卡等于换布局**
+
+所有 arena 都用 `sect-arena` kit，地表材质全局只有一套 `tiles/*.png`。即便换成真关卡，
+五张图的地面还是同一块夯土——"不是同一张图"这件事只体现在布局上。
+
+补 `spec.terrain`（地形换皮）：`{ "ground": "sand", "road": "rock" }` 表示这张图的
+地面改用 `sand.png`、路改用 `rock.png`。落在链路上：
+
+| 层 | 改动 |
+| --- | --- |
+| schema | `SceneSpec.terrain` → `SceneLayout.terrain` |
+| 导出 | `loadTileSource(artDir, kitId, layout.terrain)` 用替换后的瓦片生成 `tiles.png` |
+| 预览 | `renderSceneSvg` 按 `layout.terrain` 取贴图 URL，页面和引擎一致 |
+
+五张图现在的地表：
+
+| 场景 | ground | road |
+| --- | --- | --- |
+| 青竹野原 | green | road |
+| 赤砂集市 | sand | plaza |
+| 幽篁鬼林 | green | rock |
+| 荒漠古战场 | sand | rock |
+| 九天雷池 | rock | plaza |
+
+**验收**：`-- --map=0..4` 五张截图，地面分别是草地/黄沙/草地+暗石路/黄沙+暗石路/岩石，
+宫观、灯笼、盆栽、栅栏来自各自关卡；无头 900 帧无脚本错误，`GAMEDREAM_ARENA_SCENE` 五个 id 各命中一次。
+
+**注意**：改了 `tiles.png` 之后要先让 Godot 重新导入（`--import`），否则运行的是旧贴图缓存——
+第一次截图没变化，就是卡在这一步。

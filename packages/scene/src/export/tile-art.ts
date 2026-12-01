@@ -32,7 +32,12 @@ function decode(file: string): TileImage | undefined {
  * 没有素材的地形/道具会留在 `source` 之外，`renderTileAtlas` 对它继续程序生成——
  * 所以素材可以一批一批接进来，不用等齐。
  */
-export function loadTileSource(artDir: string | undefined, kitId: string): TileSource {
+export function loadTileSource(
+  artDir: string | undefined,
+  kitId: string,
+  /** 地形换皮：terrain → 另一张瓦片的名字（如 ground → sand） */
+  overrides: Record<string, string> = {},
+): TileSource {
   const source: TileSource = {};
   if (!artDir) return source;
   const root = join(artDir, kitId);
@@ -66,6 +71,22 @@ export function loadTileSource(artDir: string | undefined, kitId: string): TileS
       source.props ??= {};
       source.props[kind] = image;
     }
+  }
+
+  // 换皮：先按 kit 的默认名加载，再把这张图要替换的地形指向另一张瓦片。
+  // 只在换的那几项上生效，其余地形仍然用 kit 自己的贴图。
+  for (const [terrain, source_name] of Object.entries(overrides)) {
+    if (!TERRAINS.includes(terrain as (typeof TERRAINS)[number])) continue;
+    if (!tilesDir || terrain === source_name) continue;
+    const files = existsSync(tilesDir) ? readdirSync(tilesDir) : [];
+    const matched = files
+      .filter((file) => file === `${source_name}.png` || file.startsWith(`${source_name}-`))
+      .sort()
+      .map((file) => decode(join(tilesDir, file)))
+      .filter((image): image is TileImage => Boolean(image));
+    if (matched.length === 0) continue;
+    source.terrain ??= {};
+    source.terrain[terrain as (typeof TERRAINS)[number]] = matched;
   }
 
   return source;

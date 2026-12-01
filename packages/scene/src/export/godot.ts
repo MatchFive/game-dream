@@ -530,7 +530,7 @@ export function exportGodotScene(
 
   // 1. 瓦片：atlas + TileSet 资源
   // 素材瓦片：有就整张替换（地表立刻从色块变成真美术），没有的继续程序生成
-  const tileSource = loadTileSource(options.artDir, layout.kitId);
+  const tileSource = loadTileSource(options.artDir, layout.kitId, layout.terrain);
   const atlas = renderTileAtlas(layout, tileSource);
   writeFileSync(join(sceneDir, 'tiles.png'), atlas.png);
   const tileSetText = tileSetResource(layout, atlas, res('tiles.png'));

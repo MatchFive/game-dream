@@ -381,6 +381,7 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
     tileSize: spec.tileSize,
     bounds: { width: W, height: H },
     palette: kit.palette,
+    terrain: spec.terrain,
     roads,
     lots,
     buildings,

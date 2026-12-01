@@ -44,8 +44,10 @@ export function renderSceneSvg(
   const TILE_KINDS = ['ground', 'green', 'road', 'plaza', 'water', 'sand', 'rock', 'wall'];
   const tileFill = (kind: string, fallback: string): string => {
     if (!TILE_KINDS.includes(kind)) return fallback;
-    const link = options.tileUrl?.(kind);
-    const raw = options.tileArt?.get(kind);
+    // 这张图换过皮就用换成的那张（terrainground→sand），预览和导出一致
+    const source = layout.terrain?.[kind] ?? kind;
+    const link = options.tileUrl?.(source);
+    const raw = options.tileArt?.get(source);
     const href = link ?? (raw ? `data:image/png;base64,${raw.toString('base64')}` : undefined);
     if (!href) return fallback;
     defs.push(
