@@ -17,6 +17,7 @@ import { AssetAgentManager } from './asset-agent.js';
 import { isLoopbackAddress, pickPath, type DialogRequest } from './dialog.js';
 import { createAnimationAtlas } from './animation-atlas.js';
 import { readActivity, readSessionTranscript } from './activity.js';
+import { collectAgentMetrics, diagnoseAgentMetrics } from './agent-metrics.js';
 import { listRounds, readRound } from './sessions.js';
 import { assertLibraryUsable, ingestAssets } from './ingest.js';
 import { createOpenAIDescriber } from '@gamedream/scene';
@@ -1652,6 +1653,24 @@ async function handleApi(
 
   if (method === 'GET' && pathname === '/api/agent') {
     json(response, 200, agent.list());
+    return;
+  }
+
+  if (method === 'GET' && pathname === '/api/agent/metrics') {
+    // 执行分析：和 `gamedream report` 同一套口径，界面和命令行不能各算各的
+    const params = new URL(request.url ?? '/', 'http://localhost').searchParams;
+    const requestId = params.get('request') ?? undefined;
+    const limitRaw = params.get('limit');
+    const limit = limitRaw ? Number(limitRaw) : undefined;
+    try {
+      const metrics = collectAgentMetrics(root, {
+        ...(requestId ? { requestId } : {}),
+        ...(limit && Number.isFinite(limit) && limit > 0 ? { limit } : {}),
+      });
+      json(response, 200, { metrics, findings: diagnoseAgentMetrics(metrics) });
+    } catch (error) {
+      json(response, 500, { error: (error as Error).message });
+    }
     return;
   }
 

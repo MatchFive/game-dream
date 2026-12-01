@@ -464,3 +464,48 @@ export interface GameShotMeta {
   at?: string;
   bytes?: number;
 }
+
+/**
+ * `GET /api/agent/metrics` 的返回。
+ *
+ * 只声明界面用得到的字段：报告背后还有逐轮明细、按请求聚合，
+ * 那些走 `gamedream report --json`，不必都塞进前端类型里。
+ */
+export interface AgentMetricsFinding {
+  severity: 'high' | 'medium' | 'low';
+  title: string;
+  evidence: string;
+  action: string;
+}
+
+export interface AgentMetricsPayload {
+  metrics: {
+    root: string;
+    totals: {
+      rounds: number;
+      steps: number;
+      calls: number;
+      ok: number;
+      failed: number;
+      okRate: number;
+      finished: number;
+      effectiveWrites: number;
+      mirrorWrites: number;
+      files: number;
+      added: number;
+      removed: number;
+    };
+    rounds: Array<{
+      roundId: string;
+      steps: number;
+      calls: number;
+      okRate: number;
+      finished: boolean;
+      reason?: string;
+      firstChangeStep: number | null;
+      files: Array<{ path: string; added: number; removed: number }>;
+    }>;
+    waste: Record<string, number>;
+  };
+  findings: AgentMetricsFinding[];
+}

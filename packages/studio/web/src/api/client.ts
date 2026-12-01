@@ -6,6 +6,7 @@ import type {
   SceneArtTask,
   SceneArtworkPlan,
   SceneInsights,
+  AgentMetricsPayload,
   HandoffCheck,
   SceneKit,
   SceneSummary,
@@ -172,6 +173,8 @@ export const api = {
       engine?: string;
     }>('/api/scenes'),
   sceneInsights: () => request<{ insights: SceneInsights }>('/api/scenes/insights'),
+  /** 执行分析：query 里带 ?request=... 就只看这条需求 */
+  agentMetrics: (query = '') => request<AgentMetricsPayload>(`/api/agent/metrics${query}`),
   /** 可选的场景套件（下拉用）：套件决定地形配色和能用哪些 prefab */
   sceneKits: () => request<{ kits: SceneKit[] }>('/api/scenes/kits'),
   /** 引擎场景的格子（导出时写的 tilemap.json），页面据此画出引擎里那块地面 */

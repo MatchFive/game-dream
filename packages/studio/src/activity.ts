@@ -226,8 +226,25 @@ export interface SessionFinish {
   acceptance?: SessionAcceptance[];
 }
 
+export interface SessionChange {
+  path: string;
+  added: number;
+  removed: number;
+}
+
 export interface SessionTranscript {
   entries: SessionEntry[];
+  /**
+   * 这一轮**全部**写操作按文件汇总。
+   *
+   * entries 只回最近 N 条（一轮可能上千条，全塞给页面就是 20MB），
+   * 于是"本轮总结"曾经只统计到尾巴：一条实改了 8 个文件的轮次，
+   * 界面上写着"改动 1 个文件"。这里在解析时顺手把整份文件扫完，
+   * 截断只影响流水，不影响统计。
+   */
+  changes?: SessionChange[];
+  /** entries 被截断过：界面要说明"下面只是最近的一段" */
+  truncated?: boolean;
   turn?: SessionTurn;
   /**
    * 这一轮的收工总结（来自 `finish` 工具的参数）。
@@ -438,8 +455,24 @@ function readSessionFileUncached(file: string, limit = 200): SessionTranscript {
     }
   }
 
+  // 统计只认写操作：路径来自调用参数，行数来自结果里的 (+a −b)
+  const changed = new Map<string, SessionChange>();
+  for (const entry of entries) {
+    if (entry.kind !== 'tool' || !entry.detail || !entry.ok) continue;
+    if (entry.tool !== 'write_file' && entry.tool !== 'edit_file') continue;
+    if (entry.added === undefined && entry.removed === undefined) continue;
+    const current = changed.get(entry.detail) ?? { path: entry.detail, added: 0, removed: 0 };
+    current.added += entry.added ?? 0;
+    current.removed += entry.removed ?? 0;
+    changed.set(entry.detail, current);
+  }
+
   return {
     entries: entries.slice(-limit),
+    ...(changed.size > 0
+      ? { changes: [...changed.values()].sort((left, right) => right.added + right.removed - (left.added + left.removed)) }
+      : {}),
+    ...(entries.length > limit ? { truncated: true } : {}),
     ...(turn ? { turn } : {}),
     ...(finish ? { finish } : {}),
   };

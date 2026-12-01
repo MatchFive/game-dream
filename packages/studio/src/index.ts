@@ -144,3 +144,15 @@ export {
   writeRoundMeta,
   type SessionRound,
 } from './sessions.js';
+
+export {
+  collectAgentMetrics,
+  diagnoseAgentMetrics,
+  formatAgentMetrics,
+  type AgentMetrics,
+  type AgentMetricsOptions,
+  type Finding,
+  type RoundMetrics,
+  type ToolStat,
+  type WasteKind,
+} from './agent-metrics.js';

@@ -9,8 +9,9 @@ import type {
 import { gateStatusClass, gateStatusKey } from '../lib/gates';
 import { formatDate, useI18n } from '../i18n';
 import { Icon } from './Sprite';
+import { AgentAnalysis } from './AgentAnalysis';
 
-export type StageTab = 'preview' | 'scene' | 'verify';
+export type StageTab = 'preview' | 'scene' | 'verify' | 'analysis';
 
 const FACING = ['north', 'east', 'south', 'west'] as const;
 
@@ -273,6 +274,15 @@ export function MissionStage({
               </span>
             )}
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'analysis'}
+            className={`stage-tab ${tab === 'analysis' ? 'is-active' : ''}`}
+            onClick={() => onTab('analysis')}
+          >
+            {t('studio.tabAnalysis')}
+          </button>
         </div>
         <div className="stage-actions">
           <button className="icon-btn" type="button" title={t('studio.play')} onClick={onPlay}>
@@ -494,6 +504,8 @@ export function MissionStage({
           )}
         </>
       )}
+
+      {tab === 'analysis' && <AgentAnalysis requestId={request?.id} />}
 
       {tab === 'verify' && (
         <div className="verify-grid">

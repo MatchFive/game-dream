@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readActivity, scanMarkers } from '../src/activity.js';
+import { readActivity, readSessionFile, scanMarkers } from '../src/activity.js';
 import { listRequests, requestsDirs } from '../src/requests.js';
 
 function project(): string {
@@ -136,5 +136,49 @@ describe('request locations', () => {
     expect(requestsDirs(root)).toHaveLength(2);
     const ids = listRequests(root).map((item) => item.id);
     expect(ids).toEqual(['cli-one', 'studio-one']);
+  });
+});
+
+/**
+ * 截断只该影响"流水"，不该影响"统计"。
+ *
+ * 现场：一轮 2381 条事件，页面只回最后 200 条，于是"本轮总结"把 8 个文件的改动
+ * 报成 1 个——人看到的就是"400 步只动了一个文件"，而真实原因是它还写了 6 个文件到
+ * 不生效的镜像目录。两件事得能分开看。
+ */
+describe('session transcript truncation', () => {
+  it('keeps the full change list when entries are cut to the tail', () => {
+    const root = project();
+    mkdirSync(join(root, '.gamedream'), { recursive: true });
+    const event = (value: Record<string, unknown>) => JSON.stringify(value);
+    const lines = [
+      event({
+        type: 'assistant/tool_calls',
+        content: '',
+        calls: [{ id: 'c1', name: 'write_file', arguments: '{"path":"game/player.gd"}' }],
+      }),
+      event({
+        type: 'tool/result',
+        tool: 'write_file',
+        ok: true,
+        content: 'Wrote 100 bytes to game/player.gd (+8 −2 lines)',
+      }),
+    ];
+    // 后面塞一堆无关事件，把写入挤出 limit 窗口
+    for (let index = 0; index < 40; index += 1) {
+      lines.push(event({ type: 'step/start', step: index + 2 }));
+      lines.push(event({
+        type: 'assistant/tool_calls',
+        content: '',
+        calls: [{ id: `r${index}`, name: 'read_file', arguments: `{"path":"src/f${index}.gd"}` }],
+      }));
+      lines.push(event({ type: 'tool/result', tool: 'read_file', ok: true, content: 'lines 1-1 of 1' }));
+    }
+    writeFileSync(join(root, '.gamedream', 'session.jsonl'), lines.join('\n'), 'utf8');
+
+    const transcript = readSessionFile(join(root, '.gamedream', 'session.jsonl'), 10);
+    expect(transcript.entries.length).toBe(10);
+    expect(transcript.truncated).toBe(true);
+    expect(transcript.changes).toEqual([{ path: 'game/player.gd', added: 8, removed: 2 }]);
   });
 });

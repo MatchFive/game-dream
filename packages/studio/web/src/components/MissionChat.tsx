@@ -324,6 +324,7 @@ export function MissionChat({
             <RoundSummary
               finish={session?.finish}
               entries={session?.entries ?? []}
+              changes={session?.changes}
               turn={session?.turn}
               // 轮次列表里挑当前这一轮，用来显示"这一轮什么时候跑的"
               startedAt={

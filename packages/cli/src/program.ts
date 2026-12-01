@@ -11,6 +11,7 @@ import {
   type TemplatePlatform,
 } from '@gamedream/godot';
 import { doctorCommand } from './commands/doctor.js';
+import { reportCommand } from './commands/report.js';
 import { sceneBuildCommand, sceneDatasetCommand, sceneTilesImportCommand } from './commands/scene.js';
 import {
   sceneAssetsApplyCommand,
@@ -120,6 +121,31 @@ export function createProgram(): Command {
         for (const warning of report.warnings) printLine(`warning: ${warning}`);
       }
       if (!report.ok) process.exitCode = 3;
+    });
+
+  program
+    .command('report')
+    .description('Agent execution report: tool success rate, wasted calls, per-round outcomes')
+    .option('--path <dir>', 'project root', '.')
+    .option('--request <id>', 'only this request')
+    .option('--limit <count>', 'only the last N rounds')
+    .option('--json', 'print JSON')
+    .action((options: { path: string; request?: string; limit?: string; json?: boolean }) => {
+      const limit = options.limit ? Number(options.limit) : undefined;
+      if (options.limit && (!Number.isFinite(limit) || (limit ?? 0) <= 0)) {
+        printLine('--limit must be a positive integer');
+        process.exitCode = 1;
+        return;
+      }
+      const result = reportCommand({
+        path: resolve(options.path),
+        ...(options.request ? { request: options.request } : {}),
+        ...(limit ? { limit } : {}),
+        ...(options.json ? { json: true } : {}),
+      });
+      printLine(result.text.trimEnd());
+      // 有高危项就当体检不通过，方便脚本里卡住
+      if (!result.ok) process.exitCode = 4;
     });
 
   program

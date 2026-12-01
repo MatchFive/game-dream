@@ -47,6 +47,9 @@ export function SessionView({ data, footer }: { data?: SessionTranscript; footer
 
   return (
     <div className="session-view" ref={listRef}>
+      {data?.truncated && (
+        <p className="session-truncated">{t('studio.sessionTruncated')}</p>
+      )}
       {turn && (
         <div className="session-turn">
           <span className={`session-turn-dot ${reason?.tone === 'ok' ? 'ok' : 'warn'}`} />

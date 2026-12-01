@@ -15,6 +15,13 @@ import { useI18n } from '../i18n';
 interface RoundSummaryProps {
   finish?: SessionFinish;
   entries: SessionEntry[];
+  /**
+   * 服务端按整份会话算出来的改动清单。
+   *
+   * entries 只回最近 200 条：一轮 2300 条事件时，靠它统计会漏掉前面的写入
+   * （现场：实改 8 个文件，卡片上写着"改动 1 个文件"，人以为它什么都没做）。
+   */
+  changes?: Array<{ path: string; added: number; removed: number }>;
   turn?: SessionTurn;
   /** 这一轮的开始时间（轮次 meta），用来显示耗时 */
   startedAt?: string;
@@ -40,13 +47,19 @@ function plainText(text?: string): string {
     .trim();
 }
 
-export function RoundSummary({ finish, entries, turn, startedAt }: RoundSummaryProps) {
+export function RoundSummary({ finish, entries, changes, turn, startedAt }: RoundSummaryProps) {
   const { t } = useI18n();
   const [openEvidence, setOpenEvidence] = useState<number>();
   const [expanded, setExpanded] = useState(false);
 
   /** 把 write_file / edit_file 按文件汇总：同一个文件改五次，只报一行 */
   const files = useMemo<FileChange[]>(() => {
+    // 服务端给的是全量统计，优先用它；entries 只在没有 changes 时兜底（老会话）
+    if (changes && changes.length > 0) {
+      return [...changes]
+        .map((change) => ({ path: change.path, added: change.added, removed: change.removed }))
+        .sort((left, right) => right.added + right.removed - (left.added + left.removed));
+    }
     const byPath = new Map<string, FileChange>();
     for (const entry of entries) {
       if (entry.kind !== 'tool' || !entry.detail) continue;
@@ -58,7 +71,7 @@ export function RoundSummary({ finish, entries, turn, startedAt }: RoundSummaryP
       byPath.set(entry.detail, current);
     }
     return [...byPath.values()].sort((left, right) => right.added + right.removed - (left.added + left.removed));
-  }, [entries]);
+  }, [entries, changes]);
 
   const failures = entries.filter((entry) => entry.kind === 'tool' && entry.ok === false).length;
   const summaryText = plainText(finish?.summary);

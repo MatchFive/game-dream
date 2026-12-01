@@ -270,9 +270,11 @@ export class AgentLoop<TContext> {
     session.record('turn/start', 0);
     save();
 
-    // 只在"步数过半 + verify 通过"时提醒一次收工。
+    // 步数过半 + verify 通过才开始催收工。
     // 以前是只要 verify 通过就每步都催，模型第 3 步就 finish，需求里的功能一个没做。
-    let finishNudged = false;
+    // 但"只催一次"又走到另一个极端：现场 12 轮里 8 轮闸门全过、却只有 3 次 finish 调用——
+    // 模型第 160 步被催了一次没理会，之后一路干到 400 步。改成按间隔重提。
+    let lastFinishNudgeAt = Number.NEGATIVE_INFINITY;
     /**
      * 连续"只看不改"的步数，到 6 步就明确要求动手。
      * 实测推理模型会一路 read_file / list_files，把 32 步全花在探索上，一步不写。
@@ -296,9 +298,9 @@ export class AgentLoop<TContext> {
       return true;
     };
     const canNudgeFinish = (): boolean =>
-      !finishNudged
-      && options.canFinish().ok
-      && steps >= Math.max(3, Math.ceil(options.maxSteps * 0.4));
+      options.canFinish().ok
+      && steps >= Math.max(3, Math.ceil(options.maxSteps * 0.4))
+      && steps - lastFinishNudgeAt >= Math.max(20, Math.ceil(options.maxSteps * 0.1));
 
     // 判环守卫：不设业务轮数上限，靠"重复/循环/无进展"三种判定兜底
     const guard = new LoopGuard({
@@ -432,7 +434,7 @@ export class AgentLoop<TContext> {
           const decision = options.canFinish();
           if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
           if (canNudgeFinish()) {
-            finishNudged = true;
+            lastFinishNudgeAt = steps;
             session.appendNudge(FINISH_NUDGE, 'finish');
           }
           session.compact(options.compactChars);
@@ -519,7 +521,7 @@ export class AgentLoop<TContext> {
         const decision = options.canFinish();
         if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
         if (canNudgeFinish()) {
-          finishNudged = true;
+          lastFinishNudgeAt = steps;
           session.appendNudge(FINISH_NUDGE, 'finish');
         }
         if (steps === options.maxSteps - 2) {

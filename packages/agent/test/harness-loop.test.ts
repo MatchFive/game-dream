@@ -428,3 +428,57 @@ describe('AgentLoop read budget and stall', () => {
     expect(result.steps).toBe(3);
   });
 });
+
+/**
+ * 收工提醒要能重提。
+ *
+ * 现场 12 轮里 8 轮验收闸门全过，却只有 3 次 finish 调用：模型第 160 步被提醒过一次
+ * 没理会，之后一路跑到 400 步。提醒只发一次 = 只有一次机会。
+ */
+describe('AgentLoop finish nudges', () => {
+  it('repeats the finish reminder while verification stays green', async () => {
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'finish-nudge-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        // 一直在读，但绝不 finish
+        return {
+          content: '',
+          toolCalls: [{
+            id: `c${turn}`,
+            name: 'read_file',
+            arguments: JSON.stringify({ path: `src/f${turn}.gd` }),
+          }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    const tools: HarnessTool<{ value: string }>[] = [{
+      name: 'read_file',
+      description: 'Read',
+      async execute(args) {
+        return { ok: true, output: `lines 1-1 of 1\n  1| ${String(args.path)}` };
+      },
+    }];
+    const loop = new AgentLoop<{ value: string }>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools,
+      context: { value: 'ctx' },
+      maxSteps: 60,
+      stallSteps: 999,
+      nativeTools: true,
+      canFinish: () => ({ ok: true }),
+    });
+    const result = await loop.run();
+    const nudges = result.session.events.filter(
+      (event) => event.type === 'system/nudge' && event.kind === 'finish',
+    );
+    expect(nudges.length).toBeGreaterThan(1);
+  });
+});
