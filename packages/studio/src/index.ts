@@ -126,7 +126,9 @@ export {
   type ActivityRun,
   type ActivityTool,
   type ProjectActivity,
+  type SessionAcceptance,
   type SessionEntry,
+  type SessionFinish,
   type SessionTranscript,
   type SessionTurn,
 } from './activity.js';

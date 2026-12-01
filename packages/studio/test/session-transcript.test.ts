@@ -104,4 +104,52 @@ describe('session transcript', () => {
     expect(notices[0]?.text).toContain('系统提示');
     expect(notices[0]?.text).toContain('Stop reading files');
   });
+
+  /**
+   * finish 的参数就是这一轮的总结：一段话 + 逐条验收证据。
+   * 以前它只是工具调用的参数，界面上只看到 "finish" 三个字。
+   */
+  it('keeps the finish summary and acceptance evidence', () => {
+    const root = write([
+      { type: 'user/message', content: '做 5 个战斗场景' },
+      {
+        type: 'assistant/tool_calls',
+        content: '',
+        calls: [{
+          name: 'finish',
+          arguments: JSON.stringify({
+            summary: '把战斗场景扩到 5 个，并补了打击感。',
+            acceptance: [
+              { item: '5 个场景可循环切换', evidence: 'run_game 连续 5 次 SCENE_SWITCH' },
+              { item: '难度有区分' },
+            ],
+          }),
+        }],
+      },
+      { type: 'tool/result', tool: 'finish', ok: true, content: '把战斗场景扩到 5 个' },
+      { type: 'turn/end', finished: true, steps: 113 },
+    ]);
+    const { finish, turn } = readSessionTranscript(root);
+    expect(turn).toMatchObject({ steps: 113, finished: true });
+    expect(finish?.summary).toContain('扩到 5 个');
+    expect(finish?.acceptance).toHaveLength(2);
+    expect(finish?.acceptance?.[0]).toMatchObject({ item: '5 个场景可循环切换' });
+    // 没写 evidence 的那条也要留着（界面上只是点不开）
+    expect(finish?.acceptance?.[1]).toEqual({ item: '难度有区分' });
+  });
+
+  it('survives a truncated finish payload', () => {
+    const root = write([
+      { type: 'user/message', content: 'x' },
+      {
+        type: 'assistant/tool_calls',
+        content: '',
+        calls: [{ name: 'finish', arguments: '{"summary":"被截断的' }],
+      },
+      { type: 'turn/end', finished: false, steps: 3, reason: 'max-steps' },
+    ]);
+    // 总结可以用不了，但会话本身不能因此读不出来
+    expect(readSessionTranscript(root).finish).toBeUndefined();
+    expect(readSessionTranscript(root).turn?.steps).toBe(3);
+  });
 });

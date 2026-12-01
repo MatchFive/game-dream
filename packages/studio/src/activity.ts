@@ -213,9 +213,29 @@ export interface SessionTurn {
   reason?: string;
 }
 
+/** finish 工具里 agent 自己写的收工说明 */
+export interface SessionAcceptance {
+  item: string;
+  evidence?: string;
+}
+
+export interface SessionFinish {
+  /** 一段话总结这一轮做了什么 */
+  summary?: string;
+  /** 逐条对应需求的验收项 + 证据 */
+  acceptance?: SessionAcceptance[];
+}
+
 export interface SessionTranscript {
   entries: SessionEntry[];
   turn?: SessionTurn;
+  /**
+   * 这一轮的收工总结（来自 `finish` 工具的参数）。
+   *
+   * 以前它只作为工具调用参数躺在会话里，界面上只看到 "finish" 三个字——
+   * 而模型其实写了一段总结和逐条验收证据，这是"本轮做了什么"最该露出来的东西。
+   */
+  finish?: SessionFinish;
 }
 
 /**
@@ -235,6 +255,39 @@ function parseLineStats(text: string): { added: number; removed: number } | unde
     if (Number.isFinite(added) && Number.isFinite(removed)) return { added, removed };
   }
   return undefined;
+}
+
+/**
+ * 解析 finish 的参数：`{summary, acceptance:[{item, evidence}]}`。
+ *
+ * 模型偶尔会把它写成非 JSON（被截断之类），这时宁可没有总结，也不要抛错——
+ * 会话记录本身比总结更重要。
+ */
+function parseFinishArguments(raw: string): SessionFinish | undefined {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const summary = typeof parsed.summary === 'string' ? parsed.summary.trim() : '';
+    const acceptance = Array.isArray(parsed.acceptance)
+      ? parsed.acceptance
+        .map((entry) => {
+          const item = typeof entry === 'object' && entry !== null
+            ? String((entry as Record<string, unknown>).item ?? '')
+            : '';
+          const evidence = typeof entry === 'object' && entry !== null
+            ? (entry as Record<string, unknown>).evidence
+            : undefined;
+          return {
+            item: item.trim(),
+            ...(typeof evidence === 'string' && evidence.trim() ? { evidence: evidence.trim() } : {}),
+          };
+        })
+        .filter((entry) => entry.item)
+      : [];
+    if (!summary && acceptance.length === 0) return undefined;
+    return { ...(summary ? { summary } : {}), ...(acceptance.length ? { acceptance } : {}) };
+  } catch {
+    return undefined;
+  }
 }
 
 /** 参数只留一行：read_file 的路径、patch 的目标，比整个 JSON 好读 */
@@ -273,6 +326,7 @@ export function readSessionFile(file: string, limit = 200): SessionTranscript {
 
   const entries: SessionEntry[] = [];
   let turn: SessionTurn | undefined;
+  let finish: SessionFinish | undefined;
   /** 已经发出、还没等到结果的工具调用（同一个工具可能连着调多次，按顺序配对） */
   const pending: number[] = [];
 
@@ -296,6 +350,11 @@ export function readSessionFile(file: string, limit = 200): SessionTranscript {
       if (content) entries.push({ kind: 'assistant', text: content });
       const calls = Array.isArray(event.calls) ? (event.calls as Array<Record<string, unknown>>) : [];
       for (const call of calls) {
+        // finish 的参数就是这一轮的总结，单独留下来给"本轮总结"用
+        if (String(call.name ?? '') === 'finish') {
+          const parsed = parseFinishArguments(String(call.arguments ?? ''));
+          if (parsed) finish = parsed;
+        }
         entries.push({
           kind: 'tool',
           tool: String(call.name ?? 'tool'),
@@ -352,7 +411,11 @@ export function readSessionFile(file: string, limit = 200): SessionTranscript {
     }
   }
 
-  return { entries: entries.slice(-limit), ...(turn ? { turn } : {}) };
+  return {
+    entries: entries.slice(-limit),
+    ...(turn ? { turn } : {}),
+    ...(finish ? { finish } : {}),
+  };
 }
 
 /** 老路径：`<root>/.gamedream/session.jsonl`（没有按轮分文件时的兜底） */

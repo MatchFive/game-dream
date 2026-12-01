@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../i18n';
 import type { SessionEntry, SessionTranscript } from '../api/types';
 
@@ -9,7 +9,7 @@ import type { SessionEntry, SessionTranscript } from '../api/types';
  * 统计能说明"跑了 24 步"，说明不了"24 步全在读同一批文件、一个字都没改"。
  * 这里按发生顺序摊开：谁说了什么、调了什么工具、参数是什么、结果是什么。
  */
-export function SessionView({ data }: { data?: SessionTranscript }) {
+export function SessionView({ data, footer }: { data?: SessionTranscript; footer?: ReactNode }) {
   const { t } = useI18n();
   /** 点开的输出；只允许开一个，否则下面会顶得很长 */
   const [openIndex, setOpenIndex] = useState<number>();
@@ -35,7 +35,13 @@ export function SessionView({ data }: { data?: SessionTranscript }) {
   }, [turn, t]);
 
   if (entries.length === 0) {
-    return <p className="session-empty">{t('studio.sessionEmpty')}</p>;
+    // 空轮次也可能有总结（比如一上来就收工），别直接吞掉
+    return (
+      <div className="session-view" ref={listRef}>
+        <p className="session-empty">{t('studio.sessionEmpty')}</p>
+        {footer}
+      </div>
+    );
   }
 
   return (
@@ -105,6 +111,7 @@ export function SessionView({ data }: { data?: SessionTranscript }) {
           );
         })}
       </ol>
+      {footer}
     </div>
   );
 }

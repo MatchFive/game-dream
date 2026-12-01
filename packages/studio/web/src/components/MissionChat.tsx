@@ -8,6 +8,7 @@ import type {
 } from '../api/types';
 import { useI18n } from '../i18n';
 import { RequestRail } from './RequestRail';
+import { RoundSummary } from './RoundSummary';
 import { SessionView } from './SessionView';
 
 /** 待批请求的一行说明：mcp 的关键信息在 server.name 里，不是一坨 JSON */
@@ -317,7 +318,21 @@ export function MissionChat({
       )}
 
       <div className="chat-body">
-        <SessionView data={session} />
+        <SessionView
+          data={session}
+          footer={(
+            <RoundSummary
+              finish={session?.finish}
+              entries={session?.entries ?? []}
+              turn={session?.turn}
+              // 轮次列表里挑当前这一轮，用来显示"这一轮什么时候跑的"
+              startedAt={
+                rounds.find((round) => round.id === roundId)?.startedAt
+                ?? (roundId ? undefined : rounds[0]?.startedAt)
+              }
+            />
+          )}
+        />
       </div>
 
       {live && (
