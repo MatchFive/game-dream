@@ -1,5 +1,6 @@
 import { AgentSession } from './session.js';
 import { LoopGuard } from './guard.js';
+import { WRITE_TOOLS } from './tool-kinds.js';
 import type { AgentPluginTree } from './plugins.js';
 import { extractJson } from '../intake/extract-json.js';
 import type {
@@ -50,11 +51,6 @@ const READ_LIMIT = 10;
  */
 const STALL_LIMIT = 30;
 
-/** 只有这些工具算"改了东西"。todo_write 也算"有动作"，但它不是进展。 */
-const WRITE_TOOLS = new Set([
-  'write_file', 'edit_file', 'patch', 'apply_patch', 'delete_file',
-  'scaffold', 'compose', 'import_art', 'generate_art',
-]);
 
 const readWarning = (idle: number): string =>
   `[warning] ${idle} consecutive steps without a single file change. `

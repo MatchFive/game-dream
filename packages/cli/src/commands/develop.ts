@@ -21,6 +21,7 @@ import {
   createPlanPlugin,
   createProvider,
   readBudgetPlugin,
+  isMirrorPath,
   type HarnessPlugin,
   type HarnessTool,
   type PlanItem,
@@ -615,8 +616,6 @@ export function suggestPaths(root: string, badPath: string, limit = 4): string[]
   return found;
 }
 
-/** `.gamedream/modules|templates` 是工具链镜像，写它等于没写。 */
-const MIRROR_PATH = /^\.gamedream\/(modules|templates)(\/|$)/;
 
 /**
  * 写工具的统一拒绝：镜像目录不是游戏源码。
@@ -627,7 +626,7 @@ const MIRROR_PATH = /^\.gamedream\/(modules|templates)(\/|$)/;
  */
 function mirrorWriteDenied(relative: string): HarnessToolResult | null {
   const normalized = relative.replaceAll('\\', '/').replace(/^\.\//, '');
-  if (!MIRROR_PATH.test(normalized)) return null;
+  if (!isMirrorPath(normalized)) return null;
   const target = normalized.replace(/^\.gamedream\//, '');
   return {
     ok: false,
@@ -652,7 +651,7 @@ function missingPathResult(root: string, relative: string): HarnessToolResult {
   } else {
     lines.push('No similar path exists in the project. Use list_files to see what is really there.');
   }
-  if (MIRROR_PATH.test(normalized.replace(/^\.\//, ''))) {
+  if (isMirrorPath(normalized)) {
     lines.push('(.gamedream/ is the toolchain mirror — the game source is modules/<module-id>/ and game/.)');
   }
   return { ok: false, output: lines.join('\n') };

@@ -122,6 +122,32 @@ describe('agent metrics', () => {
     expect(high.map((finding) => finding.title)).toContain('有写入落在工具链镜像目录，对游戏零影响');
   });
 
+
+  it('counts only the kit mirror as mirror writes, not every .gamedream file', () => {
+    const root = project();
+    writeBatch(root, {
+      id: 'agent-e',
+      rounds: [{
+        id: 'agent-e-1',
+        steps: 3,
+        reason: 'max-steps',
+        events: [
+          { type: 'step/start', step: 1 },
+          { type: 'tool/result', tool: 'write_file', ok: true, content: 'Wrote 10 bytes to .gamedream/art-index.json (+1 −0 lines)' },
+          { type: 'step/start', step: 2 },
+          { type: 'tool/result', tool: 'write_file', ok: true, content: 'Wrote 10 bytes to .gamedream/templates/t/template.yaml (+1 −0 lines)' },
+          { type: 'step/start', step: 3 },
+          { type: 'tool/result', tool: 'write_file', ok: true, content: 'Wrote 10 bytes to game/player.gd (+1 −0 lines)' },
+          { type: 'turn/end', finished: false, steps: 3, reason: 'max-steps' },
+        ],
+      }],
+    });
+    const round = collectAgentMetrics(root).rounds[0];
+    // 索引文件是合法的可写状态，不该算作"写到镜像里白干"
+    expect(round.mirrorWrites).toBe(1);
+    expect(round.effectiveWrites).toBe(2);
+  });
+
   it('reports per-tool success rates and the outcome distribution', () => {
     const root = project();
     writeBatch(root, {

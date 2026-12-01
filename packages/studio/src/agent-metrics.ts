@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { WRITE_TOOLS, isMirrorPath } from '@gamedream/agent';
 
 /**
  * Agent 执行分析：把"跑完了没有"升级成"跑得好不好"。
@@ -42,14 +43,8 @@ const WASTE_LABEL: Record<WasteKind, string> = {
 
 const WASTE_KINDS = Object.keys(WASTE_LABEL) as WasteKind[];
 
-/** 只有这些工具算"改了东西"（和 loop.ts 的口径保持一致） */
-const WRITE_TOOLS = new Set([
-  'write_file', 'edit_file', 'patch', 'apply_patch', 'delete_file',
-  'scaffold', 'compose', 'import_art', 'generate_art',
-]);
-
-/** 镜像目录：写进去不生效（compose 会覆盖，游戏也不读） */
-const MIRROR_PREFIX = '.gamedream/';
+// 口径不在这里定义：`WRITE_TOOLS` / `isMirrorPath` 来自 @gamedream/agent，
+// 与循环、压缩工作日志共用同一份（见该文件注释：分头定义时不会报错，只会算错）。
 
 function classifyFailure(tool: string, text: string): WasteKind {
   if (/Read budget exhausted|consecutive steps without a single file change/.test(text)) return 'readBudget';
@@ -292,7 +287,7 @@ function summarizeEvents(events: RoundEvent[]): {
     if (!path) continue;
 
     writes += 1;
-    if (path.startsWith(MIRROR_PREFIX)) mirrorWrites += 1;
+    if (isMirrorPath(path)) mirrorWrites += 1;
     else effectiveWrites += 1;
     if (firstChangeStep === null) firstChangeStep = step;
     const stats = /\+(\d+)\s+[−-](\d+)/.exec(text);

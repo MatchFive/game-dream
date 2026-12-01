@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ChatMessage, ChatToolCall } from '../types.js';
+import { WRITE_TOOLS } from './tool-kinds.js';
 
 export type SessionEvent =
   | { type: 'user/message'; content: string }
@@ -40,11 +41,6 @@ export interface SessionGeneration {
 
 export type SessionEventListener = (event: SessionEvent) => void;
 
-/** 压缩工作日志里算"改动"的工具（todo_write 不是改动，只算计划） */
-const WRITE_TOOL_NAMES = new Set([
-  'write_file', 'edit_file', 'patch', 'apply_patch', 'delete_file',
-  'scaffold', 'compose', 'import_art', 'generate_art',
-]);
 
 function projectMessages(events: SessionEvent[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
@@ -197,7 +193,7 @@ export class AgentSession {
     let todos = '';
     for (const event of this.events) {
       if (event.type !== 'tool/result' || !event.ok) continue;
-      if (WRITE_TOOL_NAMES.has(event.tool)) {
+      if (WRITE_TOOLS.has(event.tool)) {
         const path = /(?:to|edited)\s+([^\s(]+)/.exec(event.content)?.[1];
         if (!path) continue;
         const stats = /\+(\d+)\s+[−-](\d+)/.exec(event.content);
