@@ -133,6 +133,7 @@
 | AS17 | 任务页：需求列表默认收起（`☰`，localStorage 记忆，收起时栅格改两列）；左栏宽度进设置（`layout.sidebarWidth` 320–720，默认 420） | Done |
 | AS19 | 素材入库（阶段 2）：画布多选（Shift/框选 → `onSelectionChange` → `selectedIds`）+ 批量工具条「入库 N」；节点操作条加「入库」；新增 `kind:'ingest'` 节点（缩略图 + 排队/切分打标签/`N 个精灵已入库`/失败可重试，多对一 `sourceIds` 连线）；入库中关页面会在重开时标成「被中断」，`重试` 走跳过分支（0.02s）、`重算` 才 `force`；这些状态改成立即落盘（debounce 会被页面关闭带走） | Done |
 | AS32 | 素材查看/删除：缩略图路由允许子目录（原来 `([^/]+)` + pathname 已 decode → `ingested/` 下的图全部 404，"生成的素材看不见"的真正原因）；`libraryThumbnail`/`setSpritePrefab` 一律按**读到的索引**读写（配了素材库就写共享索引）；详情面板加大图遮罩（像素图整数倍放大）、打开原图、删除（生成素材删文件+索引全部块；原始图集只移除索引那一块） | Done |
+| AS38 | OOM 真凶：`/api/agent` 一次回 **22.5MB**（每批 600 事件 × 8KB 工具输出，前端每秒拉）→ 轮询快照只带最近 60 条 + `run/start`、正文压 400 字、最多 8 批，响应降到 **139KB**；实测跑到 389 事件时内存 124→131MB | Done |
 | AS37 | Studio 跑一轮 27 分钟 OOM：`readRun` 每 300ms 全量 parse 数 MB 的事件日志 → 改增量读（字节游标、只认完整行）+ 入内存前截断 8KB + 事件数组只留最近 600 条；`readSessionFile` 按 size+mtime 缓存；崩溃重启后校验 pid，死进程的批次标 `failed`（否则永远显示进行中） | Done |
 | AS36 | 导出了 ≠ 游戏在用：导出交接多一条 `游戏里真的加载了这张图`（扫项目代码，跳过 `game/scenes/` 产物目录，避免 README/index.json 自述造成误判）；场景页「接进游戏」块 + `sceneAttachPrompt` 生成接入需求（入口/尺寸/出生点/缩放/标记/兄弟场景/不许改地编资产），可只建需求或直接交给项目 agent；`POST /api/scenes/:id/attach {start}` | Done |
 | AS35 | 游戏内真正换图：`survivor.gd` 实例化 `game/scenes/<id>/scene.tscn`（视口铺满、居中、撤色罩、隐藏程序搭的旧图层、出生点取 anchors、摘掉无头自检脚本）；新增 `spec.terrain` 地形换皮，导出与预览都按换后的瓦片生成；五张图分别是草地/黄沙/暗石路/岩石 | Done |

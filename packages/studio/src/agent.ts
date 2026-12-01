@@ -135,6 +135,8 @@ export interface AgentRun {
   finishedAt?: string;
   status: AgentRunStatus;
   events: AgentEvent[];
+  /** 事件总数（轮询快照里 events 只是最近一段，用它显示"共 N 步"） */
+  eventCount?: number;
   approvals: AgentApproval[];
   report?: AgentReport;
   error?: string;
@@ -258,6 +260,38 @@ function scoreReport(report: AgentReport | undefined): number | undefined {
     ((report.missingMarkers?.length ?? 0) === 0 ? 100 : 0) +
     gateScore +
     colors;
+}
+
+/** 轮询快照里每轮只带最近这么多事件（全量在会话记录里） */
+const LIVE_EVENT_WINDOW = 60;
+/** 快照里最多回几批（更老的批次去 /api/agent/batches/<id> 翻） */
+const MAX_BATCHES_IN_SNAPSHOT = 8;
+
+/**
+ * 轮询用的单事件压缩：只留界面要画的那几个字段，正文压到 400 字。
+ * 完整事件（含工具输出）在 `sessions/<run>.jsonl` 里，需要时按批次去读。
+ */
+export function compactEventForPoll(event: AgentEvent): AgentEvent {
+  const keep: AgentEvent = { seq: event.seq, at: event.at, type: event.type };
+  for (const key of [
+    'tool', 'ok', 'kind', 'id', 'name', 'status',
+    // 启动参数：都不大，但排查时最先需要
+    'artDir', 'sessionOut', 'maxSteps', 'provider', 'skill',
+  ] as const) {
+    if (event[key] !== undefined) keep[key] = event[key];
+  }
+  for (const key of ['content', 'output', 'error', 'message', 'text', 'prompt'] as const) {
+    const value = event[key];
+    if (typeof value === 'string' && value) keep[key] = value.length > 400 ? `${value.slice(0, 400)}…` : value;
+  }
+  if (event.event && typeof event.event === 'object') {
+    const inner = event.event as { type?: string; content?: string };
+    keep.event = {
+      ...(inner.type ? { type: inner.type } : {}),
+      ...(typeof inner.content === 'string' ? { content: inner.content.slice(0, 400) } : {}),
+    };
+  }
+  return keep;
 }
 
 /** 事件里最容易爆的字段：工具输出整段塞进来，一步就是几十 KB */
@@ -520,16 +554,39 @@ export class AgentManager {
     this.defaultProvider = provider;
   }
 
+  /**
+   * 页面轮询用的快照。
+   *
+   * **必须压缩**：一开始直接把整个 AgentBatch 序列化，一次响应 22MB（好几批、
+   * 每批几百个事件、每个事件带工具输出），前端每秒拉一次——studio 就是这样在
+   * 一小时里把 4GB 堆吃完的。全量历史在会话记录里，这里只给最近一段。
+   */
   list(): { active?: AgentBatch; queued: AgentBatch[]; batches: AgentBatch[] } {
-    const batches = [...this.batches.values()].sort((left, right) =>
-      right.createdAt.localeCompare(left.createdAt),
-    );
+    const compact = (batch: AgentBatch): AgentBatch => ({
+      ...batch,
+      candidates: batch.candidates.map((run) => ({
+        ...run,
+        eventCount: run.events.length,
+        // 最近的这一段之外，把开跑那条也留着：里面是这一轮的启动参数
+        // （art-dir、session 文件、步数上限），排查"到底用什么跑的"全靠它
+        events: [
+          ...run.events.slice(0, 1).filter((event) => event.type === 'run/start'),
+          ...run.events.slice(-LIVE_EVENT_WINDOW),
+        ]
+          .filter((event, index, list) => list.findIndex((item) => item.seq === event.seq) === index)
+          .map(compactEventForPoll),
+      })),
+    });
+    const batches = [...this.batches.values()]
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .slice(0, MAX_BATCHES_IN_SNAPSHOT);
     return {
-      active: this.activeBatchId ? this.batches.get(this.activeBatchId) : undefined,
+      active: this.activeBatchId ? this.batches.get(this.activeBatchId) && compact(this.batches.get(this.activeBatchId)!) : undefined,
       queued: this.queue
         .map((id) => this.batches.get(id))
-        .filter((batch): batch is AgentBatch => batch !== undefined),
-      batches,
+        .filter((batch): batch is AgentBatch => batch !== undefined)
+        .map(compact),
+      batches: batches.map(compact),
     };
   }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readEventTail, trimAgentEvent, type EventCursor } from '../src/agent.js';
+import { compactEventForPoll, readEventTail, trimAgentEvent, type EventCursor } from '../src/agent.js';
 
 function line(seq: number, patch: Record<string, unknown> = {}): string {
   return `${JSON.stringify({ seq, at: new Date().toISOString(), type: 'tool/result', tool: 'read_file', ...patch })}\n`;
@@ -58,5 +58,27 @@ describe('reading the agent event log', () => {
     } as never);
     expect(String(trimmed.content).length).toBeLessThan(9_000);
     expect(String(trimmed.content)).toContain('已截断');
+  });
+
+  /**
+   * 轮询快照必须小：之前 /api/agent 一次回 22MB（每批几百个事件带工具输出），
+   * 前端每秒拉一次，studio 就是这么把 4GB 堆吃满的。
+   */
+  it('compacts a polled event down to what the UI draws', () => {
+    const event = {
+      seq: 7,
+      at: '2026-12-01T00:00:00.000Z',
+      type: 'tool/result',
+      tool: 'read_file',
+      ok: true,
+      content: 'y'.repeat(5_000),
+      args: { path: 'a'.repeat(2_000) },
+    } as never;
+    const compacted = compactEventForPoll(event);
+    expect(compacted.tool).toBe('read_file');
+    expect(compacted.ok).toBe(true);
+    expect(String(compacted.content).length).toBeLessThan(500);
+    // 大块参数不进轮询响应
+    expect(compacted.args).toBeUndefined();
   });
 });
