@@ -450,6 +450,41 @@ function acceptanceMatches(required: string, provided: string): boolean {
  * "需求里写的每一条，拿什么证明"。所以 finish 必须带上 acceptance: [{item, evidence}]，
  * 缺项或证据为空都拒绝收工。
  */
+/**
+ * 收工判定：闸门过了、文件改过了，就该让它交付。
+ *
+ * 以前计划没勾完会拦住 finish。结果是 12 轮里 8 轮闸门全过、却只有 3 次 finish 调用——
+ * 模型不是做不出来，是被"计划没勾完"卡着，一路磨到步数上限。计划是**排序工具**，
+ * 不是交付门槛：没勾完要提示（写进总结），但不该阻止交付。
+ *
+ * 唯一保留的硬闸是"一项计划都没有"——那说明它还没把需求拆开，不是做完了没勾。
+ */
+export function decideFinish(input: {
+  verified: boolean;
+  mutated: boolean;
+  planItems: number;
+  openItems: string[];
+}): { ok: boolean; reason?: string; openPlan?: { count: number; titles: string[] } } {
+  if (!input.verified) return { ok: false, reason: 'verification has not passed or required case markers are missing' };
+  if (!input.mutated) {
+    return {
+      ok: false,
+      reason: 'no file has been changed yet: read the project, implement the request, then verify again',
+    };
+  }
+  if (input.planItems === 0) {
+    return {
+      ok: false,
+      reason: 'call todo_write first to split the request into 3-8 steps, then implement them',
+    };
+  }
+  if (input.openItems.length === 0) return { ok: true };
+  return {
+    ok: true,
+    openPlan: { count: input.openItems.length, titles: input.openItems.slice(0, 5) },
+  };
+}
+
 function checkFinishAcceptance(
   args: Record<string, unknown>,
   required: string[] | undefined,
@@ -1101,9 +1136,18 @@ export const TOOLS: Tool[] = [
           const relativePath = relative(context.outDir, path).replaceAll('\\', '/');
           const checked = await checkGdScript(context, relativePath);
           if (!checked.ok) {
+            // 写坏的文件必须撤回去。
+            //
+            // 以前只是"写进去 + 报个错"：坏文件留在原地，项目从"能跑"变成"不能跑"，
+            // 而模型下一步往往在改别的地方，没人记得回来修——现场 15 次写出无法解析的
+            // GDScript，就是这么把工程拖进不可运行状态的。回滚让失败只损失这一笔写入。
+            if (before === undefined) rmSync(path, { force: true });
+            else writeFileSync(path, before, 'utf8');
             return {
               ok: false,
-              output: `Wrote ${content.length} bytes to ${args.path}, but GDScript check failed:\n${checked.output}`,
+              output: `GDScript check failed, write rolled back `
+                + (before === undefined ? '(the file did not exist before, so it was removed).' : '(previous content restored).')
+                + `\n${checked.output}`,
             };
           }
         }
@@ -1315,50 +1359,124 @@ function settingsModelEnv(projectDir: string, workspaceDir?: string): NodeJS.Pro
  * 工程地图：告诉模型"文件在哪、有多大"，省掉它用十几次 read_file 摸索。
  * 实测 24 步里有 20 步在读文件、一步没写——地图能把这段探索压掉。
  */
-function projectMap(dir: string, limit = 120): string {
-  const skip = new Set(['.godot', '.git', 'node_modules', '.gamedream']);
-  const lines: string[] = [];
-  const walk = (current: string, depth: number): void => {
-    if (lines.length >= limit) return;
-    let entries;
+/**
+ * 工程地图：告诉模型"文件在哪、从哪个文件下手"，省掉十几次 read_file 摸索。
+ *
+ * 原来的实现是"按字母序取前 120 个条目"——顶层目录按 addons/ assets/ game/ modules/ 排，
+ * `assets/` 一展开就吃满预算，`modules/` 和 `game/scenes/` 根本进不了地图。
+ * 于是首改平均第 27 步（有轮次到 79 步），时间全花在猜目录上。
+ *
+ * 现在按"结构优先"生成：顶层 → 模块与其入口 → 游戏目录与已有场景 → 建议起点。
+ * 总行数封顶 40，宁可少列资产，也要把"该改哪个文件"说清楚。
+ */
+export function projectMap(dir: string): string {
+  const skip = new Set(['.godot', '.git', 'node_modules', '.gamedream', 'dist', 'build']);
+  const listDir = (path: string): string[] => {
     try {
-      entries = readdirSync(current, { withFileTypes: true });
+      return readdirSync(path, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !skip.has(entry.name))
+        .map((entry) => entry.name)
+        .sort();
     } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (lines.length >= limit) return;
-      if (skip.has(entry.name)) continue;
-      const full = join(current, entry.name);
-      const rel = relative(dir, full).split(sep).join('/');
-      if (entry.isDirectory()) {
-        if (depth >= 3) continue;
-        lines.push(`${rel}/`);
-        walk(full, depth + 1);
-        continue;
-      }
-      if (!/\.(gd|tscn|tres|json|yaml|yml|md|cfg|godot)$/.test(entry.name)) continue;
-      let size = 0;
-      try {
-        size = statSync(full).size;
-      } catch {
-        size = 0;
-      }
-      lines.push(`${rel} (${size}B)`);
+      return [];
     }
   };
-  walk(dir, 0);
-  return lines.length ? lines.join('\n') : '(empty)';
+  const listFile = (path: string, pattern: RegExp, limit = 8): string[] => {
+    try {
+      return readdirSync(path, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && pattern.test(entry.name))
+        .map((entry) => entry.name)
+        .sort()
+        .slice(0, limit);
+    } catch {
+      return [];
+    }
+  };
+
+  const lines: string[] = [];
+  const topFiles = listFile(dir, /^(gamedream\.yaml|project\.godot|package\.json)$/i, 4);
+  lines.push(`Top level: ${[...listDir(dir).map((name) => `${name}/`), ...topFiles].join('  ') || '(empty)'}`);
+
+  // 1) 模块：这是"游戏源码"所在，需求里要改的代码几乎都在这
+  // 游戏系统（system.*）排在基础库（core.*）前面：接场景、改战斗流程都落在 system 上
+  const moduleRank = (id: string): number => (id.startsWith('system.') ? 0 : id.startsWith('core.') ? 2 : 1);
+  const modules = listDir(join(dir, 'modules')).sort(
+    (left, right) => moduleRank(left) - moduleRank(right) || left.localeCompare(right),
+  );
+  const entryOf = (id: string): string | undefined => {
+    const src = listFile(join(dir, 'modules', id, 'src'), /\.gd$/, 20);
+    return src.find((name) => /^(survivor|main|game|player)\.gd$/i.test(name)) ?? src[0];
+  };
+  if (modules.length > 0) {
+    lines.push('Modules (this game\'s own copies — code to change lives here):');
+    for (const id of modules) {
+      const entry = entryOf(id);
+      const src = listFile(join(dir, 'modules', id, 'src'), /\.gd$/, 20)
+        .filter((name) => name !== entry)
+        .slice(0, 5);
+      // 入口排第一位并标出来：只按字母序列，survivor.gd 会被一串 arena_* 挤掉
+      const shown = [...(entry ? [`${entry} (start)`] : []), ...src];
+      const hasYaml = listFile(join(dir, 'modules', id), /^module\.yaml$/, 1).length > 0;
+      lines.push(`  modules/${id}/src: ${shown.join(', ') || '(no .gd)'}${hasYaml ? '  (+module.yaml)' : ''}`);
+    }
+  }
+
+  // 2) 游戏侧：_generated 是脚手架产物，scenes 是地编资产（只读，不要改）
+  const game = join(dir, 'game');
+  const gameDirs = listDir(game);
+  if (gameDirs.length > 0) {
+    lines.push(`game/: ${gameDirs.map((name) => `${name}/`).join('  ')}`);
+    const generated = listFile(join(game, '_generated'), /\.(gd|tscn)$/, 6);
+    if (generated.length > 0) lines.push(`  game/_generated: ${generated.join(', ')}`);
+    const scenes = listDir(join(game, 'scenes')).slice(0, 12);
+    if (scenes.length > 0) {
+      lines.push(`  game/scenes (read-only layout assets): ${scenes.join(' ')}`);
+    }
+  }
+
+  // 3) 建议起点：名字最像主循环的那个文件
+  const candidates: string[] = [];
+  for (const id of modules) {
+    const entry = entryOf(id);
+    if (entry) candidates.push(`modules/${id}/src/${entry}`);
+  }
+  const generatedMain = listFile(join(game, '_generated'), /^(main|game)\.(gd|tscn)$/i, 2);
+  for (const name of generatedMain) candidates.push(`game/_generated/${name}`);
+  if (candidates.length > 0) {
+    lines.push(`Start here (read one of these before editing): ${candidates.slice(0, 4).join(', ')}`);
+  }
+  return lines.join('\n');
 }
 
 function scriptedProvider(): ModelProvider {
   return new FakeProvider({ responses: [...SCRIPTED_ACTIONS] });
 }
 
+/**
+ * 当前项目状态下真正该递给模型的工具。
+ *
+ * 两条裁剪都是"与其给了再报错，不如不给"：
+ * - `mcp`：没连上就别递（实测模型会把步数花在"mcp 不可用"上）；
+ * - `compose`：只从 `.gamedream/modules` + `.gamedream/templates` 重新生成，目录缺失时
+ *   它**必然**失败（现场全项目 45 次调用、0% 成功）。更糟的是模型会把"compose 失败"
+ *   读成"那我直接改镜像里的源码"，于是写出 8 次不生效的改动。
+ */
+export function selectTools(outDir: string, hasMcp: boolean): Tool[] {
+  const kitMirrorReady =
+    existsSync(join(outDir, '.gamedream', 'modules'))
+    && existsSync(join(outDir, '.gamedream', 'templates'));
+  return TOOLS.filter((tool) => {
+    if (tool.name === 'mcp') return hasMcp;
+    if (tool.name === 'compose') return kitMirrorReady;
+    return true;
+  });
+}
+
 function systemPrompt(
   skillText: string,
   mcpTools: McpRegistryTool[] = [],
   nativeTools = false,
+  tools: Tool[] = TOOLS,
 ): string {
   const mcpLines = mcpTools.length
     ? [
@@ -1374,7 +1492,7 @@ function systemPrompt(
       ? 'Use the native tool calls supplied by the API. Do not wrap tool calls in a JSON action.'
       : 'Respond with exactly one JSON object per turn: {"tool":"<name>","args":{...}}.',
     'Available tools:',
-    ...TOOLS.map((tool) => `- ${tool.name}: ${tool.description}`),
+    ...tools.map((tool) => `- ${tool.name}: ${tool.description}`),
     ...mcpLines,
     'Start by splitting the request: call todo_write with 3-8 concrete steps (one subsystem each), exactly one active. A request that needs several systems is not one edit.',
     'Write the plan step titles in the same language as the request (a Chinese request gets Chinese steps) — the list is read by the person who wrote the request.',
@@ -1523,11 +1641,12 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
   const sortedMcpTools = [...(mcp?.tools ?? [])].sort((a, b) =>
     a.qualifiedName.localeCompare(b.qualifiedName),
   );
+  const availableTools = selectTools(options.outDir, Boolean(mcp));
   const mcpTools = sortedMcpTools.map((tool) => tool.qualifiedName);
   const nativeTools = Boolean(provider.completeChatWithUsage);
   // 计划标题的语言按需求本身定：写死"用需求的语言"时，模型会把英文脚手架当成需求语言
   const planLanguage = /[\u4e00-\u9fa5]/.test(options.prompt) ? 'Chinese (中文)' : 'English';
-  const system = `${systemPrompt(skillText, sortedMcpTools, nativeTools)}\n`
+  const system = `${systemPrompt(skillText, sortedMcpTools, nativeTools, availableTools)}\n`
     + `Write todo_write step titles in ${planLanguage}: that is the language the person wrote the request in.`;
   const sessionPath = options.sessionOut
     ? resolve(options.sessionOut)
@@ -1659,6 +1778,13 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
   let lastMissingMarkers: string[] = [];
   /** 这一轮是否真的动过文件（决定能不能收工） */
   let mutated = false;
+  /**
+   * 收工时仍没勾完的计划项。
+   *
+   * 不再用它拦 finish（拦了只会磨步数），但要回给模型一句：在总结里说清楚
+   * 哪些没做完——否则"本轮总结"会读起来像全做完了。
+   */
+  let openPlanNote: { count: number; titles: string[] } | undefined;
   const defaultPermissionPath = join(options.outDir, '.gamedream', 'permissions.json');
   const permissionPath =
     options.permissions ??
@@ -1787,8 +1913,6 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     },
   };
 
-  // 没连上 MCP 就别把 mcp 工具递给模型：它会把步数花在"mcp 不可用"上（实测两次）。
-  const availableTools = TOOLS.filter((tool) => tool.name !== 'mcp' || Boolean(context.mcp));
   const harnessTools: HarnessTool<DevelopContext>[] = availableTools.map((tool) => ({
     name: tool.name,
     description: tool.description,
@@ -1906,6 +2030,13 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
             }
           }
         }
+        // 可以收工，但计划没勾完这件事必须让它知道：写进总结，别读起来像全做完了
+        if (tool.name === 'finish' && result.ok && openPlanNote) {
+          const shown = openPlanNote.titles.join(' / ');
+          result.output = `${result.output}\n[note] ${openPlanNote.count} plan step(s) still open: ${shown}`
+            + `${openPlanNote.count > openPlanNote.titles.length ? ' …' : ''}`
+            + '. Say so in the summary; do not claim them as done.';
+        }
         // 连续失败两次就不再让它原样重试；todo_write 成功即视为"换过做法"，闸门复位。
         if (tool.name === 'todo_write' && result.ok) {
           repair.needReplan = false;
@@ -1981,38 +2112,21 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     session,
     canFinish: () => {
       const gates = lastVerify?.gates;
+      // 一次都没 verify 过：先说清下一步，别让它去猜"为什么不能收工"
+      if (!gates) return { ok: false, reason: 'run verify first' };
       const verified =
-        gates?.G1.status === 'pass' &&
-        gates?.G2.status === 'pass' &&
-        gates?.G3.status === 'pass' &&
+        gates.G1?.status === 'pass' &&
+        gates.G2?.status === 'pass' &&
+        gates.G3?.status === 'pass' &&
         lastMissingMarkers.length === 0;
-      // 闸门只证明"工程能跑"，不证明"这条需求做完了"。
-      // 实测模型会在 scaffold 被拒、verify 通过之后直接 finish，一个文件都没动——
-      // 所以没写过文件就不许收工，逼它先读代码再改。
-      if (verified && !mutated) {
-        return {
-          ok: false,
-          reason:
-            'no file has been changed yet: read the project, implement the request, then verify again',
-        };
-      }
-      // 计划是「做完了没有」的唯一凭据：一项都没拆过，说明它还没把需求想清楚；
-      // 有未完成项，说明某一步只做了一半。两种情况都不许收工。
-      if (verified && mutated && !plan.isComplete()) {
-        const open = plan.remaining();
-        return {
-          ok: false,
-          reason: open.length > 0
-            ? `todo list still has ${open.length} open step(s): ${open.slice(0, 3).map((item) => item.title).join(' / ')} — finish them and mark them done`
-            : 'call todo_write first to split the request into 3-8 steps, then implement them',
-        };
-      }
-      return {
-        ok: verified,
-        reason: gates
-          ? 'verification has not passed or required case markers are missing'
-          : 'run verify first',
-      };
+      const decision = decideFinish({
+        verified,
+        mutated,
+        planItems: plan.items().length,
+        openItems: plan.remaining().map((item) => item.title),
+      });
+      if (decision.openPlan) openPlanNote = decision.openPlan;
+      return { ok: decision.ok, ...(decision.reason ? { reason: decision.reason } : {}) };
     },
     onSession: () => saveSession(),
     onToolResult: (tool, result) => {

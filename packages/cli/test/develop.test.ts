@@ -272,7 +272,9 @@ describe('development case', () => {
   it('asks for a new plan when the same tool fails twice', async () => {
     const outDir = join(makeTempDir('gamedream replan '), 'survivor-demo');
     // 先有计划（否则被"先写清单"那条闸拦住，测不到重规划闸）
-    const steps = ['todo_write', 'compose', 'compose', 'write_file', 'todo_write', 'write_file', 'finish'];
+    // 用 edit_file 制造两次失败：compose 现在会因"镜像缺失"被裁掉（AS45），
+    // 拿它当失败样本会变成 unknown tool，测不到重规划闸。
+    const steps = ['todo_write', 'edit_file', 'edit_file', 'write_file', 'todo_write', 'write_file', 'finish'];
     let turn = 0;
     const provider: ModelProvider = {
       name: 'replan-test',
@@ -285,13 +287,16 @@ describe('development case', () => {
         // 第一次是初始计划，第二次是"失败后修订"——内容必须真的不同，否则不算改过计划
         const args: Record<string, unknown> = step === 'todo_write'
           ? { items: turn <= 1
-            ? [{ title: '改 compose 配置', status: 'active' }]
+            ? [{ title: '改 HUD 尺寸', status: 'active' }]
             : [{ title: '拆小：只改 HUD', status: 'active' }] }
-          : step === 'write_file'
-            ? { path: 'notes.txt', content: 'x' }
-            : step === 'finish'
-              ? { summary: 'done', acceptance: [] }
-              : {};
+          : step === 'edit_file'
+            // 两个不同路径都不存在：各自失败，且不会被判成同参重复
+            ? { path: `missing-${turn}.txt`, old_string: 'a', new_string: 'b' }
+            : step === 'write_file'
+              ? { path: 'notes.txt', content: 'x' }
+              : step === 'finish'
+                ? { summary: 'done', acceptance: [] }
+                : {};
         return {
           content: '',
           toolCalls: [{ id: `call_${turn}`, name: step, arguments: JSON.stringify(args) }],
