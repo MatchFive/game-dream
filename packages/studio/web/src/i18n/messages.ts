@@ -128,6 +128,10 @@ export const messages = {
     'studio.analysisMirror': '次写进镜像',
     'studio.analysisFiles': '个文件',
     'studio.analysisFindings': '诊断',
+    'studio.analysisWaste': '空转构成',
+    'studio.analysisTrend': '趋势（前后两段对比）',
+    'studio.analysisSuccess': '成功率',
+    'studio.analysisFinish': '收工',
     'studio.analysisNoFindings': '没有发现明显问题。',
 
     'studio.continuePrompt': '继续描述要改什么…（Enter 发送，Shift+Enter 换行）',
@@ -946,6 +950,10 @@ export const messages = {
     'studio.analysisMirror': 'to the mirror',
     'studio.analysisFiles': 'files',
     'studio.analysisFindings': 'Findings',
+    'studio.analysisWaste': 'Wasted calls',
+    'studio.analysisTrend': 'Trend (first half → second half)',
+    'studio.analysisSuccess': 'success',
+    'studio.analysisFinish': 'finished',
     'studio.analysisNoFindings': 'Nothing obviously wrong.',
 
     'studio.continuePrompt': 'Describe the next change… (Enter to send, Shift+Enter for a newline)',

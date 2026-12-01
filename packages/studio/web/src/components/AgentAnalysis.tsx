@@ -1,8 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { AgentMetricsPayload } from '../api/types';
 import { useI18n } from '../i18n';
 import { Icon } from './Sprite';
+
+/**
+ * 空转病因的文案。
+ *
+ * 键来自服务端 `WasteKind`（英文枚举），这里只负责显示；分类本身由后端定义，
+ * 前端不许自己再发明一套——否则报告和界面会各说各话。
+ */
+const WASTE_LABELS: Record<string, [string, string]> = {
+  readBudget: ['读预算拒绝', 'read budget'],
+  dupCall: ['同参重复', 'duplicate call'],
+  missingPath: ['路径不存在', 'missing path'],
+  missingFile: ['文件/模板缺失', 'missing file'],
+  denied: ['权限拒绝', 'denied'],
+  scriptError: ['脚本报错', 'script error'],
+  editMismatch: ['编辑锚点不匹配', 'edit mismatch'],
+  escape: ['路径越界', 'path escape'],
+  other: ['其它失败', 'other'],
+};
 
 /**
  * 执行分析页签：这一轮/这条需求跑得好不好。
@@ -12,7 +30,7 @@ import { Icon } from './Sprite';
  * 数据来自 `.gamedream/studio` 里已有的事实，和 `gamedream report` 同一套口径。
  */
 export function AgentAnalysis({ requestId }: { requestId?: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [data, setData] = useState<AgentMetricsPayload>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -39,6 +57,41 @@ export function AgentAnalysis({ requestId }: { requestId?: string }) {
   const metrics = data?.metrics;
   const findings = data?.findings ?? [];
   const totals = metrics?.totals;
+
+  /** 空转构成：按次数降序，最多 6 类 */
+  const waste = useMemo(() => {
+    const entries = Object.entries(metrics?.waste ?? {}).filter(([, count]) => count > 0);
+    const total = entries.reduce((sum, [, count]) => sum + count, 0);
+    return {
+      total,
+      rows: entries
+        .sort((left, right) => right[1] - left[1])
+        .slice(0, 6)
+        .map(([kind, count]) => ({
+          kind,
+          count,
+          label: WASTE_LABELS[kind] ? WASTE_LABELS[kind][locale === 'zh' ? 0 : 1] : kind,
+          share: total > 0 ? count / total : 0,
+        })),
+    };
+  }, [metrics, locale]);
+
+  /** 趋势：前后两段比同一口径，单轮有运气成分 */
+  const trend = useMemo(() => {
+    const list = metrics?.rounds ?? [];
+    if (list.length < 4) return undefined;
+    const half = Math.floor(list.length / 2);
+    const stat = (rows: typeof list) => {
+      const calls = rows.reduce((sum, row) => sum + row.calls, 0);
+      const ok = rows.reduce((sum, row) => sum + row.okRate * row.calls, 0);
+      const finished = rows.filter((row) => row.finished).length;
+      return {
+        okRate: calls > 0 ? ok / calls : 0,
+        finishRate: rows.length > 0 ? finished / rows.length : 0,
+      };
+    };
+    return { before: stat(list.slice(0, half)), after: stat(list.slice(half)), half };
+  }, [metrics]);
 
   return (
     <div className="verify-grid analysis-grid">
@@ -109,6 +162,38 @@ export function AgentAnalysis({ requestId }: { requestId?: string }) {
                 </strong>
               </div>
             </div>
+
+            {trend && (
+              <div className="analysis-trend">
+                <span>{t('studio.analysisTrend')}</span>
+                <strong>
+                  {t('studio.analysisSuccess')} {Math.round(trend.before.okRate * 100)}% →{' '}
+                  {Math.round(trend.after.okRate * 100)}%
+                </strong>
+                <em>
+                  {t('studio.analysisFinish')} {Math.round(trend.before.finishRate * 100)}% →{' '}
+                  {Math.round(trend.after.finishRate * 100)}%
+                </em>
+              </div>
+            )}
+
+            {waste.rows.length > 0 && (
+              <div className="analysis-waste">
+                <div className="analysis-waste-head">
+                  <span>{t('studio.analysisWaste')}</span>
+                  <span>{waste.total}</span>
+                </div>
+                {waste.rows.map((row) => (
+                  <div key={row.kind} className="analysis-waste-row">
+                    <span className="analysis-waste-label">{row.label}</span>
+                    <span className="analysis-waste-bar">
+                      <i style={{ width: `${Math.max(2, Math.round(row.share * 100))}%` }} />
+                    </span>
+                    <em>{row.count}</em>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {metrics && metrics.rounds.length > 0 && (
               <div className="analysis-rounds">

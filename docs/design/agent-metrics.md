@@ -11,7 +11,7 @@
 
 ```
 轮次 12 · 步数 1597 · 调用 2418 · 成功率 63%
-收工 2/12 · 有效写入 83 次（镜像 40） · 改动 16 个文件 (+2471 −1187)
+收工 2/12 · 有效写入 84 次（镜像 39） · 改动 16 个文件 (+2471 −1187)
 验收：闸门全过 8/12 轮
 空转：读预算 378、同参重复 352、路径不存在 66、模板缺失 44（共 890 次失败）
 ```
@@ -20,7 +20,7 @@
 
 1. **闸门全过 8 轮，`finish` 只调了 3 次** —— 不是做不出来，是不知道什么时候收工。
 2. **`compose` 45 次调用、0% 成功** —— 一个系统性的坏工具，占了"模板缺失"失败的全部。
-3. **40/123 次写入落在 `.gamedream/` 镜像** —— 看起来在干活，游戏一点没变。
+3. **39/123 次写入落在 `.gamedream/` 镜像** —— 看起来在干活，游戏一点没变。
 
 ## 1. 为什么需要它
 
@@ -57,8 +57,9 @@
 2. **统计不复用喂给页面的 `entries`**。`entries` 只回最近 200 条（一轮 2381 条事件时，
    按它统计会把 8 个文件报成 1 个），所以 `activity.ts` 在解析整份文件时顺带汇总
    `SessionTranscript.changes`，截断只影响流水，不影响统计。
-3. **口径只有一份**。`loop.ts` 的"什么算写"、`agent-metrics.ts` 的"什么算写"、
-   `activity.ts` 的"什么算改动"必须是同一组工具名，改动时三处一起改。
+3. **口径只有一份**：`packages/agent/src/harness/tool-kinds.ts` 定义 `WRITE_TOOLS` 与
+   `isMirrorPath()`，循环的空转计数、压缩工作日志、执行分析、CLI 写工具四处引用同一个常量。
+   它们分头定义时不会报错，只会让"报告说没改、循环说改了"这类矛盾悄悄发生。
 
 ## 4. 指标口径
 
@@ -73,7 +74,7 @@
 | `stepsPerChange` | `steps / effectiveWrites` | 衡量"改一次要探索多久" |
 | `writes` | 全部成功写入次数 | 含镜像 |
 | `effectiveWrites` | 写进 `modules/`、`game/` 等真实源码的次数 | |
-| `mirrorWrites` | 写进 `.gamedream/` 的次数 | **>0 即为高危**，见 §6 |
+| `mirrorWrites` | 写进工具链镜像（`.gamedream/modules`、`.gamedream/templates`）的次数 | **>0 即为高危**，见 §6。注意 `.gamedream/art-index.json`、`plan.json`、`*.md` 是合法可写状态，**不算**镜像 |
 | `files` / `added` / `removed` | 按文件聚合的改动 | 来自写操作结果里的 `(+a −b)` |
 | `compacts` | 上下文压缩次数 | ≥5 次说明单轮塞太多文件 |
 | `guards` | 被守卫拦下的分类计数 | `dup-call` / `cycle` / `no-progress` |
@@ -160,7 +161,7 @@ gamedream report --path F:/test --json > tmp/baseline.json
 | 轮次 / 步数 / 调用 | 12 / 1597 / 2418 |
 | 工具成功率 | 63% |
 | 收工 | 2/12 |
-| 有效写入 / 镜像写入 | 83 / 40 |
+| 有效写入 / 镜像写入 | 84 / 39 |
 | 改动 | 16 个文件 (+2471 −1187) |
 | 闸门全过 | 8/12 轮 |
 | 空转 | 890 次（37%） |
@@ -211,8 +212,8 @@ gamedream report --path F:/test --json > tmp/baseline.json
 
 1. **新增指标**：先改 `agent-metrics.ts` 的类型与 `collectAgentMetrics`，再让 CLI/HTTP/UI 三处自动拿到；
    不许在界面里另写一份计算。
-2. **改"什么算写"**：`loop.ts` 的 `WRITE_TOOLS`、`agent-metrics.ts` 的 `WRITE_TOOLS`、
-   `session.ts` 的 `WRITE_TOOL_NAMES` 必须同时改（目前靠 review，未来可加一致性测试）。
+2. **改"什么算写"**：只改 `packages/agent/src/harness/tool-kinds.ts`，其余四处是引用。
+   `tool-kinds.test.ts` 钉住集合内容与镜像判定（含 `.gamedream/art-index.json` 这类不该算的路径）。
 3. **改阈值**：先在真实项目上跑一次报告，把结果贴进 commit；阈值改动要说明依据。
 4. **每次发版**：`gamedream report --json` 存一份到 `tmp/`，与本文件 §8 对比，退化就查。
 5. **文档里的数字必须当场跑一遍**（这条沿用 `progress.md` §9）：抄旧数字等于造假。
@@ -222,4 +223,5 @@ gamedream report --path F:/test --json > tmp/baseline.json
 - 只有 `batch.json` 与 `sessions/*.jsonl` 都存在时才算得准；老轮次缺会话文件时只统计步数与结局。
 - 工具级只统计调用与结果，不含 token；成本看 `usage`（有则显示，缺失时显示未知，不用 0 冒充）。
 - 不判断"改动是否符合需求"：那是验收与人工复核的事。
-- 镜像写入的判定是路径前缀（`.gamedream/`），若将来允许 `game/` 下写 `.gamedream` 需同步调整。
+- 镜像写入的判定是"`.gamedream/` + `modules|templates` 子目录"（`isMirrorPath`）。若将来新增
+  其他不可写镜像目录，改 `tool-kinds.ts` 里的 `MIRROR_DIRS` 一处即可。
