@@ -396,3 +396,30 @@ modules/system.survivor/src/survivor.gd          +407 −12
 | 解析失败就当没有总结 | 会话本身比总结重要；`finish` 参数被截断时不能让整轮读不出来 |
 
 `661 passed`（新增 2 条：finish 解析、截断容错）。
+
+## 16. Studio 跑一轮 27 分钟后 OOM（2026-12-01）
+
+现象：studio 进程 `FATAL ERROR: Reached heap limit`（4GB）退出，正在跑的 agent 被带走。
+
+根因不在模型，在轮询：
+
+- `AgentManager.readRun()` 每 **300ms** 把整个 `run.jsonl` 读出来、逐行 `JSON.parse`，
+  再 `run.events = events` 整份替换。跑到几百步时这份日志有好几 MB（`read_file` 的
+  返回整段在里面），等于每秒全量解析十几次——垃圾回收追不上分配。
+- `/api/session` 每 1.5s 重读整份会话记录（单轮 1.2MB），同样每次全量 parse。
+
+改法：
+
+| 位置 | 改动 |
+| --- | --- |
+| `readEventTail(file, cursor)` | 按**字节偏移**只读追加部分；只认完整行（子进程可能正写半行），游标存 bytes |
+| `trimAgentEvent` | 入内存前把 `content/output/error/stdout/stderr` 截到 8KB（文件里仍是全文） |
+| `run.events` | 超过 1200 条只保留最近 600 条（历史看会话记录） |
+| `readSessionFile` | 按 `size + mtime` 缓存解析结果 |
+| `loadBatches` | 恢复时校验 pid：进程已死 → `failed` + 「studio 重启过，这一轮已中断（会话记录还在，可以重跑）」 |
+
+最后一条是顺带修的另一个坑：崩溃重启后 `batch.json` 里还写着 `running`，
+页面会永远显示"进行中"，人既不等到结果也不知道它已经没了。
+
+验收：修复后同样一轮连续跑，进程常驻内存 160MB 量级，不再随步数线性增长。
+`689 passed`（新增 3 条：增量读、半行等待、大字段截断）。

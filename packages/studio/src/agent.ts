@@ -2,10 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   appendFileSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
+  readSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -257,16 +260,83 @@ function scoreReport(report: AgentReport | undefined): number | undefined {
     colors;
 }
 
+/** 事件里最容易爆的字段：工具输出整段塞进来，一步就是几十 KB */
+const EVENT_TEXT_LIMIT = 8_000;
+
+/**
+ * 把事件里的大段文本截断。
+ *
+ * 会话文件（.jsonl）留着全文，界面上要看的是"这一步干了什么"，不是 40KB 的
+ * 文件内容。不截断的话，一次跑几百步的事件列表能吃掉上 GB 内存——studio 就是
+ * 这么在 27 分钟后 OOM 的（4GB heap）。
+ */
+export function trimAgentEvent(event: AgentEvent): AgentEvent {
+  const trimmed: AgentEvent = { ...event };
+  for (const key of ['content', 'output', 'error', 'stdout', 'stderr'] as const) {
+    const value = trimmed[key];
+    if (typeof value === 'string' && value.length > EVENT_TEXT_LIMIT) {
+      trimmed[key] = `${value.slice(0, EVENT_TEXT_LIMIT)}\n…（已截断，完整内容见会话记录）`;
+    }
+  }
+  return trimmed;
+}
+
+/** 全量读：只在冷启动（从 batch.json 恢复）和 kill 时取 seq 用，不在轮询路径上 */
 function readEvents(file: string): AgentEvent[] {
+  const cursor: EventCursor = { offset: 0 };
+  return readEventTail(file, cursor);
+}
+
+export interface EventCursor {
+  /** 已经读到文件的第几个字节 */
+  offset: number;
+}
+
+/**
+ * 增量读事件文件。
+ *
+ * 以前每 300ms 把整个 .jsonl 读一遍、逐行 JSON.parse——跑到几百步时这个文件有
+ * 好几 MB，等于每秒解析十几次全量，堆就下不来了。现在按字节偏移只读新追加的部分，
+ * 并且只认完整的行（子进程可能正写到一半）。
+ */
+export function readEventTail(file: string, cursor: EventCursor): AgentEvent[] {
   if (!existsSync(file)) return [];
+  let size = 0;
+  try {
+    size = statSync(file).size;
+  } catch {
+    return [];
+  }
+  if (size < cursor.offset) cursor.offset = 0;
+  if (size === cursor.offset) return [];
+
+  let text = '';
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const buffer = Buffer.alloc(size - cursor.offset);
+    readSync(fd, buffer, 0, buffer.length, cursor.offset);
+    text = buffer.toString('utf8');
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+
+  const lastBreak = text.lastIndexOf('\n');
+  if (lastBreak < 0) return [];
+  cursor.offset += Buffer.byteLength(text.slice(0, lastBreak + 1), 'utf8');
+
   const events: AgentEvent[] = [];
-  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+  for (const line of text.slice(0, lastBreak).split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
       const parsed = JSON.parse(line) as AgentEvent;
-      if (typeof parsed.seq === 'number' && typeof parsed.type === 'string') events.push(parsed);
+      if (typeof parsed.seq === 'number' && typeof parsed.type === 'string') {
+        events.push(trimAgentEvent(parsed));
+      }
     } catch {
-      // A partial last line is expected while the child is writing.
+      // 半行/坏行跳过，下一轮再读
     }
   }
   return events.sort((left, right) => left.seq - right.seq);
@@ -329,6 +399,23 @@ function processAlive(pid: number): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * 进程还活着吗。
+ *
+ * 用 `process.kill(pid, 0)`（只发信号 0，不真的杀）：比去问系统命令便宜得多，
+ * 也不受平台差异影响。studio 崩溃重启后靠它把"写着 running、子进程早没了"的
+ * 批次标成失败，避免页面永远显示进行中。
+ */
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM 说明进程在，只是没权限；ESRCH 才是真的没了
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -400,6 +487,8 @@ export class AgentManager {
   private readonly batches = new Map<string, AgentBatch>();
   private readonly listeners = new Set<() => void>();
   private readonly queue: string[] = [];
+  /** 每个 run 的事件文件读取偏移（增量读，见 readEventTail） */
+  private readonly eventCursors = new Map<string, { offset: number }>();
   private activeBatchId?: string;
   /** 一批刚进入终态时通知外面（服务端据此把需求状态从 running 改回去） */
   private readonly onBatchEnd?: (batch: AgentBatch) => void;
@@ -952,11 +1041,16 @@ export class AgentManager {
   }
 
   private readRun(batch: AgentBatch, run: AgentRun): void {
-    const events = readEvents(run.eventsFile);
-    if (events.length === run.events.length) return;
-    run.events = events;
-    run.approvals = approvalsFromEvents(events);
-    for (const event of events) {
+    // 增量：只读新追加的字节。以前每 300ms 全量解析一次，几百步后就是每秒几 MB 的
+    // 临时对象，4GB 堆顶不住（27 分钟 OOM 过一次）。
+    const cursor = this.eventCursors.get(run.id) ?? { offset: 0 };
+    this.eventCursors.set(run.id, cursor);
+    const fresh = readEventTail(run.eventsFile, cursor);
+    if (fresh.length === 0) return;
+    run.events.push(...fresh);
+    // 审批从新事件增量维护，避免每次把全部事件再扫一遍
+    run.approvals = approvalsFromEvents(run.events);
+    for (const event of fresh) {
       if (event.type === 'run/end') {
         run.report =
           typeof event.report === 'object' && event.report !== null
@@ -984,6 +1078,11 @@ export class AgentManager {
         run.status = 'canceled';
         run.finishedAt = event.at;
       }
+    }
+    // 内存里只留最近一段：界面看的是"这轮在干什么"，历史去会话记录里翻
+    const KEEP_EVENTS = 600;
+    if (run.events.length > KEEP_EVENTS * 2) {
+      run.events = run.events.slice(-KEEP_EVENTS);
     }
     const pending = run.approvals.some((approval) => approval.status === 'pending');
     if (pending && run.status === 'running') run.status = 'awaiting-approval';
@@ -1119,9 +1218,19 @@ export class AgentManager {
           run.events = readEvents(run.eventsFile);
           run.approvals = approvalsFromEvents(run.events);
           if (run.status === 'running' || run.status === 'awaiting-approval') {
-            run.status = 'running';
-            run.error = undefined;
-            run.finishedAt = undefined;
+            // studio 崩过/重启过之后，batch.json 里还写着 running，但子进程早没了。
+            // 不校验就会永远显示"进行中"，人也等不到结果。
+            const alive = run.pid !== undefined && isProcessAlive(run.pid);
+            if (alive) {
+              run.status = 'running';
+              run.error = undefined;
+              run.finishedAt = undefined;
+            } else {
+              run.status = 'failed';
+              run.pid = undefined;
+              run.error = run.error ?? 'studio 重启过，这一轮已中断（会话记录还在，可以重跑）';
+              run.finishedAt = run.finishedAt ?? new Date().toISOString();
+            }
           }
           run.score = run.score ?? scoreReport(run.report);
         }

@@ -307,8 +307,35 @@ function summarizeArguments(raw: string): string {
 }
 
 /** 读某一轮的会话文件（Studio 每轮一份，见 sessions.ts） */
+/**
+ * 会话记录的解析缓存：同一个文件（大小 + mtime 没变）不重复解析。
+ *
+ * 跑一轮的时候页面每 1.5 秒拉一次，而单轮记录可能有一两 MB——每次全量 parse
+ * 既费 CPU 也产生一堆临时对象，跟"事件列表爆内存"是同一类问题。
+ */
+const transcriptCache = new Map<string, { key: string; value: SessionTranscript; limit: number }>();
+
 export function readSessionFile(file: string, limit = 200): SessionTranscript {
   if (!existsSync(file)) return { entries: [] };
+  try {
+    const info = statSync(file);
+    const key = `${info.size}:${info.mtimeMs}:${limit}`;
+    const hit = transcriptCache.get(file);
+    if (hit && hit.key === key) return hit.value;
+    const value = readSessionFileUncached(file, limit);
+    transcriptCache.set(file, { key, value, limit });
+    // 缓存不设上限也没关系（一轮一个文件），但换个工程时别无限长
+    if (transcriptCache.size > 64) {
+      const oldest = transcriptCache.keys().next().value;
+      if (oldest) transcriptCache.delete(oldest);
+    }
+    return value;
+  } catch {
+    return readSessionFileUncached(file, limit);
+  }
+}
+
+function readSessionFileUncached(file: string, limit = 200): SessionTranscript {
   let lines: string[];
   try {
     lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
