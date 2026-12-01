@@ -10,11 +10,39 @@ import { useI18n } from '../i18n';
 import { RequestRail } from './RequestRail';
 import { SessionView } from './SessionView';
 
+/** 待批请求的一行说明：mcp 的关键信息在 server.name 里，不是一坨 JSON */
+function approvalSummary(approval: { tool: string; args: Record<string, unknown> }): string {
+  const { tool, args } = approval;
+  if (tool === 'mcp') {
+    const server = String(args.server ?? '');
+    const name = String(args.name ?? '');
+    const inner = JSON.stringify(args.arguments ?? {});
+    return `mcp · ${server}.${name} ${inner.slice(0, 140)}`;
+  }
+  return `${tool} ${JSON.stringify(args).slice(0, 160)}`;
+}
+
 export interface RequestEditForm {
   title: string;
   prompt: string;
   acceptance: string;
   constraints: string;
+}
+
+/**
+ * 正在发生的执行状态。
+ *
+ * 以前页面只有一个布尔 `running`：于是"在等模型返回"、"在等人批准"、"进程已经死了"
+ * 三种情况长得一模一样——用户只能对着静止的会话猜。这里把它拆成：状态 + 最后一次
+ * 活动时间 + 待批的请求。
+ */
+export interface LiveState {
+  status: 'queued' | 'running' | 'awaiting-approval';
+  startedAt?: string;
+  /** 最近一个 agent 事件的时间：用它算"多久没动静了" */
+  lastEventAt?: string;
+  lastTool?: string;
+  approval?: { id: string; tool: string; args: Record<string, unknown>; createdAt: string };
 }
 
 interface MissionChatProps {
@@ -35,6 +63,8 @@ interface MissionChatProps {
   busy: boolean;
   /** 上一轮还在跑（此时发送键变停止） */
   running: boolean;
+  live?: LiveState;
+  onApprove: (allowed: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
   onSelectRequest: (id: string) => void;
@@ -64,6 +94,8 @@ export function MissionChat({
   model,
   busy,
   running,
+  live,
+  onApprove,
   onSend,
   onStop,
   onSelectRequest,
@@ -79,6 +111,39 @@ export function MissionChat({
   const [form, setForm] = useState<RequestEditForm>({ title: '', prompt: '', acceptance: '', constraints: '' });
   const [saving, setSaving] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  /**
+   * 秒表：只要还在跑，每秒重渲染一次。
+   *
+   * "已经过去多久"是判断卡住与否的唯一外部依据——没有它，界面只能停在
+   * 最后一行工具调用上，人只能猜。
+   */
+  const [now, setNow] = useState(() => Date.now());
+  // 依赖用"状态 + 待批 id"而不是整个对象：父组件每次渲染都会新建 live，
+  // 用对象当依赖会让秒表每秒重建一次定时器
+  const liveKey = live ? `${live.status}:${live.approval?.id ?? ''}` : '';
+  useEffect(() => {
+    if (!liveKey) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [liveKey]);
+
+  const secondsSince = (iso?: string): number | undefined => {
+    if (!iso) return undefined;
+    const at = Date.parse(iso);
+    if (Number.isNaN(at)) return undefined;
+    return Math.max(0, Math.round((now - at) / 1000));
+  };
+  const humanAge = (seconds?: number): string => {
+    if (seconds === undefined) return '—';
+    if (seconds < 60) return `${seconds} 秒`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes} 分 ${seconds % 60} 秒`;
+    return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
+  };
+  const silent = secondsSince(live?.lastEventAt);
+  /** 一分钟没新事件就已经不正常了：一次模型调用通常十几秒 */
+  const stalled = live?.status === 'running' && silent !== undefined && silent > 90;
 
   const done = plan?.filter((item) => item.status === 'done').length ?? 0;
   const total = plan?.length ?? 0;
@@ -236,6 +301,47 @@ export function MissionChat({
         <SessionView data={session} />
       </div>
 
+      {live && (
+        <div className={`chat-live is-${live.status}${stalled ? ' is-stalled' : ''}`}>
+          {live.status === 'awaiting-approval' && live.approval ? (
+            <>
+              <div className="chat-live-head">
+                <span className="chat-live-dot" />
+                <strong>{t('studio.awaitingApproval')}</strong>
+                <span className="chat-live-age">
+                  {humanAge(secondsSince(live.approval.createdAt))}
+                </span>
+              </div>
+              <p className="chat-live-arg">{approvalSummary(live.approval)}</p>
+              <div className="chat-live-actions">
+                <button
+                  className="button primary"
+                  type="button"
+                  onClick={() => onApprove(true)}
+                >
+                  {t('studio.approve')}
+                </button>
+                <button className="button secondary" type="button" onClick={() => onApprove(false)}>
+                  {t('studio.approveDeny')}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="chat-live-head">
+                <span className="chat-live-dot" />
+                <strong>{live.status === 'queued' ? t('studio.runQueued') : t('studio.runWorking')}</strong>
+                <span className="chat-live-age">
+                  {t('studio.lastActivity')} {humanAge(silent)}
+                  {live.lastTool ? ` · ${live.lastTool}` : ''}
+                </span>
+              </div>
+              {stalled && <p className="chat-live-note">{t('studio.runStalled', { age: humanAge(silent) })}</p>}
+            </>
+          )}
+        </div>
+      )}
+
       <div className="chat-composer">
         <textarea
           ref={textareaRef}
@@ -264,7 +370,7 @@ export function MissionChat({
             <button
               className="button primary chat-send"
               type="button"
-              disabled={!draft.trim() || busy}
+              disabled={!draft.trim() || busy || Boolean(live)}
               onClick={submit}
             >
               {busy ? t('studio.sending') : t('studio.send')}

@@ -44,8 +44,41 @@ export function MissionPage() {
   });
   const sidebarWidth = Math.min(720, Math.max(320, settingsQuery.data?.settings.layout?.sidebarWidth ?? 420));
 
-  /** 最近一轮还在跑：决定发送键是"发送"还是"停止" */
-  const running = agent.data?.active?.status === 'running' || agent.data?.active?.status === 'queued';
+  /**
+   * 这一轮到底在干什么。
+   *
+   * 以前只有 `status === 'running'` 才算"在跑"，于是 `awaiting-approval`（在等人批准）
+   * 被当成"已结束"：发送键亮着、没有任何提示，实际上进程正卡在那儿等人点头。
+   * 现在三种活着的状态都算 live，并把"最后一次活动时间"和"待批请求"一起给到界面。
+   */
+  const activeBatch = agent.data?.active;
+  const activeRun = activeBatch?.candidates?.[0];
+  const liveStatus = activeBatch?.status === 'running'
+    || activeBatch?.status === 'queued'
+    || activeBatch?.status === 'awaiting-approval'
+    ? activeBatch.status
+    : undefined;
+  const pendingApproval = activeRun?.approvals.find((approval) => approval.status === 'pending');
+  const lastEvent = activeRun?.events?.[activeRun.events.length - 1];
+  const live = liveStatus
+    ? {
+        status: liveStatus,
+        ...(activeBatch?.createdAt ? { startedAt: activeBatch.createdAt } : {}),
+        ...(lastEvent?.at ? { lastEventAt: lastEvent.at } : {}),
+        ...(typeof lastEvent?.tool === 'string' ? { lastTool: lastEvent.tool } : {}),
+        ...(pendingApproval
+          ? {
+              approval: {
+                id: pendingApproval.id,
+                tool: pendingApproval.tool,
+                args: pendingApproval.args,
+                createdAt: pendingApproval.createdAt,
+              },
+            }
+          : {}),
+      }
+    : undefined;
+  const running = Boolean(live);
 
   const activityQuery = useQuery({
     queryKey: ['studio', 'activity'],
@@ -146,6 +179,19 @@ export function MissionPage() {
       toast.push((error as Error).message, 'error');
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** 待批请求：允许/拒绝都要立刻刷新，否则界面还停在"需要你确认" */
+  async function decideApproval(allowed: boolean) {
+    const batchId = activeBatch?.id;
+    const runId = activeRun?.id;
+    if (!batchId || !runId || !pendingApproval) return;
+    try {
+      await api.approve(batchId, runId, pendingApproval.id, allowed);
+      await refreshAll();
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
     }
   }
 
@@ -317,7 +363,9 @@ export function MissionPage() {
         onRound={setRoundId}
         model={settingsQuery.data?.settings.model.model ?? ''}
         busy={busy}
-        running={Boolean(running)}
+        running={running}
+        live={live}
+        onApprove={(allowed) => void decideApproval(allowed)}
         onSend={(text) => void send(text)}
         onStop={() => void stop()}
         onSelectRequest={(id) => {

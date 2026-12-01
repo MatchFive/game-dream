@@ -1982,6 +1982,39 @@
 .chat-body { flex: 1; min-height: 0; display: flex; }
 .chat-body .session-view { padding: 8px 12px 10px; }
 
+/**
+ * 实时状态条：贴在输入框上方。
+ *
+ * 三种状态必须一眼分得开——在跑（灰点+秒表）、在等你批（橄榄色+按钮）、
+ * 长时间没动静（橙色 + 一句说明）。这三个以前长得完全一样。
+ */
+.chat-live {
+  display: grid; gap: 6px; padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-2);
+  font: 10px/1.5 var(--sans); color: var(--muted);
+}
+.chat-live-head { display: flex; align-items: center; gap: 6px; }
+.chat-live-head strong { color: var(--text); font-weight: 600; }
+.chat-live-age { margin-left: auto; color: var(--dim); font: 10px var(--mono); }
+.chat-live-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--line-strong);
+  animation: rf-pending-pulse 1.6s ease-in-out infinite;
+}
+.chat-live.is-awaiting-approval { background: color-mix(in srgb, var(--warn, #b8862f) 10%, transparent); }
+.chat-live.is-awaiting-approval .chat-live-dot { background: var(--warn, #b8862f); animation: none; }
+.chat-live.is-awaiting-approval .chat-live-age { color: var(--warn, #b8862f); }
+.chat-live.is-stalled { background: color-mix(in srgb, var(--danger, #a4442f) 8%, transparent); }
+.chat-live.is-stalled .chat-live-dot { background: var(--danger, #a4442f); animation: none; }
+.chat-live-arg {
+  margin: 0; padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere;
+  background: var(--panel); border: 1px solid var(--line);
+  color: var(--text); font: 10px/1.5 var(--mono);
+}
+.chat-live-note { margin: 0; color: var(--danger, #a4442f); font: 10px/1.55 var(--sans); }
+.chat-live-actions { display: flex; gap: 6px; }
+
 .chat-composer { display: grid; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--line); }
 .chat-composer textarea {
   width: 100%; min-height: 48px; max-height: 180px; resize: vertical; padding: 7px 8px;

@@ -367,12 +367,12 @@ export class AgentLoop<TContext> {
               }
             }
             session.appendTool(result.output.slice(0, MAX_TOOL_OUTPUT), call.name, result.ok, call.id);
-            if (guardNote) session.appendUser(guardNote);
+            if (guardNote) session.appendNudge(guardNote, 'guard');
             if (tool && !parseError && !guardNote) {
               // 结果重复太多次（换着花样做无用功）也要说一句
               const injected = guard.after(steps, call.name, args, result);
               if (injected) {
-                session.appendUser(injected);
+                session.appendNudge(injected, 'no-progress');
                 session.recordGuard('no-progress', steps, { tool: call.name });
               }
             }
@@ -389,18 +389,19 @@ export class AgentLoop<TContext> {
           }
           session.record('step/end', steps);
           const decision = options.canFinish();
-          if (maybeNudgeReading()) session.appendUser(READ_NUDGE);
+          if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
           if (canNudgeFinish()) {
             finishNudged = true;
-            session.appendUser(FINISH_NUDGE);
+            session.appendNudge(FINISH_NUDGE, 'finish');
           }
           session.compact(options.compactChars);
           session.checkpoint(`step ${steps}`);
           save();
           if (finishRequested) {
             if (!decision.ok) {
-              session.appendUser(
+              session.appendNudge(
                 `Cannot finish: ${decision.reason ?? 'verification has not passed'}. Fix the project and call verify again.`,
+                'finish-rejected',
               );
               save();
               continue;
@@ -415,8 +416,9 @@ export class AgentLoop<TContext> {
         try {
           action = parseAction(raw);
         } catch (error) {
-          session.appendUser(
+          session.appendNudge(
             `Previous response was invalid: ${(error as Error).message}. Return one JSON action.`,
+            'invalid-action',
           );
           save();
           continue;
@@ -425,8 +427,9 @@ export class AgentLoop<TContext> {
         actions.push(action.tool);
         const tool = tools.find((entry) => entry.name === action.tool);
         if (!tool) {
-          session.appendUser(
+          session.appendNudge(
             `Unknown tool ${action.tool}. Available: ${tools.map((entry) => entry.name).join(', ')}.`,
+            'unknown-tool',
           );
           save();
           continue;
@@ -449,11 +452,11 @@ export class AgentLoop<TContext> {
         }
         session.appendAssistant(raw);
         session.appendTool(result.output.slice(0, MAX_TOOL_OUTPUT), action.tool, result.ok);
-        if (guardNote) session.appendUser(guardNote);
+        if (guardNote) session.appendNudge(guardNote, 'guard');
         if (!guardNote) {
           const injected = guard.after(steps, action.tool, action.args, result);
           if (injected) {
-            session.appendUser(injected);
+            session.appendNudge(injected, 'no-progress');
             session.recordGuard('no-progress', steps, { tool: action.tool });
           }
         }
@@ -467,14 +470,15 @@ export class AgentLoop<TContext> {
 
         idleReads = READ_ONLY.has(action.tool) ? idleReads + 1 : 0;
         const decision = options.canFinish();
-        if (maybeNudgeReading()) session.appendUser(READ_NUDGE);
+        if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
         if (canNudgeFinish()) {
           finishNudged = true;
-          session.appendUser(FINISH_NUDGE);
+          session.appendNudge(FINISH_NUDGE, 'finish');
         }
         if (steps === options.maxSteps - 2) {
-          session.appendUser(
+          session.appendNudge(
             'Step budget is almost exhausted. If the requested demo is complete, run verify and call finish now; do not keep reading files.',
+            'budget',
           );
         }
         session.compact(options.compactChars);
@@ -488,8 +492,9 @@ export class AgentLoop<TContext> {
             continue;
           }
           if (!decision.ok) {
-            session.appendUser(
+            session.appendNudge(
               `Cannot finish: ${decision.reason ?? 'verification has not passed'}. Fix the project and call verify again.`,
+              'finish-rejected',
             );
             save();
             continue;

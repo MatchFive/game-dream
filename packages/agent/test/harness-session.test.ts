@@ -22,6 +22,20 @@ describe('AgentSession', () => {
     ]);
   });
 
+  /**
+   * 框架的提醒（"别再读了"）在存档里要能和用户的话分开。
+   * 以前一律写成 user/message，界面只能显示成"你"，用户以为是自己说的。
+   */
+  it('records harness nudges separately but still sends them as user text', () => {
+    const session = new AgentSession('system', 'build');
+    session.appendNudge('Stop reading files.', 'reading');
+    const events = session.events as Array<{ type: string; content?: string }>;
+    expect(events.filter((event) => event.type === 'system/nudge')).toHaveLength(1);
+    // 协议里只有 user/assistant/tool 三种角色，提醒仍然以 user 身份进上下文
+    const last = session.requestMessages().at(-1);
+    expect(last).toEqual({ role: 'user', content: 'Stop reading files.' });
+  });
+
   it('round-trips a session for resume', () => {
     const session = new AgentSession('system', 'build');
     session.appendAssistant('next');

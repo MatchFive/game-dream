@@ -285,6 +285,12 @@ export function readSessionFile(file: string, limit = 200): SessionTranscript {
       entries.push({ kind: 'user', text });
       continue;
     }
+    if (type === 'system/nudge') {
+      // 框架的提醒：不是用户说的，也不该混在工具里——单独一行说明"系统在纠正 agent"
+      const text = String(event.content ?? '').replace(/\s+/g, ' ').trim();
+      entries.push({ kind: 'notice', text: `系统提示 · ${text.slice(0, 160)}` });
+      continue;
+    }
     if (type === 'assistant/tool_calls') {
       const content = String(event.content ?? '').trim();
       if (content) entries.push({ kind: 'assistant', text: content });

@@ -3,6 +3,14 @@ import type { ChatMessage, ChatToolCall } from '../types.js';
 
 export type SessionEvent =
   | { type: 'user/message'; content: string }
+  /**
+   * 框架自己对模型说的话（"别再读了"、"计划还没写"、"不能收工"）。
+   *
+   * 以前这些都写成 user/message，于是会话里显示成"你"说的话——用户看到
+   * "You have enough context. Stop reading files." 会以为是自己说的，
+   * 也看不出这是系统在纠正 agent。
+   */
+  | { type: 'system/nudge'; content: string; kind?: string }
   | { type: 'assistant/message'; content: string }
   | { type: 'assistant/tool_calls'; content: string; calls: ChatToolCall[] }
   | { type: 'tool/result'; tool: string; ok: boolean; content: string; callId?: string }
@@ -36,6 +44,9 @@ function projectMessages(events: SessionEvent[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   for (const event of events) {
     if (event.type === 'user/message') messages.push({ role: 'user', content: event.content });
+    // 提醒对模型来说仍然是 user 消息（协议里只有 user/assistant/tool 三种角色），
+    // 但存档里区分开，界面上才不必假装是用户说的
+    else if (event.type === 'system/nudge') messages.push({ role: 'user', content: event.content });
     else if (event.type === 'assistant/message') {
       messages.push({ role: 'assistant', content: event.content });
     } else if (event.type === 'assistant/tool_calls') {
@@ -117,6 +128,11 @@ export class AgentSession {
 
   appendUser(content: string): void {
     this.push({ type: 'user/message', content });
+  }
+
+  /** 框架的提醒/纠正：进模型上下文，但不算"用户说的话" */
+  appendNudge(content: string, kind?: string): void {
+    this.push({ type: 'system/nudge', content, ...(kind ? { kind } : {}) });
   }
 
   record(kind: 'turn/start' | 'step/start' | 'step/end', step: number): void {

@@ -85,4 +85,23 @@ describe('session transcript', () => {
     expect(tools[1]).toMatchObject({ tool: 'edit_file', added: 2, removed: 0 });
     expect(tools[2]).toMatchObject({ tool: 'write_file', added: 42, removed: 0 });
   });
+
+  /**
+   * 框架自己的提醒（"别再读了"、"计划还没写"）以前写成 user/message，
+   * 于是界面上显示成"你"说的——用户看到英文的 You have enough context
+   * 会以为是自己的话，也看不出是系统在纠正 agent。
+   */
+  it('shows harness reminders as system notices, not as the user', () => {
+    const root = write([
+      { type: 'user/message', content: '继续，做完这个需求' },
+      { type: 'system/nudge', content: 'You have enough context. Stop reading files.', kind: 'reading' },
+      { type: 'system/nudge', content: 'You have not written a plan yet.', kind: 'plan' },
+    ]);
+    const { entries } = readSessionTranscript(root);
+    expect(entries.filter((entry) => entry.kind === 'user')).toHaveLength(1);
+    const notices = entries.filter((entry) => entry.kind === 'notice');
+    expect(notices).toHaveLength(2);
+    expect(notices[0]?.text).toContain('系统提示');
+    expect(notices[0]?.text).toContain('Stop reading files');
+  });
 });
