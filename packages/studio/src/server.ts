@@ -67,6 +67,8 @@ import {
   listScenes,
   artworkStale,
   loadScene,
+  sceneAttachPrompt,
+  sceneIntegration,
   readEngineOverlay,
   readEngineTilemap,
   editScene,
@@ -1868,6 +1870,36 @@ async function handleApi(
     }
   }
 
+  /**
+   * 生成一条"接进游戏"的需求。
+   *
+   * 工具链不改项目的游戏代码——那是项目自己的活。这里只把该说清楚的写清楚
+   * （加载哪张、怎么缩放、出生点、不能叠的东西、要打的标记），
+   * 交给项目 agent 去做。`start: true` 可以顺手把这一轮跑起来。
+   */
+  const sceneAttachMatch = pathname.match(/^\/api\/scenes\/([^/]+)\/attach$/);
+  if (method === 'POST' && sceneAttachMatch) {
+    try {
+      const body = (await readJson(request)) as { start?: unknown };
+      const plan = sceneAttachPrompt(root, sceneAttachMatch[1]);
+      const created = createRequest(root, plan);
+      let batchId: string | undefined;
+      if (body.start === true) {
+        const batch = await agent.start({ prompt: plan.prompt, requestId: created.id });
+        batchId = batch.id;
+        setRequestStatus(root, created.id, 'running');
+      }
+      json(response, 201, {
+        request: created,
+        stats: requestStats(created),
+        ...(batchId ? { batchId } : {}),
+      });
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+    }
+    return;
+  }
+
   // 素材换过之后重画预览：存下来的 svg 不会自己变
   const sceneRerenderMatch = pathname.match(/^\/api\/scenes\/([^/]+)\/rerender$/);
   if (method === 'POST' && sceneRerenderMatch) {
@@ -2206,8 +2238,13 @@ async function handleApi(
       json(response, 404, { error: 'scene not found' });
       return;
     }
-    // 导出的 tiles.png/props.png 是快照：素材补进来之后没重新导出，游戏里还是旧图
-    json(response, 200, { scene, artStale: artworkStale(root, scene) });
+    // 导出的 tiles.png/props.png 是快照：素材补进来之后没重新导出，游戏里还是旧图；
+    // integrated 则是另一个问题：文件导出了，但游戏代码里根本没引用它
+    json(response, 200, {
+      scene,
+      artStale: artworkStale(root, scene),
+      integrated: sceneIntegration(root, scene.id).integrated,
+    });
     return;
   }
 

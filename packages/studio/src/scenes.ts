@@ -660,16 +660,141 @@ export function exportScene(
   });
   ensureGodotProject(root, scene.name, `res://game/scenes/${id}/scene.tscn`);
   writeSceneIndex(root);
+  const integration = sceneIntegration(root, id);
   return {
     dir,
     files: result.files.length,
-    handoff: result.handoff,
+    handoff: [
+      ...result.handoff,
+      {
+        id: 'integrated',
+        label: '游戏里真的加载了这张图',
+        pass: integration.integrated,
+        detail: integration.integrated
+          ? `项目里有 ${integration.references.length} 处引用`
+          : '还没接入：项目代码里没有引用 game/scenes/' + id + '（导出了文件 ≠ 游戏会用）',
+      },
+    ],
     list: [
       join(dir, 'scene.json'),
       join(dir, 'scene.svg'),
       ...result.files.map((file) => join(dir, file)),
     ],
     summary: result.summary,
+  };
+}
+
+/**
+ * 这张场景有没有被项目真的加载。
+ *
+ * 导出只保证"文件在 game/scenes/<id>/ 里"，不等于"游戏里用上了"。之前就是要人
+ * 自己去翻一遍代码才发现：五张图建好了、导出了，`survivor.gd` 还在用调色板画地面 ——
+ * 于是"换地图"只换了颜色。
+ *
+ * 扫的范围只到 game/ 与 modules/ 里的文本文件，跳过场景自己那个目录。
+ */
+export function sceneIntegration(root: string, id: string): { integrated: boolean; references: string[] } {
+  const needle = `game/scenes/${id}`;
+  /**
+   * 整个 `game/scenes/` 都要跳过：目录里的 README、index.json 都写着
+   * `res://game/scenes/<id>/scene.tscn`，那是**产物自己的自述**，不是"游戏在用"。
+   * 只在项目代码（modules/、game/ 下其余脚本）里找引用才算数。
+   */
+  const skipped = join('game', 'scenes');
+  const hits: string[] = [];
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 6) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === '.godot' || entry.name === '.git' || entry.name === 'imported') continue;
+        if (full.endsWith(skipped)) continue;
+        walk(full, depth + 1);
+        continue;
+      }
+      if (!/\.(gd|tscn|tres|json|godot|cfg)$/.test(entry.name)) continue;
+      try {
+        if (statSync(full).size > 2 * 1024 * 1024) continue;
+        if (readFileSync(full, 'utf8').includes(needle)) hits.push(full);
+      } catch {
+        // 读不了就当没引用
+      }
+    }
+  };
+  for (const top of ['game', 'modules']) {
+    const dir = join(root, top);
+    if (existsSync(dir)) walk(dir, 0);
+  }
+  return { integrated: hits.length > 0, references: hits };
+}
+
+/**
+ * 生成一条"把这张场景接进游戏"的需求文本。
+ *
+ * 工具链不该替项目改游戏代码——那是项目自己的活。能做的把该说的说清楚：
+ * 加载哪张、怎么缩放、出生点在哪、哪些东西不能重复叠、要打什么标记。
+ */
+export function sceneAttachPrompt(root: string, id: string): { title: string; prompt: string } {
+  const scene = loadScene(root, id);
+  if (!scene) throw new Error(`scene not found: ${id}`);
+  const { layout } = scene;
+  const world = { width: layout.bounds.width * layout.tileSize, height: layout.bounds.height * layout.tileSize };
+  const spawn = layout.anchors.find((anchor) => anchor.kind === 'spawn');
+  // 同一个项目里通常不止一张图：把兄弟场景也列出来，agent 才不会只接一张
+  const siblings = listScenes(root)
+    .filter((item) => item.id !== id)
+    .slice(0, 8)
+    .map((item) => {
+      const other = loadScene(root, item.id);
+      const size = other
+        ? `${other.layout.bounds.width}×${other.layout.bounds.height} 格 / ${other.layout.bounds.width * other.layout.tileSize}×${other.layout.bounds.height * other.layout.tileSize}px`
+        : '尺寸未知';
+      return `- ${item.name}：res://game/scenes/${item.id}/scene.tscn（${size}）`;
+    });
+
+  const markers = [
+    `GAMEDREAM_ARENA_SCENE ${id}`,
+    'GAMEDREAM_ARENA_BOUNDS <w>x<h>   场景世界尺寸（像素）',
+    'GAMEDREAM_ARENA_SPAWN <x>,<y>    换图后的出生点（像素）',
+    `GAMEDREAM_ARENA_SWITCH ${id}     切到这张图时`,
+  ];
+  return {
+    title: `把场景「${scene.name}」接进游戏`,
+    prompt: [
+      `把这张场景接进游戏的战斗流程：现在换地图只是换一层颜色，没有加载真实关卡。`,
+      ``,
+      `场景：${scene.name}`,
+      `- 入口：res://game/scenes/${id}/scene.tscn（不要修改这个目录里的任何文件，它是地编资产）`,
+      `- 尺寸：${layout.bounds.width}×${layout.bounds.height} 格，格子 ${layout.tileSize}px，世界 ${world.width}×${world.height}px`,
+      `- 出生点：layout.anchors 里 kind=spawn 的格子 ${spawn ? `(${spawn.at[0]}, ${spawn.at[1]})` : '（没有，用地图中心）'}`,
+      ``,
+      `要求：`,
+      `1. 进入这张地图时实例化上面那个场景作为场地，替换现在"一张地面贴图 + 全屏色罩"的做法。`,
+      `2. 场地铺满可视区域：scale = max(视口宽 / 世界宽, 视口高 / 世界高) 并居中；或者改为 Camera2D 跟随玩家并把镜头限制在场景世界尺寸内。`,
+      `3. 出生点用它自己的 spawn（换算成像素），并夹进玩家可活动的范围内。`,
+      `4. 关掉整屏色罩（alpha ≤ 0.05）；雾/色调只能当氛围，不能靠它区分地图。`,
+      `5. 关卡自带建筑与道具，不要再叠一套程序摆件；原来那套程序地表要隐藏，否则边缘会露出旧图。`,
+      `6. 保留原有 HUD、升级、技能、Boss 阶段、胜负判定，以及所有既有标记。`,
+      ``,
+      `必须真的打印这些标记（无头可查）：`,
+      ...markers.map((line) => `- ${line}`),
+      ``,
+      ...(siblings.length > 0
+        ? [
+            ``,
+            `项目里还有这些同类场景，切图时按同样的方式加载（不要只接一张）：`,
+            ...siblings,
+          ]
+        : []),
+      ``,
+      `验收：check_script 无错；run_game 能跑通并命中上面的标记；原有标记一个都不少。`,
+    ].join(String.fromCharCode(10)),
   };
 }
 

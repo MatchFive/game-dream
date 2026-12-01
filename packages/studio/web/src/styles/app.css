@@ -1351,6 +1351,8 @@
     var(--panel-2);
 }
 .stage-scene-hint { margin: 0; }
+.scene-attach-actions { display: flex; gap: 6px; }
+.scene-attach-actions .button { flex: 1; justify-content: center; }
 .stage-scene-art svg { display: block; width: 100%; height: 100%; }
 
 .hitbox {

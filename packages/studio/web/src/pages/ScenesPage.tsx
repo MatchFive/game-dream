@@ -32,6 +32,7 @@ export function ScenesPage() {
   const [notes, setNotes] = useState('');
   // 素材缺口：缺什么、补到第几张
   const [artTaskId, setArtTaskId] = useState<string>();
+  const [attaching, setAttaching] = useState(false);
   const [artTask, setArtTask] = useState<SceneArtTask>();
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState<{
@@ -99,6 +100,30 @@ export function ScenesPage() {
     }, 2000);
     return () => window.clearInterval(timer);
   }, [artTaskId, selectedId, queryClient, t, toast]);
+
+  /**
+   * 生成"接进游戏"的需求。
+   *
+   * 场景导出完 ≠ 游戏会用：之前五张图都导出了，游戏还在用调色板画地面，
+   * 换地图只换了颜色。这条需求把要改什么、要打哪些标记写清楚，交给项目 agent。
+   */
+  async function attachScene(start: boolean) {
+    if (!active) return;
+    setAttaching(true);
+    try {
+      const result = await api.attachScene(active.id, start);
+      await queryClient.invalidateQueries({ queryKey: ['studio', 'requests'] });
+      toast.push(
+        start
+          ? t('scenes.attachStarted', { title: result.request.title })
+          : t('scenes.attachCreated', { title: result.request.title }),
+      );
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    } finally {
+      setAttaching(false);
+    }
+  }
 
   async function fillArtwork() {
     const kitIdForArt = scene.data?.scene.layout.kitId;
@@ -510,6 +535,33 @@ export function ScenesPage() {
                   {t('scenes.reviewedAt')} {new Date(active.review.at).toLocaleString()}
                 </p>
               )}
+              <div className="eyebrow">{t('scenes.attachTitle')}</div>
+              {scene.data?.integrated ? (
+                <p className="context-path">{t('scenes.attachedOk')}</p>
+              ) : (
+                <>
+                  <p className="stage-stale">{t('scenes.attachMissing')}</p>
+                  <div className="scene-attach-actions">
+                    <button
+                      className="button secondary"
+                      type="button"
+                      disabled={attaching}
+                      onClick={() => void attachScene(false)}
+                    >
+                      {t('scenes.attachPlan')}
+                    </button>
+                    <button
+                      className="button primary"
+                      type="button"
+                      disabled={attaching}
+                      onClick={() => void attachScene(true)}
+                    >
+                      {t('scenes.attachRun')}
+                    </button>
+                  </div>
+                </>
+              )}
+
               <div className="eyebrow">{t('scenes.exportTitle')}</div>
               {scene.data?.artStale && (
                 <p className="stage-stale">

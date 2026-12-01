@@ -202,8 +202,21 @@ export const api = {
     }),
   exportBadcase: (body: { kind: 'issue' | 'unmet'; key: string }) =>
     post<{ export: BadcaseExport }>('/api/scenes/insights/export', body),
-  /** `artStale`：导出的 tiles/props 比素材旧（素材补过但没重新导出） */
-  scene: (id: string) => request<{ scene: StoredScene; artStale?: boolean }>(`/api/scenes/${id}`),
+  /** `artStale`：导出的 tiles/props 比素材旧；`integrated`：游戏代码里有没有引用它 */
+  scene: (id: string) => request<{ scene: StoredScene; artStale?: boolean; integrated?: boolean }>(
+    `/api/scenes/${id}`,
+  ),
+  /**
+   * 生成一条"把这张场景接进游戏"的需求。
+   *
+   * 工具链不改游戏代码；这里只产出需求文本，交给项目 agent 去做。
+   * `start: true` 会顺手把这一轮跑起来。
+   */
+  attachScene: (id: string, start = false) =>
+    post<{ request: { id: string; title: string }; batchId?: string }>(
+      `/api/scenes/${id}/attach`,
+      { start },
+    ),
   buildScene: (body: { prompt?: string; spec?: unknown; kitId?: string; preset?: 'center' | 'twin' | 'ring' | 'grid' | 'highstreet'; seed?: number; attempts?: number; requestId?: string }) =>
     post<{ scene: StoredScene; finished: boolean; failure?: string }>('/api/scenes', body),
   /** 套件素材盘点：缺哪些 prefab / 道具 / 地形 */
