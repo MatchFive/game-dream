@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { AgentManager } from '../src/agent.js';
+import { AgentManager, DEFAULT_MAX_STEPS } from '../src/agent.js';
 import { startStudioServer, type StudioServerHandle } from '../src/server.js';
 
 let studio: StudioServerHandle | undefined;
@@ -27,11 +27,12 @@ const sessionOut = arg('session-out');
 const resume = process.argv.includes('--resume');
 const maxTokens = arg('max-tokens');
 const maxCost = arg('max-cost');
+const maxSteps = arg('max-steps');
 let seq = Number(arg('event-seq-start', '0')) || 0;
 const write = (event) => appendFileSync(eventsFile, JSON.stringify({ seq: ++seq, at: new Date().toISOString(), runId, ...event }) + '\\n', 'utf8');
 const separator = process.argv.indexOf('--');
 const prompt = separator >= 0 ? process.argv.slice(separator + 1).join(' ') : '';
-write({ type: 'run/start', prompt, artDir, sessionOut });
+write({ type: 'run/start', prompt, artDir, sessionOut, maxSteps });
 if (maxCost) {
   const limit = Number(maxCost);
   write({ type: 'run/budget', kind: 'cost', limit, used: limit + 0.01 });
@@ -718,6 +719,34 @@ it('puts the request back to open when a round fails', async () => {
   }
   expect(status).toBe('open');
 }, 30_000);
+
+it('runs with the fuse budget, not the old 24-step cap', async () => {
+  /**
+   * CLI 的步数熔断早就放到 400，Studio 这边还停在 24 并二次压到 64——
+   * 于是同一条任务在 CLI 能跑完，在 Studio 里 24 步就断。
+   */
+  const root = mkdtempSync(join(tmpdir(), 'gamedream-studio-agent-steps-'));
+  const cliEntry = fakeAgent(root);
+  studio = await startStudioServer({ projectDir: root, workspaceDir: root, port: 0, cliEntry });
+  const started = await fetch(`${studio.url}/api/agent/start`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt: 'fixture steps', candidates: 1 }),
+  });
+  expect(started.status).toBe(202);
+
+  let runStart: { maxSteps?: string } | undefined;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const data = await getAgent(studio.url);
+    runStart = data.batches[0]?.candidates[0]?.events.find(
+      (event) => event.type === 'run/start',
+    ) as { maxSteps?: string } | undefined;
+    if (runStart?.maxSteps) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect(Number(runStart?.maxSteps)).toBe(DEFAULT_MAX_STEPS);
+  expect(Number(runStart?.maxSteps)).toBeGreaterThan(64);
+});
 
 it('files every round under its own session file', async () => {
   /**

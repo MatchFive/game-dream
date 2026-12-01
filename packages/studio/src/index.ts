@@ -9,6 +9,7 @@ export {
 } from './server.js';
 export {
   AgentManager,
+  DEFAULT_MAX_STEPS,
   type AgentApproval,
   type AgentBackup,
   type AgentBatch,

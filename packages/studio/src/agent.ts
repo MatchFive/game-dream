@@ -142,11 +142,20 @@ export interface AgentRun {
 }
 
 /**
- * 一局"建到能跑"要读文件、改文件、验证、修错，12 步不够：
- * 实测 12 步全花在读文件上，验证已经过了却没走到 finish 就被判失败。
- * 24 步给"读 → 改 → 验 → 修一次"留出余量。
+ * 步数**熔断**，不是业务上限。
+ *
+ * 判环交给 LoopGuard（同参重复 / 周期环 / 无进展注入）；这个值只防止代码 bug
+ * 造成真死循环把额度烧光，正常任务不该跑到这里。
+ *
+ * 曾经是 24（"读 → 改 → 验 → 修一次"的经验值），而 CLI 早就放宽到 400——
+ * 但 Studio 这边没跟着改，还在 `Math.min(64, …)` 上又收紧一次。结果：CLI 里能跑
+ * 完的任务，在 Studio 里 24 步就断，用户看到"步数用尽 · 未完成"。
+ * 两个值必须一致，`packages/cli/test/agent-budget.test.ts` 盯着这件事。
  */
-export const DEFAULT_MAX_STEPS = 24;
+export const DEFAULT_MAX_STEPS = 400;
+
+/** 调用方显式要求时的上限：比默认高可以，但不能无限 */
+const MAX_STEP_CEILING = 2000;
 
 export interface AgentBatch {
   id: string;
@@ -497,7 +506,7 @@ export class AgentManager {
     if (prompt.length > 6000) throw new Error('prompt is limited to 6000 characters');
     if (!this.cliEntry) throw new Error('agent CLI entry is not configured');
     const count = clampCandidates(input.candidates);
-    const maxSteps = Math.max(1, Math.min(64, Number(input.maxSteps) || DEFAULT_MAX_STEPS));
+    const maxSteps = Math.max(1, Math.min(MAX_STEP_CEILING, Number(input.maxSteps) || DEFAULT_MAX_STEPS));
     const maxTokens = optionalTokenLimit(input.maxTokens);
     const maxPromptTokens = optionalTokenLimit(input.maxPromptTokens);
     const maxCostUsd = optionalCostLimit(input.maxCostUsd);
@@ -586,11 +595,19 @@ export class AgentManager {
     if (!['failed', 'canceled', 'budget-exceeded'].includes(previous.status)) {
       throw new Error('only failed, canceled, or budget-exceeded batches can be retried');
     }
+    /**
+     * 老批次里存的 24 是被旧上限压过的，不是谁选的值——继承下去等于永远 24 步。
+     * 只有明显高于旧上限的（调用方真的指定过）才沿用。
+     */
+    const LEGACY_CAPPED_STEPS = 64;
+    const inheritedSteps = previous.maxSteps && previous.maxSteps > LEGACY_CAPPED_STEPS
+      ? previous.maxSteps
+      : undefined;
     const batch = await this.start({
       prompt: previous.prompt,
       provider: previous.provider,
       skill: previous.skill,
-      maxSteps: previous.maxSteps,
+      maxSteps: inheritedSteps,
       maxTokens: previous.maxTokens,
       maxPromptTokens: previous.maxPromptTokens,
       maxCostUsd: previous.maxCostUsd,
@@ -788,7 +805,10 @@ export class AgentManager {
       join(this.root, '.mcp.json'),
       join(this.root, '.commandcode', 'mcp.json'),
     ].filter((path, index, all) => existsSync(path) && all.indexOf(path) === index);
-    const maxSteps = Math.max(1, Math.min(64, Number(input.maxSteps) || batch.maxSteps || DEFAULT_MAX_STEPS));
+    const maxSteps = Math.max(
+      1,
+      Math.min(MAX_STEP_CEILING, Number(input.maxSteps) || batch.maxSteps || DEFAULT_MAX_STEPS),
+    );
     const maxTokens = optionalTokenLimit(input.maxTokens ?? batch.maxTokens);
     const maxPromptTokens = optionalTokenLimit(input.maxPromptTokens ?? batch.maxPromptTokens);
     const maxCostUsd = optionalCostLimit(input.maxCostUsd ?? batch.maxCostUsd);

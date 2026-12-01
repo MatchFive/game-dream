@@ -132,6 +132,7 @@
 | AS18 | 素材入库（阶段 1）：`POST /api/library/ingest` 复制→切分→打标签→合并索引；`labelPrompt` 支持 hint 并强调以像素为准；`pickSprites` 碎片退回整张；已入库默认跳过（`force` 重算）。实测 3 张 13.4s、标签准确且不盲从 prompt | Done |
 | AS17 | 任务页：需求列表默认收起（`☰`，localStorage 记忆，收起时栅格改两列）；左栏宽度进设置（`layout.sidebarWidth` 320–720，默认 420） | Done |
 | AS19 | 素材入库（阶段 2）：画布多选（Shift/框选 → `onSelectionChange` → `selectedIds`）+ 批量工具条「入库 N」；节点操作条加「入库」；新增 `kind:'ingest'` 节点（缩略图 + 排队/切分打标签/`N 个精灵已入库`/失败可重试，多对一 `sourceIds` 连线）；入库中关页面会在重开时标成「被中断」，`重试` 走跳过分支（0.02s）、`重算` 才 `force`；这些状态改成立即落盘（debounce 会被页面关闭带走） | Done |
+| AS29 | 步数熔断只有一份：CLI 早已放宽到 400，Studio 的 `AgentManager` 还留着自己的 24 并 `Math.min(64, …)` 二次收紧——同一条任务在 CLI 能跑完、在 Studio 24 步就断。改成 400（与 CLI 一致），上限抬到 2000；`retry` 不再继承老批次里被压出来的 24；新增 `packages/cli/test/agent-budget.test.ts` 钉住两处常量一致；文案改「步数熔断（防死循环）」 | Done |
 | AS28 | 一轮结束要说一声：`AgentManager.onBatchEnd` → 服务端把关联需求从 `running` 退回 `open`（成功留给用户接受）；聊天区无活跃批次时显示结果条（失败原因/步数/被拒的工具/重跑这一轮）；`live` 不再只认 `/api/agent.active`，重启后仍能在 `batches` 里找回卡在 awaiting-approval 的那一批（优先本需求的） | Done |
 | AS27 | 「它到底在干什么」：live 状态覆盖 `queued/running/awaiting-approval`；对话区实时状态条（待批准=工具+参数+允许/拒绝、运行中=最近活动秒表+当前工具、排队中），90 秒无事件判为可能卡住；有 live 时禁用发送、按钮变停止。另新增 `system/nudge` 事件：框架提醒不再冒充「你」说的话 | Done |
 | AS26 | 编辑后重新校验：`scene/revalidate.ts` 从落盘 layout 反推可走栅格（只标水/墙/崖/建筑，不画路；坡道压过崖壁），从出生点做连通域，跑 `validateScene`；`editScene` 改完立刻重跑，**新增的 blocked-entrance / unreachable / interaction-blocked 直接拒绝落盘**（本来就有的问题不怪这次编辑）；界面横幅改「已重新校验：走得到」/「没通过：<codes>」。5 个真实场景重算与原 validation 完全一致 | Done |
