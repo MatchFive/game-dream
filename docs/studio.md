@@ -419,6 +419,26 @@ The approval card's **Always allow** action writes
 Future runs pass the file through `dream develop --permissions`; the server does
 not inject the default `--ask-tool scaffold,mcp` once the policy file exists.
 
+### Execution analysis
+
+Every round is scored from the persisted facts alone (no model call, no project
+writes): tool success rate, wasted-call breakdown (read budget, duplicate calls,
+guessed paths, missing templates, script errors, ...), real vs toolchain-mirror
+writes, first-change step, outcome distribution, and verification gates.
+
+The stage's **Analysis** tab renders `GET /api/agent/metrics`; it can switch
+between all rounds and the current request only. The same numbers are available
+from the CLI, and the exit code is `4` when any high-severity finding exists:
+
+```bash
+gamedream report --path <project> [--request <id>] [--limit <n>] [--json]
+```
+
+Definitions, thresholds, the 2026-12-01 baseline, and the maintenance rules live
+in `docs/design/agent-metrics.md`. When a metric changes, change it in
+`packages/studio/src/agent-metrics.ts` first — the CLI, the HTTP route, and the
+tab all read that one implementation.
+
 ### MCP and skills
 
 `dream develop` and the Studio Agent support multiple MCP servers and multiple
@@ -569,6 +589,7 @@ binding.
 | `POST /api/agent/policy` | Persist a tool mode (`allow`, `ask`, or `deny`) or the default mode |
 | `POST /api/agent/policy/rules` | Append an argument/path-prefix approval rule |
 | `DELETE /api/agent/policy/rules/:index` | Delete an approval rule |
+| `GET /api/agent/metrics?request=&limit=` | Agent execution metrics (tool success rate, wasted calls, outcomes, gates) + findings |
 | `GET /api/agent/events` | Server-Sent Events snapshots of Agent state |
 | `POST /api/agent/start` | Start `dream develop` with 1–3 candidates and approval events |
 | `POST /api/agent/batches/:id/cancel` | Stop the running Agent children |

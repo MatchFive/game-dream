@@ -23,7 +23,7 @@
 当前验证基线：
 
 - `pnpm typecheck` / `pnpm build`：exit `0`
-- 全量测试：**308 passed / 15 skipped**
+- 全量测试：**704 passed / 15 skipped**
 - Agent focused tests：**20 passed**
 - 真实 Godot runtime：`G1=pass`、`G2=pass`、`G3=pass`、`engine=present`
 - 真实 Unity 6000.6.9f1：EditorVerifier、Windows build、runtime smoke、截图、BGM smoke **4/4 pass**
@@ -120,37 +120,45 @@
 
 | ID | 事项 | 验收标准 | 状态 |
 |---|---|---|---|
+| AS39 | 空转治理：读预算改为**只警告不拦截**（内容照给）；新增空转早停（连续 30 步无成功写入 → `turn/end reason=stalled`、界面「空转早停」）；`todo_write` 不再重置空转计数（现场靠它刷了 21 次预算）；`turn/end` / `report` 带 `stopReason` | 连续 12 步读不同文件全部返回内容且第 10 步起带 `[warning]`；连续多步只读不写 → `stalled=true`；读+todo+读 仍累加 | Done |
+| AS40 | 路径与镜像：`read_file`/`edit_file` 的 `not a file` 带**最近候选路径**（镜像前缀自动换真身）；写工具**拒绝** `.gamedream/modules`、`.gamedream/templates` 并给出 `modules/<id>/` 真实路径；`scaffold` noop 顺手从 skill kit 补回缺失镜像（compose 不再永久 ENOENT）；`compose` 缺镜像时给可操作报错 | 读镜像路径能拿到真身；镜像写入被拒且文件确实未创建；镜像缺失时 scaffold 后 compose 可用 | Done |
+| AS41 | 上下文与重跑：`compact` 从 events 合成**工作日志**（改过哪些文件 +a −b、最近 gate、当前计划）；`retry` 用 `previousRoundHandoff` 把上一轮改动与停止原因写进 prompt，并要求优先改已有文件；收工提醒由"只发一次"改为按间隔重提（实测 8 轮闸门全过却只调 3 次 finish） | 压缩后仍能看到已改文件与计划；重跑 prompt 含上一轮文件清单；长轮次出现 ≥2 次 finish 提醒 | Done |
+| AS42 | 执行分析体系：`packages/studio/src/agent-metrics.ts` 汇总工具成功率、空转分类、有效 vs 镜像写入、首改步数、结局、闸门，输出按严重度排序的诊断；入口 `gamedream report`（`--request/--limit/--json`，high 项退出码 4）、`GET /api/agent/metrics`、舞台「分析」页签；同时修 `SessionTranscript.changes`（流水截断导致 8 个文件报成 1 个） | 三处入口同一套口径；报告能复算出基线数字；截断不影响统计并显式标注 | Done |
+| AS43 | 交付纪律：闸门全过且改动过文件时允许 `finish`，未勾计划只提示不拦（现在卡在 `plan.isComplete()` → 8 轮闸门全过却收不了工） | 这些轮次能跑到 `finish`；总结里列出未勾项；同需求收工率 ≥60% | Next |
+| AS44 | 写坏回滚：`write_file` 先写临时文件跑 `check_script`，失败则保留旧版本并把具体错误回给模型 | 写坏不再让项目停在"不可运行"状态；回滚事件进会话与审计 | Next |
+| AS45 | 工具按项目状态裁剪：kit 镜像缺失时 `compose` 不进工具列表（而不是调用后报错） | 同一项目里 `compose` 调用数为 0；镜像修好后自动恢复 | Backlog |
+| AS46 | 项目地图注入：任务开始时给"顶层目录 + 各模块入口文件"，减少盲目探索 | 平均 `firstChangeStep` ≤ 12（基线 27） | Backlog |
 | AS7 | ComfyUI 工作流目录 | 一个工作流一个 JSON（name/description/kind/graph/bindings），UI 选择，Agent 可保存；旧单文件 fallback | Done |
-| AS9 | 素材画布迁 React Flow（v13）：节点=React 组件（图片+prompt 摘要+label），parentId→虚线 Edge；拖拽 `onNodeDragStop` 回写坐标；NodeToolbar 选中浮出 编辑/去背景/删除；就地编辑面板（最小 320px，Ctrl+Enter 提交）；Shift 多选/框选/Delete 删除；按代际整理 | Done |
-| AS10 | 画布编辑能力：NodeResizer 拖边缘改宽度（只提交 width，高度由图片比例带出，120–560）；拖动吸附 16px 网格；小地图仅在节点 > 12 时出现（少量节点时视口遮罩会盖满缩略图） | Done |
-| AS11 | 画布：节点「变体 ×4」（图生图出 4 个兄弟，保证风格一致）；视口归画布所有（ref 暴露 `fitAll`/`center`/`focusIfOutside`），删掉页面侧遗留的 transform/canvasRef；生成后仅在视野外才挪视野 | Done |
-| AS12 | 命名：生成时按内容起名（`deriveTitle` 取第一句、分层剥祈使语/动词/量词，拉丁文按词边界截），`POST /api/generate` 接 `name` 一路带到素材名；派生节点拼 `父名_去背景/_变体/_编辑`；`uniqueTitle` 防重名；双击节点名可改（只改标题不动文件名）；老节点载入时按 prompt 补名 | Done |
-| AS13 | 画布三修：编辑面板改绝对定位（不再撑宽节点）；`findFreeSpot()` 生成/手动加入都做碰撞避让（占位高度按请求宽高比估，缺省方图 286）；生成即放占位节点（虚线+呼吸点+「生成中…」），轮询回写状态、出图填图、失败标红，占位不落盘 | Done |
-| AS14 | 执行过程可见：`readSessionTranscript()` + `/api/session`，前端 `SessionView` 按序列 用户消息 / 工具调用（参数摘要、点开看输出、失败标红）/ 结束原因，自动滚到底；中栏改「运行记录 / 验证日志」页签。**同时修 turn 收尾**：`DEFAULT_MAX_STEPS` 24→60，`READ_LIMIT` 24→10（原本与预算相等，闸门永不触发），只读提醒改为可重复触发；`turn/end` 记 `finished/max-steps/budget/stopped` | Done |
-| AS15 | 任务页重构：中栏「运行记录 / 预览」双页签（默认运行记录）；左栏只做请求列表（去掉重复的计划展开，只留 3/6 进度）；右栏只留计划（全列、内部滚动）+ 验收标记（按第一段分组，91→23 组），删掉与表头重复的「最近执行」；日志行改紧凑单行 | Done |
-| AS16 | 循环治理：`LoopGuard`（同参重复回放 / 周期环 / 无进展注入），`DEFAULT_MAX_STEPS` 60→400 改为熔断，`guard/fire` 落盘并在运行记录里显示；单测 9 条 | Done |
-| AS18 | 素材入库（阶段 1）：`POST /api/library/ingest` 复制→切分→打标签→合并索引；`labelPrompt` 支持 hint 并强调以像素为准；`pickSprites` 碎片退回整张；已入库默认跳过（`force` 重算）。实测 3 张 13.4s、标签准确且不盲从 prompt | Done |
-| AS17 | 任务页：需求列表默认收起（`☰`，localStorage 记忆，收起时栅格改两列）；左栏宽度进设置（`layout.sidebarWidth` 320–720，默认 420） | Done |
-| AS19 | 素材入库（阶段 2）：画布多选（Shift/框选 → `onSelectionChange` → `selectedIds`）+ 批量工具条「入库 N」；节点操作条加「入库」；新增 `kind:'ingest'` 节点（缩略图 + 排队/切分打标签/`N 个精灵已入库`/失败可重试，多对一 `sourceIds` 连线）；入库中关页面会在重开时标成「被中断」，`重试` 走跳过分支（0.02s）、`重算` 才 `force`；这些状态改成立即落盘（debounce 会被页面关闭带走） | Done |
-| AS32 | 素材查看/删除：缩略图路由允许子目录（原来 `([^/]+)` + pathname 已 decode → `ingested/` 下的图全部 404，"生成的素材看不见"的真正原因）；`libraryThumbnail`/`setSpritePrefab` 一律按**读到的索引**读写（配了素材库就写共享索引）；详情面板加大图遮罩（像素图整数倍放大）、打开原图、删除（生成素材删文件+索引全部块；原始图集只移除索引那一块） | Done |
-| AS38 | OOM 真凶：`/api/agent` 一次回 **22.5MB**（每批 600 事件 × 8KB 工具输出，前端每秒拉）→ 轮询快照只带最近 60 条 + `run/start`、正文压 400 字、最多 8 批，响应降到 **139KB**；实测跑到 389 事件时内存 124→131MB | Done |
-| AS37 | Studio 跑一轮 27 分钟 OOM：`readRun` 每 300ms 全量 parse 数 MB 的事件日志 → 改增量读（字节游标、只认完整行）+ 入内存前截断 8KB + 事件数组只留最近 600 条；`readSessionFile` 按 size+mtime 缓存；崩溃重启后校验 pid，死进程的批次标 `failed`（否则永远显示进行中） | Done |
-| AS36 | 导出了 ≠ 游戏在用：导出交接多一条 `游戏里真的加载了这张图`（扫项目代码，跳过 `game/scenes/` 产物目录，避免 README/index.json 自述造成误判）；场景页「接进游戏」块 + `sceneAttachPrompt` 生成接入需求（入口/尺寸/出生点/缩放/标记/兄弟场景/不许改地编资产），可只建需求或直接交给项目 agent；`POST /api/scenes/:id/attach {start}` | Done |
-| AS35 | 游戏内真正换图：`survivor.gd` 实例化 `game/scenes/<id>/scene.tscn`（视口铺满、居中、撤色罩、隐藏程序搭的旧图层、出生点取 anchors、摘掉无头自检脚本）；新增 `spec.terrain` 地形换皮，导出与预览都按换后的瓦片生成；五张图分别是草地/黄沙/暗石路/岩石 | Done |
-| AS34 | 「这场景预览是个啥」：场景页签加说明（俯视布局预览 ≠ 游戏画面）与浅底棋盘；演武场实现 `spec.water`（四角找空地挖水塘，尺寸由大到小试，进 `lots(water)` 并过闸门）；水面渲染压调色板水色 + 描岸线；单场景接口返回 `artStale`（素材比导出新），场景页提示"重新导出一次" | Done |
-| AS33 | 场景素材按素材库铺图：`renderSceneSvg` 支持地形 pattern 与道具贴图（预览与导出一致）；`scene-art.planKitArtwork` 按索引把 prefab/prop/tile 裁进 kit 目录（宁缺勿错：组合件扣分、露天构件排除），缺的进缺口列表；Scenes 页显示缺口并可「生成缺失素材」——ComfyUI 串行生成、地形不透明、逐张报进度、跑完重画预览；CLI `scene build --out` 的 scene.svg 也带素材 | Done |
-| AS31 | 本轮总结：`readSessionFile` 解析 `finish` 参数（summary + acceptance[{item,evidence}]）成 `transcript.finish`；`RoundSummary` 卡片贴在会话末尾——总结正文（去 markdown、6 行折叠）、验收项（点开看证据）、改动文件清单（按文件聚合 `+N −M`）；没跑到 finish 的轮次只列事实不编总结 | Done |
-| AS30 | 「又停了」三修：`retry` 继承 `requestId`（重跑那一轮的会话/结果条/需求状态才串得上）；"最近一轮"按 `retryOf` 也算本需求的批次；头部状态以实际结果为准（在跑 / 已完成·待确认 / 上一轮失败）；窄屏任务页保持两栏+定高（原先把 `mission-grid` 塌成单栏且 `height:auto`，长会话把舞台撑到 5000px，预览图被居中到看不见）；失败原因改成 `步数熔断 N/M` / `验收未通过：G2` / `还缺标记：…` | Done |
-| AS29 | 步数熔断只有一份：CLI 早已放宽到 400，Studio 的 `AgentManager` 还留着自己的 24 并 `Math.min(64, …)` 二次收紧——同一条任务在 CLI 能跑完、在 Studio 24 步就断。改成 400（与 CLI 一致），上限抬到 2000；`retry` 不再继承老批次里被压出来的 24；新增 `packages/cli/test/agent-budget.test.ts` 钉住两处常量一致；文案改「步数熔断（防死循环）」 | Done |
-| AS28 | 一轮结束要说一声：`AgentManager.onBatchEnd` → 服务端把关联需求从 `running` 退回 `open`（成功留给用户接受）；聊天区无活跃批次时显示结果条（失败原因/步数/被拒的工具/重跑这一轮）；`live` 不再只认 `/api/agent.active`，重启后仍能在 `batches` 里找回卡在 awaiting-approval 的那一批（优先本需求的） | Done |
-| AS27 | 「它到底在干什么」：live 状态覆盖 `queued/running/awaiting-approval`；对话区实时状态条（待批准=工具+参数+允许/拒绝、运行中=最近活动秒表+当前工具、排队中），90 秒无事件判为可能卡住；有 live 时禁用发送、按钮变停止。另新增 `system/nudge` 事件：框架提醒不再冒充「你」说的话 | Done |
-| AS26 | 编辑后重新校验：`scene/revalidate.ts` 从落盘 layout 反推可走栅格（只标水/墙/崖/建筑，不画路；坡道压过崖壁），从出生点做连通域，跑 `validateScene`；`editScene` 改完立刻重跑，**新增的 blocked-entrance / unreachable / interaction-blocked 直接拒绝落盘**（本来就有的问题不怪这次编辑）；界面横幅改「已重新校验：走得到」/「没通过：<codes>」。5 个真实场景重算与原 validation 完全一致 | Done |
-| AS25 | 场景人工微调（U1 第一刀）：场景页签里直接拖建筑（pointer 拖拽，松手按格提交）、属性面板改门朝向（北/东/南/西）；`POST /api/scenes/:id/edit` 做几何校验（出界/压房子/压城墙/压水），重算 `entrance` 与交互点、重渲染 SVG、写 `origin=human-edit` 的 trace；场景被打上 `edited`，界面把"通过"标成"校验已过期"。**有意不重跑导航**（`walkable` 是求解期栅格，反推会过于乐观） | Done |
-| AS24 | 任务页 v2（阶段 4）：`text-diff.ts` 算行级增删（剥头尾 + 滚动 LCS，>4000 行退回多重集差）；`write_file`/`edit_file` 输出带 `(+18 −4 lines)` / `(new file, +N lines)`；转录解析出 `added/removed`，会话行尾显示 `+N −M`。**整份 diff 有意不进工具输出**（每步几千 token 的固定开销），要看得从工程侧另存 | Done |
-| AS23 | 任务页 v2（阶段 2：多轮分段）：`develop --session-out` 指定会话文件；Studio 每轮写 `.gamedream/studio/sessions/<runId>.json` + `.meta.json{requestId,prompt,startedAt}`；`GET /api/session?request&round` 返回轮次列表与单轮记录（无归档时退回老单文件）；对话头部轮次下拉，发送后回最新轮。**有意不用 `--resume` 串联**：历史动辄几百 KB、一轮压缩三次，不如每轮从工程现状重开 | Done |
-| AS22 | 任务页 v2（阶段 1+3）：两栏（左对话 `MissionChat` / 右产物 `MissionStage`）；左栏头部=☰需求抽屉+标题+⋯菜单（编辑/接受/退回）+进度条，主体=SessionView，底部输入框（Enter 发送 / Shift+Enter 换行 / 运行中变停止，发一句不新建需求）；右栏三页签「预览 / 场景 / 验证」；删掉需求卡、执行大按钮、在场景页打开、顶栏刷新与 7 处死样式。**`自动执行` 开关有意未做**（没有消息存储，做出来是假开关） | Done |
-| AS21 | 素材画风预设：生成栏加一行画风 chips（不限 / 水墨国风 / 工笔重彩 / 像素图块 / 卡通贴纸 / 等距斜视 / 厚涂插画），选中拼成 `描述\n风格：<短语>` 并把 `negative` 一起送给工作流；命名取**不带风格**的描述（否则标题变成"青瓦民居风格中国水墨画风格矿物颜料"）；派生操作（编辑/变体/去背景）沿用原节点画风而不是生成栏当前值；`withStyle` 幂等（剥了再拼），老节点用 `styleIdOfPrompt` 从提示词认回画风 | Done |
-| AS20 | agent 看得见素材（阶段 3）：`list_art` 有索引就按"图集 + 精灵(kind/label/tags)"列，没索引才退回列 PNG；`find_art` 返回**绝对路径**+rect+label（下一步 `import_art` 直接可用）；索引解析顺序 `--art-index` > `<素材库>/.gamedream-index.json` > `<out>/.gamedream/art-index.json`；Studio 把 `settings.art.library` 通过 `GAMEDREAM_ART_DIR` → `--art-dir` 传给 develop（此前一个参数都不传，`list_art` 永远 "not configured"） | Done |
+| AS9 | 素材画布迁 React Flow（v13）：节点=React 组件（图片+prompt 摘要+label），parentId→虚线 Edge；拖拽 `onNodeDragStop` 回写坐标；NodeToolbar 选中浮出 编辑/去背景/删除；就地编辑面板（最小 320px，Ctrl+Enter 提交）；Shift 多选/框选/Delete 删除；按代际整理 || Done |
+| AS10 | 画布编辑能力：NodeResizer 拖边缘改宽度（只提交 width，高度由图片比例带出，120–560）；拖动吸附 16px 网格；小地图仅在节点 > 12 时出现（少量节点时视口遮罩会盖满缩略图） || Done |
+| AS11 | 画布：节点「变体 ×4」（图生图出 4 个兄弟，保证风格一致）；视口归画布所有（ref 暴露 `fitAll`/`center`/`focusIfOutside`），删掉页面侧遗留的 transform/canvasRef；生成后仅在视野外才挪视野 || Done |
+| AS12 | 命名：生成时按内容起名（`deriveTitle` 取第一句、分层剥祈使语/动词/量词，拉丁文按词边界截），`POST /api/generate` 接 `name` 一路带到素材名；派生节点拼 `父名_去背景/_变体/_编辑`；`uniqueTitle` 防重名；双击节点名可改（只改标题不动文件名）；老节点载入时按 prompt 补名 || Done |
+| AS13 | 画布三修：编辑面板改绝对定位（不再撑宽节点）；`findFreeSpot()` 生成/手动加入都做碰撞避让（占位高度按请求宽高比估，缺省方图 286）；生成即放占位节点（虚线+呼吸点+「生成中…」），轮询回写状态、出图填图、失败标红，占位不落盘 || Done |
+| AS14 | 执行过程可见：`readSessionTranscript()` + `/api/session`，前端 `SessionView` 按序列 用户消息 / 工具调用（参数摘要、点开看输出、失败标红）/ 结束原因，自动滚到底；中栏改「运行记录 / 验证日志」页签。**同时修 turn 收尾**：`DEFAULT_MAX_STEPS` 24→60，`READ_LIMIT` 24→10（原本与预算相等，闸门永不触发），只读提醒改为可重复触发；`turn/end` 记 `finished/max-steps/budget/stopped` || Done |
+| AS15 | 任务页重构：中栏「运行记录 / 预览」双页签（默认运行记录）；左栏只做请求列表（去掉重复的计划展开，只留 3/6 进度）；右栏只留计划（全列、内部滚动）+ 验收标记（按第一段分组，91→23 组），删掉与表头重复的「最近执行」；日志行改紧凑单行 || Done |
+| AS16 | 循环治理：`LoopGuard`（同参重复回放 / 周期环 / 无进展注入），`DEFAULT_MAX_STEPS` 60→400 改为熔断，`guard/fire` 落盘并在运行记录里显示；单测 9 条 || Done |
+| AS18 | 素材入库（阶段 1）：`POST /api/library/ingest` 复制→切分→打标签→合并索引；`labelPrompt` 支持 hint 并强调以像素为准；`pickSprites` 碎片退回整张；已入库默认跳过（`force` 重算）。实测 3 张 13.4s、标签准确且不盲从 prompt || Done |
+| AS17 | 任务页：需求列表默认收起（`☰`，localStorage 记忆，收起时栅格改两列）；左栏宽度进设置（`layout.sidebarWidth` 320–720，默认 420） || Done |
+| AS19 | 素材入库（阶段 2）：画布多选（Shift/框选 → `onSelectionChange` → `selectedIds`）+ 批量工具条「入库 N」；节点操作条加「入库」；新增 `kind:'ingest'` 节点（缩略图 + 排队/切分打标签/`N 个精灵已入库`/失败可重试，多对一 `sourceIds` 连线）；入库中关页面会在重开时标成「被中断」，`重试` 走跳过分支（0.02s）、`重算` 才 `force`；这些状态改成立即落盘（debounce 会被页面关闭带走） || Done |
+| AS32 | 素材查看/删除：缩略图路由允许子目录（原来 `([^/]+)` + pathname 已 decode → `ingested/` 下的图全部 404，"生成的素材看不见"的真正原因）；`libraryThumbnail`/`setSpritePrefab` 一律按**读到的索引**读写（配了素材库就写共享索引）；详情面板加大图遮罩（像素图整数倍放大）、打开原图、删除（生成素材删文件+索引全部块；原始图集只移除索引那一块） || Done |
+| AS38 | OOM 真凶：`/api/agent` 一次回 **22.5MB**（每批 600 事件 × 8KB 工具输出，前端每秒拉）→ 轮询快照只带最近 60 条 + `run/start`、正文压 400 字、最多 8 批，响应降到 **139KB**；实测跑到 389 事件时内存 124→131MB || Done |
+| AS37 | Studio 跑一轮 27 分钟 OOM：`readRun` 每 300ms 全量 parse 数 MB 的事件日志 → 改增量读（字节游标、只认完整行）+ 入内存前截断 8KB + 事件数组只留最近 600 条；`readSessionFile` 按 size+mtime 缓存；崩溃重启后校验 pid，死进程的批次标 `failed`（否则永远显示进行中） || Done |
+| AS36 | 导出了 ≠ 游戏在用：导出交接多一条 `游戏里真的加载了这张图`（扫项目代码，跳过 `game/scenes/` 产物目录，避免 README/index.json 自述造成误判）；场景页「接进游戏」块 + `sceneAttachPrompt` 生成接入需求（入口/尺寸/出生点/缩放/标记/兄弟场景/不许改地编资产），可只建需求或直接交给项目 agent；`POST /api/scenes/:id/attach {start}` || Done |
+| AS35 | 游戏内真正换图：`survivor.gd` 实例化 `game/scenes/<id>/scene.tscn`（视口铺满、居中、撤色罩、隐藏程序搭的旧图层、出生点取 anchors、摘掉无头自检脚本）；新增 `spec.terrain` 地形换皮，导出与预览都按换后的瓦片生成；五张图分别是草地/黄沙/暗石路/岩石 || Done |
+| AS34 | 「这场景预览是个啥」：场景页签加说明（俯视布局预览 ≠ 游戏画面）与浅底棋盘；演武场实现 `spec.water`（四角找空地挖水塘，尺寸由大到小试，进 `lots(water)` 并过闸门）；水面渲染压调色板水色 + 描岸线；单场景接口返回 `artStale`（素材比导出新），场景页提示"重新导出一次" || Done |
+| AS33 | 场景素材按素材库铺图：`renderSceneSvg` 支持地形 pattern 与道具贴图（预览与导出一致）；`scene-art.planKitArtwork` 按索引把 prefab/prop/tile 裁进 kit 目录（宁缺勿错：组合件扣分、露天构件排除），缺的进缺口列表；Scenes 页显示缺口并可「生成缺失素材」——ComfyUI 串行生成、地形不透明、逐张报进度、跑完重画预览；CLI `scene build --out` 的 scene.svg 也带素材 || Done |
+| AS31 | 本轮总结：`readSessionFile` 解析 `finish` 参数（summary + acceptance[{item,evidence}]）成 `transcript.finish`；`RoundSummary` 卡片贴在会话末尾——总结正文（去 markdown、6 行折叠）、验收项（点开看证据）、改动文件清单（按文件聚合 `+N −M`）；没跑到 finish 的轮次只列事实不编总结 || Done |
+| AS30 | 「又停了」三修：`retry` 继承 `requestId`（重跑那一轮的会话/结果条/需求状态才串得上）；"最近一轮"按 `retryOf` 也算本需求的批次；头部状态以实际结果为准（在跑 / 已完成·待确认 / 上一轮失败）；窄屏任务页保持两栏+定高（原先把 `mission-grid` 塌成单栏且 `height:auto`，长会话把舞台撑到 5000px，预览图被居中到看不见）；失败原因改成 `步数熔断 N/M` / `验收未通过：G2` / `还缺标记：…` || Done |
+| AS29 | 步数熔断只有一份：CLI 早已放宽到 400，Studio 的 `AgentManager` 还留着自己的 24 并 `Math.min(64, …)` 二次收紧——同一条任务在 CLI 能跑完、在 Studio 24 步就断。改成 400（与 CLI 一致），上限抬到 2000；`retry` 不再继承老批次里被压出来的 24；新增 `packages/cli/test/agent-budget.test.ts` 钉住两处常量一致；文案改「步数熔断（防死循环）」 || Done |
+| AS28 | 一轮结束要说一声：`AgentManager.onBatchEnd` → 服务端把关联需求从 `running` 退回 `open`（成功留给用户接受）；聊天区无活跃批次时显示结果条（失败原因/步数/被拒的工具/重跑这一轮）；`live` 不再只认 `/api/agent.active`，重启后仍能在 `batches` 里找回卡在 awaiting-approval 的那一批（优先本需求的） || Done |
+| AS27 | 「它到底在干什么」：live 状态覆盖 `queued/running/awaiting-approval`；对话区实时状态条（待批准=工具+参数+允许/拒绝、运行中=最近活动秒表+当前工具、排队中），90 秒无事件判为可能卡住；有 live 时禁用发送、按钮变停止。另新增 `system/nudge` 事件：框架提醒不再冒充「你」说的话 || Done |
+| AS26 | 编辑后重新校验：`scene/revalidate.ts` 从落盘 layout 反推可走栅格（只标水/墙/崖/建筑，不画路；坡道压过崖壁），从出生点做连通域，跑 `validateScene`；`editScene` 改完立刻重跑，**新增的 blocked-entrance / unreachable / interaction-blocked 直接拒绝落盘**（本来就有的问题不怪这次编辑）；界面横幅改「已重新校验：走得到」/「没通过：<codes>」。5 个真实场景重算与原 validation 完全一致 || Done |
+| AS25 | 场景人工微调（U1 第一刀）：场景页签里直接拖建筑（pointer 拖拽，松手按格提交）、属性面板改门朝向（北/东/南/西）；`POST /api/scenes/:id/edit` 做几何校验（出界/压房子/压城墙/压水），重算 `entrance` 与交互点、重渲染 SVG、写 `origin=human-edit` 的 trace；场景被打上 `edited`，界面把"通过"标成"校验已过期"。**有意不重跑导航**（`walkable` 是求解期栅格，反推会过于乐观） || Done |
+| AS24 | 任务页 v2（阶段 4）：`text-diff.ts` 算行级增删（剥头尾 + 滚动 LCS，>4000 行退回多重集差）；`write_file`/`edit_file` 输出带 `(+18 −4 lines)` / `(new file, +N lines)`；转录解析出 `added/removed`，会话行尾显示 `+N −M`。**整份 diff 有意不进工具输出**（每步几千 token 的固定开销），要看得从工程侧另存 || Done |
+| AS23 | 任务页 v2（阶段 2：多轮分段）：`develop --session-out` 指定会话文件；Studio 每轮写 `.gamedream/studio/sessions/<runId>.json` + `.meta.json{requestId,prompt,startedAt}`；`GET /api/session?request&round` 返回轮次列表与单轮记录（无归档时退回老单文件）；对话头部轮次下拉，发送后回最新轮。**有意不用 `--resume` 串联**：历史动辄几百 KB、一轮压缩三次，不如每轮从工程现状重开 || Done |
+| AS22 | 任务页 v2（阶段 1+3）：两栏（左对话 `MissionChat` / 右产物 `MissionStage`）；左栏头部=☰需求抽屉+标题+⋯菜单（编辑/接受/退回）+进度条，主体=SessionView，底部输入框（Enter 发送 / Shift+Enter 换行 / 运行中变停止，发一句不新建需求）；右栏三页签「预览 / 场景 / 验证」；删掉需求卡、执行大按钮、在场景页打开、顶栏刷新与 7 处死样式。**`自动执行` 开关有意未做**（没有消息存储，做出来是假开关） || Done |
+| AS21 | 素材画风预设：生成栏加一行画风 chips（不限 / 水墨国风 / 工笔重彩 / 像素图块 / 卡通贴纸 / 等距斜视 / 厚涂插画），选中拼成 `描述\n风格：<短语>` 并把 `negative` 一起送给工作流；命名取**不带风格**的描述（否则标题变成"青瓦民居风格中国水墨画风格矿物颜料"）；派生操作（编辑/变体/去背景）沿用原节点画风而不是生成栏当前值；`withStyle` 幂等（剥了再拼），老节点用 `styleIdOfPrompt` 从提示词认回画风 || Done |
+| AS20 | agent 看得见素材（阶段 3）：`list_art` 有索引就按"图集 + 精灵(kind/label/tags)"列，没索引才退回列 PNG；`find_art` 返回**绝对路径**+rect+label（下一步 `import_art` 直接可用）；索引解析顺序 `--art-index` > `<素材库>/.gamedream-index.json` > `<out>/.gamedream/art-index.json`；Studio 把 `settings.art.library` 通过 `GAMEDREAM_ART_DIR` → `--art-dir` 传给 develop（此前一个参数都不传，`list_art` 永远 "not configured"） || Done |
 | AS8 | 素材批量与 Asset Agent | 多行批量生成、素材 Agent 工具（生成/批量/图集/入构建/保存工作流）、事件与自动上画布 | Done |
 | AS9 | 多 MCP / 多 skills | 多 server 命名空间、项目/全局配置发现、Claude Code `.claude/skills`、Studio 设置与 Agent 传递 | Done |
 | AS10 | Studio 视觉简化与路径选择 | 暖白/墨黑/单一橄榄色主题；设置页所有路径支持本机文件/文件夹选择器，skills/MCP 为可增删列表 | Done |

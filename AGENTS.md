@@ -60,6 +60,9 @@
 
 - 规则全文、目录对照、误判说明：`docs/boundaries.md`
 - 自动检查：`pnpm check:boundaries`（CI 会跑；违反即失败）
+- Agent 执行体检：`gamedream report --path <project>`（有高危项退出码 4）。
+  改提示词、改工具、改循环守卫前后各跑一次，对比"趋势"两行；口径见
+  `docs/design/agent-metrics.md`。别凭单轮手感判断"改好了没有"。
 - 需求格式与实现：`packages/core/src/request.ts`、`packages/cli/src/commands/request.ts`
 
 ## 为什么这条规则值得写死

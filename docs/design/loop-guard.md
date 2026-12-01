@@ -227,3 +227,15 @@ resultFingerprint = sha1(normalize(output))     // 只看内容，不拼 tool/ar
 | 写 `.gamedream/modules/...` | 拒绝，且文件真的没被创建 |
 | 镜像缺失时 `scaffold` | noop + 补回镜像，`compose` 可用 |
 | 重跑上一轮失败的需求 | prompt 里带上一轮改过的文件与停止原因 |
+
+## 12. 与执行分析的关系
+
+本文回答"**怎么防止它空转**"，[`agent-metrics.md`](agent-metrics.md) 回答"**怎么知道它还在空转**"。
+
+- 本文的每个守卫都应该在分析报告里有一个对应读数：`dup-call` → 空转分类 `dupCall`；
+  读预算 → `readBudget`；空转早停 → 结局 `stalled`。
+- 分析报告里 `dupCall` / `readBudget` 占比下降，才说明守卫改对了；单看某一轮"没停"不算。
+- 报告里出现新的失败分类（`waste` 里 `other` 变多），先看样本，再决定是加守卫还是加错误提示。
+
+改守卫或改读预算语义时，用 `gamedream report --path <project>` 前后各跑一次，
+把两次结果贴在 commit 里（见 `agent-metrics.md` §11）。
