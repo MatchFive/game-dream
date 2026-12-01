@@ -65,6 +65,7 @@ import {
   exportScene,
   listEngineScenes,
   listScenes,
+  artworkStale,
   loadScene,
   readEngineOverlay,
   readEngineTilemap,
@@ -2205,7 +2206,8 @@ async function handleApi(
       json(response, 404, { error: 'scene not found' });
       return;
     }
-    json(response, 200, { scene });
+    // 导出的 tiles.png/props.png 是快照：素材补进来之后没重新导出，游戏里还是旧图
+    json(response, 200, { scene, artStale: artworkStale(root, scene) });
     return;
   }
 

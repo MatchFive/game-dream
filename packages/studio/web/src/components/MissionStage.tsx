@@ -363,6 +363,8 @@ export function MissionStage({
             </span>
           </div>
 
+          {/* 说清楚这是什么：俯视布局预览不是游戏画面，之前看图的人以为"没更新素材" */}
+          <p className="context-path stage-scene-hint">{t('studio.scenePreviewHint')}</p>
           <div className={`stage-canvas ${scene ? 'is-scene' : ''}`} ref={canvasRef}>
             {scene ? (
               <div

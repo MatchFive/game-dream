@@ -213,6 +213,36 @@ export function ensureArtwork(
   return { dir: plan.dir, count: plan.ready, created: plan.ready > 0, plan };
 }
 
+/**
+ * 导出文件是不是比素材旧了。
+ *
+ * 预览是**实时**画的（scene.svg 每次素材变化会重画），但导出的
+ * `game/scenes/<id>/tiles.png`、`props.png`、`art/` 是**快照**：素材补进来之后
+ * 不重新导出，游戏里跑的还是旧图。页面上必须说清楚这件事，否则人会以为
+ * "素材根本没更新"。
+ */
+export function artworkStale(root: string, scene: StoredScene): boolean {
+  const exported = join(scenesDir(root), scene.id, 'tiles.png');
+  if (!existsSync(exported)) return false;
+  const kitDir = join(artDir(root), scene.layout.kitId);
+  if (!existsSync(kitDir)) return false;
+  const exportedAt = statSync(exported).mtimeMs;
+  const newest = (dir: string, depth = 0): number => {
+    let top = 0;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < 1) top = Math.max(top, newest(full, depth + 1));
+        continue;
+      }
+      if (!entry.name.endsWith('.png')) continue;
+      top = Math.max(top, statSync(full).mtimeMs);
+    }
+    return top;
+  };
+  return newest(kitDir) > exportedAt + 1000;
+}
+
 /** 素材换过之后重画这张场景的预览：存下来的 svg 不会自己变 */
 export function rerenderScene(root: string, id: string): StoredScene | undefined {
   const scene = loadScene(root, id);

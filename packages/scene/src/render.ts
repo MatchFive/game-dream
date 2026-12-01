@@ -73,6 +73,16 @@ export function renderSceneSvg(
     parts.push(
       `<rect x="${lot.rect.x * t}" y="${lot.rect.y * t}" width="${lot.rect.w * t}" height="${lot.rect.h * t}" fill="${tileFill(lot.kind, base)}"/>`,
     );
+    // 水面：压一层水色 + 描一圈岸线。
+    // 生成出来的水贴图是平滑渐变，铺到 12px 的格子上等于一块亮色矩形；
+    // 不压色、不描边，它在俯视图里就像地上摆了张绿纸。
+    if (lot.kind === 'water') {
+      parts.push(
+        // 压到 0.5：生成的水贴图偏亮，不把它拉到调色板的深度，一池水会比整张图亮一档
+        `<rect x="${lot.rect.x * t}" y="${lot.rect.y * t}" width="${lot.rect.w * t}" height="${lot.rect.h * t}" fill="${layout.palette.water}" opacity="0.5"/>`,
+        `<rect x="${lot.rect.x * t + 1}" y="${lot.rect.y * t + 1}" width="${lot.rect.w * t - 2}" height="${lot.rect.h * t - 2}" fill="none" stroke="${shade(layout.palette.water, 0.5)}" stroke-width="2" opacity="0.8"/>`,
+      );
+    }
   }
 
   // 崖壁：深色横带 + 顶部一道亮边。俯视图里没有真实高差，只能靠"边缘光"表达。

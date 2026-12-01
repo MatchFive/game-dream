@@ -37,6 +37,8 @@ export {
   artDir,
   buildScene,
   ensureArtwork,
+  artworkStale,
+  rerenderScene,
   exportScene,
   listScenes,
   loadScene,

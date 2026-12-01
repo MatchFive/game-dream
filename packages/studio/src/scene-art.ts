@@ -54,6 +54,18 @@ const PROP_KEYWORDS: Record<string, string[]> = {
   flower: ['花', '兰', '盆栽', 'flower', 'blossom'],
 };
 
+/** 地形种类 → 生成提示词里怎么称呼它（英文 id 直接丢给模型只会得到一堆噪点） */
+const TERRAIN_NAMES: Record<string, string> = {
+  ground: '夯实的黄土地面',
+  green: '细密的草地',
+  road: '青灰色石板路面',
+  plaza: '青石板铺成的广场地面',
+  water: '清澈的池塘水面，浅蓝绿色，细微波纹与天光反光',
+  sand: '浅黄色沙地',
+  rock: '灰白色碎石崖壁',
+  wall: '青砖砌成的城墙顶面',
+};
+
 /** 地形种类 → 找不到 tiles.json 时的兜底关键词 */
 const TERRAIN_KEYWORDS: Record<string, string[]> = {
   ground: ['土', '地面', 'dirt', 'ground', 'earth'],
@@ -295,7 +307,7 @@ export function planKitArtwork(
       kind: 'tile',
       id: terrain,
       status: 'missing',
-      prompt: `${labels[terrain] ?? terrain} 的俯视地面纹理，四方连续可平铺、无接缝，像素风；只画材质本身，不要出现任何物件、植物、道具或建筑`,
+      prompt: `${labels[terrain] ?? TERRAIN_NAMES[terrain] ?? terrain}，俯视地面纹理，四方连续可平铺、无接缝，像素风；只画材质本身，不要出现任何物件、植物、道具或建筑`,
     });
   }
 

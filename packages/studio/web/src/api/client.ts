@@ -202,7 +202,8 @@ export const api = {
     }),
   exportBadcase: (body: { kind: 'issue' | 'unmet'; key: string }) =>
     post<{ export: BadcaseExport }>('/api/scenes/insights/export', body),
-  scene: (id: string) => request<{ scene: StoredScene }>(`/api/scenes/${id}`),
+  /** `artStale`：导出的 tiles/props 比素材旧（素材补过但没重新导出） */
+  scene: (id: string) => request<{ scene: StoredScene; artStale?: boolean }>(`/api/scenes/${id}`),
   buildScene: (body: { prompt?: string; spec?: unknown; kitId?: string; preset?: 'center' | 'twin' | 'ring' | 'grid' | 'highstreet'; seed?: number; attempts?: number; requestId?: string }) =>
     post<{ scene: StoredScene; finished: boolean; failure?: string }>('/api/scenes', body),
   /** 套件素材盘点：缺哪些 prefab / 道具 / 地形 */

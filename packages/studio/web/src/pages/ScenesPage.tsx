@@ -511,6 +511,11 @@ export function ScenesPage() {
                 </p>
               )}
               <div className="eyebrow">{t('scenes.exportTitle')}</div>
+              {scene.data?.artStale && (
+                <p className="stage-stale">
+                  {t('scenes.exportStale')}
+                </p>
+              )}
               <button
                 className="button primary"
                 type="button"

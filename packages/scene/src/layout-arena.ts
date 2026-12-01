@@ -143,6 +143,43 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
     }
   }
 
+  /**
+   * 2.5 水塘。
+   *
+   * spec 里一直写着 `water: pond`（「九天雷池」的名字就来自它），但演武场这条
+   * 求解路径**从来没读过这个字段**——场景里的"雷池"只有名字，图上一个水格都没有。
+   * 聚落那条路有自己的水系逻辑，这里补一小块就够：演武场不需要河网，需要一个能
+   * 认出来的水面。
+   *
+   * 位置在四角里找一块**空**地（不碰甬道/广场/环道），周围留一格缓冲，
+   * 免得把某条路掐断——水面不可走，堵在通道上就是死局。
+   */
+  if (spec.water !== 'none') {
+    const pondW = clamp(Math.round(shortSide * (spec.water === 'river' ? 0.3 : 0.2)), 4, 12);
+    const pondH = clamp(Math.round(pondW * 0.75), 3, 9);
+    // 从想要的尺寸往小试：环形道离中心台只有短边的 1/8，大池塘在角上放不下。
+    // 与其"放不下就不放"（水塘凭空消失），不如缩到能放下的最大尺寸——
+    // 3 格宽的水面在俯视图里也认得出是水。
+    const spot = (() => {
+      for (let w = pondW; w >= 3; w -= 1) {
+        const h = Math.max(3, Math.round(w * 0.75));
+        const corners: Rect[] = [
+          { x: MARGIN + 1, y: MARGIN + 1, w, h },
+          { x: W - MARGIN - 1 - w, y: MARGIN + 1, w, h },
+          { x: MARGIN + 1, y: H - MARGIN - 1 - h, w, h },
+          { x: W - MARGIN - 1 - w, y: H - MARGIN - 1 - h, w, h },
+        ];
+        const fit = corners.find((rect) => emptyRect(grid, rect, 1));
+        if (fit) return fit;
+      }
+      return undefined;
+    })();
+    if (spot) {
+      grid.fill(spot.x, spot.y, spot.w, spot.h, 'water');
+      lots.push({ id: 'pond', kind: 'water', rect: spot });
+    }
+  }
+
   // 3. 中心建筑：最大的一栋 civic 放到台上（演武台 / 擂台）。
   const platform = pickPlatform(kit);
   let buildingIndex = 0;
@@ -364,6 +401,22 @@ export function buildArenaScene(spec: SceneSpec, kit: Kit): SceneBuildResult {
 function clamp(value: number, min: number, max: number): number {
   if (max < min) return Math.max(1, max);
   return Math.min(max, Math.max(min, value));
+}
+
+/** 整块（含一圈缓冲）都是空地：水塘只能放在这种地方，碰到路就把通道掐断了 */
+function emptyRect(grid: Grid, rect: Rect, pad = 0): boolean {
+  if (rect.w <= 0 || rect.h <= 0) return false;
+  const x0 = rect.x - pad;
+  const y0 = rect.y - pad;
+  const x1 = rect.x + rect.w - 1 + pad;
+  const y1 = rect.y + rect.h - 1 + pad;
+  if (!grid.inside(x0, y0) || !grid.inside(x1, y1)) return false;
+  for (let y = y0; y <= y1; y += 1) {
+    for (let x = x0; x <= x1; x += 1) {
+      if (grid.get(x, y) !== 'empty') return false;
+    }
+  }
+  return true;
 }
 
 function rectFree(grid: Grid, rect: Rect): boolean {

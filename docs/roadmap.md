@@ -133,6 +133,7 @@
 | AS17 | 任务页：需求列表默认收起（`☰`，localStorage 记忆，收起时栅格改两列）；左栏宽度进设置（`layout.sidebarWidth` 320–720，默认 420） | Done |
 | AS19 | 素材入库（阶段 2）：画布多选（Shift/框选 → `onSelectionChange` → `selectedIds`）+ 批量工具条「入库 N」；节点操作条加「入库」；新增 `kind:'ingest'` 节点（缩略图 + 排队/切分打标签/`N 个精灵已入库`/失败可重试，多对一 `sourceIds` 连线）；入库中关页面会在重开时标成「被中断」，`重试` 走跳过分支（0.02s）、`重算` 才 `force`；这些状态改成立即落盘（debounce 会被页面关闭带走） | Done |
 | AS32 | 素材查看/删除：缩略图路由允许子目录（原来 `([^/]+)` + pathname 已 decode → `ingested/` 下的图全部 404，"生成的素材看不见"的真正原因）；`libraryThumbnail`/`setSpritePrefab` 一律按**读到的索引**读写（配了素材库就写共享索引）；详情面板加大图遮罩（像素图整数倍放大）、打开原图、删除（生成素材删文件+索引全部块；原始图集只移除索引那一块） | Done |
+| AS34 | 「这场景预览是个啥」：场景页签加说明（俯视布局预览 ≠ 游戏画面）与浅底棋盘；演武场实现 `spec.water`（四角找空地挖水塘，尺寸由大到小试，进 `lots(water)` 并过闸门）；水面渲染压调色板水色 + 描岸线；单场景接口返回 `artStale`（素材比导出新），场景页提示"重新导出一次" | Done |
 | AS33 | 场景素材按素材库铺图：`renderSceneSvg` 支持地形 pattern 与道具贴图（预览与导出一致）；`scene-art.planKitArtwork` 按索引把 prefab/prop/tile 裁进 kit 目录（宁缺勿错：组合件扣分、露天构件排除），缺的进缺口列表；Scenes 页显示缺口并可「生成缺失素材」——ComfyUI 串行生成、地形不透明、逐张报进度、跑完重画预览；CLI `scene build --out` 的 scene.svg 也带素材 | Done |
 | AS31 | 本轮总结：`readSessionFile` 解析 `finish` 参数（summary + acceptance[{item,evidence}]）成 `transcript.finish`；`RoundSummary` 卡片贴在会话末尾——总结正文（去 markdown、6 行折叠）、验收项（点开看证据）、改动文件清单（按文件聚合 `+N −M`）；没跑到 finish 的轮次只列事实不编总结 | Done |
 | AS30 | 「又停了」三修：`retry` 继承 `requestId`（重跑那一轮的会话/结果条/需求状态才串得上）；"最近一轮"按 `retryOf` 也算本需求的批次；头部状态以实际结果为准（在跑 / 已完成·待确认 / 上一轮失败）；窄屏任务页保持两栏+定高（原先把 `mission-grid` 塌成单栏且 `height:auto`，长会话把舞台撑到 5000px，预览图被居中到看不见）；失败原因改成 `步数熔断 N/M` / `验收未通过：G2` / `还缺标记：…` | Done |

@@ -1095,6 +1095,51 @@ describe('builtin kits', () => {
 });
 
 describe('arena layouts', () => {
+  it('carves the pond the spec asks for', () => {
+    /**
+     * spec 里写着 `water: pond` 而演武场从来不实现它：「九天雷池」这个名字里的雷池
+     * 在图上一个水格都没有。水面还得是可走的反面——不能把某条路掐断。
+     */
+    const spec = {
+      ...baseSpec,
+      id: 'sect-pond',
+      name: '九天雷池',
+      kind: 'arena' as const,
+      preset: 'ring' as const,
+      kitId: 'sect-arena',
+      bounds: { width: 44, height: 44 },
+      required: ['spar-platform'],
+      water: 'pond' as const,
+      decor: 0.2,
+      walls: { enabled: false, thickness: 1, setback: 2 },
+    };
+    const { layout, validation } = buildSceneWithTrace(spec, sectArenaKit);
+    const ponds = layout.lots.filter((lot) => lot.kind === 'water');
+    expect(ponds).toHaveLength(1);
+    // 缩到能放下为止，但不该缩成一条缝
+    expect(ponds[0]!.rect.w).toBeGreaterThanOrEqual(3);
+    expect(ponds[0]!.rect.h).toBeGreaterThanOrEqual(3);
+    // 加了水面之后仍然"门都能走到"——水面不可走，压住通道就是死局
+    expect(validation.pass).toBe(true);
+  });
+
+  it('leaves no water when the spec says none', () => {
+    const spec = {
+      ...baseSpec,
+      id: 'sect-dry',
+      name: '干场',
+      kind: 'arena' as const,
+      kitId: 'sect-arena',
+      bounds: { width: 44, height: 44 },
+      required: ['spar-platform'],
+      water: 'none' as const,
+      decor: 0.2,
+      walls: { enabled: false, thickness: 1, setback: 2 },
+    };
+    const { layout } = buildSceneWithTrace(spec, sectArenaKit);
+    expect(layout.lots.filter((lot) => lot.kind === 'water')).toHaveLength(0);
+  });
+
   const arenaSpec = {
     ...baseSpec,
     id: 'sect-ground',

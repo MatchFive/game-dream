@@ -1344,6 +1344,13 @@
 }
 
 .stage-scene-art { width: 100%; height: 100%; }
+/* 布局预览的底：截图用黑底没问题，一张俯视图摆在纯黑里像"没加载出来" */
+.stage-canvas.is-scene {
+  background:
+    repeating-conic-gradient(#00000010 0 25%, transparent 0 50%) 0 0/16px 16px,
+    var(--panel-2);
+}
+.stage-scene-hint { margin: 0; }
 .stage-scene-art svg { display: block; width: 100%; height: 100%; }
 
 .hitbox {
