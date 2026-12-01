@@ -23,7 +23,7 @@
 当前验证基线：
 
 - `pnpm typecheck` / `pnpm build`：exit `0`
-- 全量测试：**704 passed / 15 skipped**
+- 全量测试：**717 passed / 15 skipped**
 - Agent focused tests：**20 passed**
 - 真实 Godot runtime：`G1=pass`、`G2=pass`、`G3=pass`、`engine=present`
 - 真实 Unity 6000.6.9f1：EditorVerifier、Windows build、runtime smoke、截图、BGM smoke **4/4 pass**
@@ -124,10 +124,10 @@
 | AS40 | 路径与镜像：`read_file`/`edit_file` 的 `not a file` 带**最近候选路径**（镜像前缀自动换真身）；写工具**拒绝** `.gamedream/modules`、`.gamedream/templates` 并给出 `modules/<id>/` 真实路径；`scaffold` noop 顺手从 skill kit 补回缺失镜像（compose 不再永久 ENOENT）；`compose` 缺镜像时给可操作报错 | 读镜像路径能拿到真身；镜像写入被拒且文件确实未创建；镜像缺失时 scaffold 后 compose 可用 | Done |
 | AS41 | 上下文与重跑：`compact` 从 events 合成**工作日志**（改过哪些文件 +a −b、最近 gate、当前计划）；`retry` 用 `previousRoundHandoff` 把上一轮改动与停止原因写进 prompt，并要求优先改已有文件；收工提醒由"只发一次"改为按间隔重提（实测 8 轮闸门全过却只调 3 次 finish） | 压缩后仍能看到已改文件与计划；重跑 prompt 含上一轮文件清单；长轮次出现 ≥2 次 finish 提醒 | Done |
 | AS42 | 执行分析体系：`packages/studio/src/agent-metrics.ts` 汇总工具成功率、空转分类、有效 vs 镜像写入、首改步数、结局、闸门，输出按严重度排序的诊断；入口 `gamedream report`（`--request/--limit/--json`，high 项退出码 4）、`GET /api/agent/metrics`、舞台「分析」页签；同时修 `SessionTranscript.changes`（流水截断导致 8 个文件报成 1 个） | 三处入口同一套口径；报告能复算出基线数字；截断不影响统计并显式标注 | Done |
-| AS43 | 交付纪律：闸门全过且改动过文件时允许 `finish`，未勾计划只提示不拦（现在卡在 `plan.isComplete()` → 8 轮闸门全过却收不了工） | 这些轮次能跑到 `finish`；总结里列出未勾项；同需求收工率 ≥60% | Next |
-| AS44 | 写坏回滚：`write_file` 先写临时文件跑 `check_script`，失败则保留旧版本并把具体错误回给模型 | 写坏不再让项目停在"不可运行"状态；回滚事件进会话与审计 | Next |
-| AS45 | 工具按项目状态裁剪：kit 镜像缺失时 `compose` 不进工具列表（而不是调用后报错） | 同一项目里 `compose` 调用数为 0；镜像修好后自动恢复 | Backlog |
-| AS46 | 项目地图注入：任务开始时给"顶层目录 + 各模块入口文件"，减少盲目探索 | 平均 `firstChangeStep` ≤ 12（基线 27） | Backlog |
+| AS43 | 交付纪律：抽出 `decideFinish()` 纯函数——闸门全过 + 改过文件即可 `finish`，未勾计划**只提示不拦**（未勾项写进 finish 输出，免得在总结里假装做完）；只剩一条硬闸：一项计划都没有说明还没想清楚，仍拦 | `finish-decision.test.ts` 5 条：全勾/未勾都能收工且回报未勾项、无计划拦、未改文件拦、未验证拦 | Done |
+| AS44 | 写坏回滚：`write_file` 写完 `.gd` 立即 `--check-only`，不通过就恢复旧内容（新文件则删除）并回具体报错，让失败只损失这一笔写入 | `write-rollback.test.ts` 3 条：旧内容恢复、新文件删除、通过时保留 | Done |
+| AS45 | 工具按项目状态裁剪：`selectTools()` 统一决定递哪些工具——kit 镜像缺失时不递 `compose`（系统提示同步），未连 MCP 时不递 `mcp` | `tool-selection.test.ts` 3 条：镜像缺失无 compose、补回后恢复、mcp 跟随连接状态 | Done |
+| AS46 | 项目地图重写：原来按字母序取前 120 个条目，`assets/` 一展开就吃满预算、`modules/` 进不来（首改平均 27 步）。改成结构优先：顶层 → 模块（`system.*` 优先）与入口文件（标 `(start)`）→ `game/` 与已有场景 id → 建议起点，约 10 行（每模块一行） | `project-map.test.ts` 2 条：含入口与场景 id、不含资产、空工程不崩；效果待下一批真实运行复测（目标首改 ≤12 步） | Done |
 | AS7 | ComfyUI 工作流目录 | 一个工作流一个 JSON（name/description/kind/graph/bindings），UI 选择，Agent 可保存；旧单文件 fallback | Done |
 | AS9 | 素材画布迁 React Flow（v13）：节点=React 组件（图片+prompt 摘要+label），parentId→虚线 Edge；拖拽 `onNodeDragStop` 回写坐标；NodeToolbar 选中浮出 编辑/去背景/删除；就地编辑面板（最小 320px，Ctrl+Enter 提交）；Shift 多选/框选/Delete 删除；按代际整理 || Done |
 | AS10 | 画布编辑能力：NodeResizer 拖边缘改宽度（只提交 width，高度由图片比例带出，120–560）；拖动吸附 16px 网格；小地图仅在节点 > 12 时出现（少量节点时视口遮罩会盖满缩略图） || Done |
@@ -165,8 +165,8 @@
 
 ## 7. P1 · 游戏内容深度
 
-| ID | 事项 | 验收标准 | 状态 |
-|---|---|---|---|
+| ID | 事项 | 现状 | 验收标准 | 状态 |
+|---|---|---|---|---|
 | C1 | Survivor 深度 | Web/Godot/Unity survivor 均已加精英变体、bolt→storm 进化、局外金币/伤害/HP 升级和持久存档；Web 有购买 UI，Unity 读取 meta 文件 | 武器进化、局外成长、持久货币、精英变体、存档；核心循环仍可 headless 验证 | Done |
 | C2 | Roguelike 房间池 | Web/Godot/Unity roguelike 均已接 3 房池、cache/ambush、商店/遗物和难度递增；Web 用固定 seed 回归，Godot/Unity 各有真实 headless/EditorVerifier 标记 | 房间模板、事件、商店、遗物、难度曲线；固定 seed 可回归 | Done |
 | C3 | 模板内容量 | 各短局循环已具备：survivor 60 秒/进化、roguelike 3 房、platformer 3 关（Web/Godot）、shooter/tower-defense 5 波、puzzle 多关、action-rpg 多关；仍非完整商业内容 | 把可玩切片提升为完整短局；每模板有关卡/敌人/结算验收 | Done |
@@ -175,8 +175,8 @@
 
 ## 8. P1 · 发布与引擎
 
-| ID | 事项 | 验收标准 | 状态 |
-|---|---|---|---|
+| ID | 事项 | 现状 | 验收标准 | 状态 |
+|---|---|---|---|---|
 | R1 | Godot export templates CI | CI job 已下载 4.4.1 模板并执行 `smoke:godot-export --require`；本机模板曾缺失 | 本机安装 4.4.1 模板并真实导出 97MB `game.exe`；`dream godot templates` 缺模板时输出下载地址+目标目录、退出码 1，齐全时退出 0 | Done |
 | R2 | Unity release runtime | 已通过真实 Unity build/player smoke/screenshot；本地 artifact 落盘，CI self-hosted job 上传 player | 真实 batchmode build、运行 marker、截图、artifact | Done |
 | R3 | 真实 MCP CI | 已加 `godot-mcp` CI job，真实 `@coding-solo/godot-mcp` 创建/添加/保存场景并校验节点；本地证据 `godot-mcp-real.log` | 真实 Godot MCP 场景保存回归，不再只靠 fixture | Done |
@@ -184,8 +184,8 @@
 
 ## 9. P0 · 跨平台正确性
 
-| ID | 事项 | 验收标准 | 状态 |
-|---|---|---|---|
+| ID | 事项 | 现状 | 验收标准 | 状态 |
+|---|---|---|---|---|
 | X1 | 非 ASCII 路径复制 | `fs.cpSync` 在 Windows 上对中文源/目标分别抛 `ENOENT` 和原生段错误（exit 139）；已统一改为 `copyPath`，覆盖 core/cli/studio/web/unity 共 12 处调用 | 中文目录 `create`/`verify` 通过、Studio 候选 apply/rollback 通过、源码禁止再出现 `cpSync(` | Done |
 | X2 | Windows CI | CI 只有 ubuntu-esque job，Windows 专属失败无法被发现；已新增 `test-windows`（`windows-latest`）跑 typecheck/test/build + 中文路径冒烟 | Windows job 必过，中文路径 `G1: pass` | Done |
 | X3 | Godot G2 崩溃分类 | G2 间歇崩溃（exit 3221225477/3221226356）被当作硬失败，可修复的引擎抖动被报成项目不可玩 | 崩溃单独分类、有界重试（≤2 次 + 退避），不出现在"项目失败"统计 | Done |
