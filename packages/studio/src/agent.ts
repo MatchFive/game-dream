@@ -191,6 +191,8 @@ interface AgentManagerOptions {
   cliEntry?: string;
   env?: NodeJS.ProcessEnv;
   provider?: 'auto' | 'fake' | 'openai';
+  /** 一批第一次进入终态时调用一次 */
+  onBatchEnd?: (batch: AgentBatch) => void;
 }
 
 const SKIP_APPLY = new Set([
@@ -369,6 +371,8 @@ export class AgentManager {
   private readonly listeners = new Set<() => void>();
   private readonly queue: string[] = [];
   private activeBatchId?: string;
+  /** 一批刚进入终态时通知外面（服务端据此把需求状态从 running 改回去） */
+  private readonly onBatchEnd?: (batch: AgentBatch) => void;
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -384,6 +388,7 @@ export class AgentManager {
     this.cliEntry = options.cliEntry;
     this.env = { ...(options.env ?? {}) };
     this.defaultProvider = options.provider ?? 'auto';
+    this.onBatchEnd = options.onBatchEnd;
     this.loadBatches();
     this.recoverInterrupted();
   }
@@ -949,6 +954,8 @@ export class AgentManager {
       || batch.status === 'failed'
       || batch.status === 'budget-exceeded'
       || batch.status === 'canceled';
+    // 只在"第一次"进入终态时通知：reconcile 会被反复调用
+    const firstTime = terminal && !batch.finishedAt;
     if (terminal) {
       batch.finishedAt ??= new Date().toISOString();
       if (
@@ -960,6 +967,13 @@ export class AgentManager {
     }
     this.persist(batch);
     this.notify();
+    if (terminal && firstTime) {
+      try {
+        this.onBatchEnd?.(batch);
+      } catch {
+        // 通知失败不该影响批次本身的收尾
+      }
+    }
     if (terminal && this.activeBatchId === undefined) this.pumpQueue();
   }
 

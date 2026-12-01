@@ -665,6 +665,60 @@ it('tells the agent where the art library lives', async () => {
   expect(runStart?.artDir).toBe(artDir);
 });
 
+it('puts the request back to open when a round fails', async () => {
+  /**
+   * 之前失败之后请求永远停在 running：页头一直写"进行中"，而进程早就退了。
+   * 这是"到底还在不在跑"最直接的误导来源。
+   */
+  const root = mkdtempSync(join(tmpdir(), 'gamedream-studio-agent-status-'));
+  const cliEntry = fakeAgent(root);
+  studio = await startStudioServer({ projectDir: root, workspaceDir: root, port: 0, cliEntry });
+
+  const created = await fetch(`${studio.url}/api/requests`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt: 'fixture request' }),
+  });
+  const request = (await created.json()) as { request: { id: string } };
+  const requestId = request.request.id;
+
+  const started = await fetch(`${studio.url}/api/agent/start`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt: 'fixture request', requestId, candidates: 1 }),
+  });
+  expect(started.status).toBe(202);
+  const batch = (await started.json()) as { batch: { id: string; candidates: Array<{ id: string }> } };
+
+  // 等到它挂在一个待批请求上，然后拒绝
+  let approvalId: string | undefined;
+  for (let attempt = 0; attempt < 60 && !approvalId; attempt += 1) {
+    const data = await getAgent(studio.url);
+    approvalId = data.batches[0]?.candidates[0]?.approvals.find((item) => item.status === 'pending')?.id;
+    if (!approvalId) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect(approvalId).toBeTruthy();
+
+  await fetch(
+    `${studio.url}/api/agent/batches/${batch.batch.id}/runs/${batch.batch.candidates[0]!.id}/approval`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ approvalId, allowed: false }),
+    },
+  );
+
+  let status = '';
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    const listed = await fetch(`${studio.url}/api/requests`);
+    const body = (await listed.json()) as { requests: Array<{ id: string; status: string }> };
+    status = body.requests.find((item) => item.id === requestId)?.status ?? '';
+    if (status === 'open') break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect(status).toBe('open');
+}, 30_000);
+
 it('files every round under its own session file', async () => {
   /**
    * 所有轮次共写一份 session.json 时，下一次执行直接覆盖——"接着改一句"在存储层

@@ -43,42 +43,9 @@ export function MissionPage() {
     staleTime: 60_000,
   });
   const sidebarWidth = Math.min(720, Math.max(320, settingsQuery.data?.settings.layout?.sidebarWidth ?? 420));
-
-  /**
-   * 这一轮到底在干什么。
-   *
-   * 以前只有 `status === 'running'` 才算"在跑"，于是 `awaiting-approval`（在等人批准）
-   * 被当成"已结束"：发送键亮着、没有任何提示，实际上进程正卡在那儿等人点头。
-   * 现在三种活着的状态都算 live，并把"最后一次活动时间"和"待批请求"一起给到界面。
-   */
-  const activeBatch = agent.data?.active;
-  const activeRun = activeBatch?.candidates?.[0];
-  const liveStatus = activeBatch?.status === 'running'
-    || activeBatch?.status === 'queued'
-    || activeBatch?.status === 'awaiting-approval'
-    ? activeBatch.status
-    : undefined;
-  const pendingApproval = activeRun?.approvals.find((approval) => approval.status === 'pending');
-  const lastEvent = activeRun?.events?.[activeRun.events.length - 1];
-  const live = liveStatus
-    ? {
-        status: liveStatus,
-        ...(activeBatch?.createdAt ? { startedAt: activeBatch.createdAt } : {}),
-        ...(lastEvent?.at ? { lastEventAt: lastEvent.at } : {}),
-        ...(typeof lastEvent?.tool === 'string' ? { lastTool: lastEvent.tool } : {}),
-        ...(pendingApproval
-          ? {
-              approval: {
-                id: pendingApproval.id,
-                tool: pendingApproval.tool,
-                args: pendingApproval.args,
-                createdAt: pendingApproval.createdAt,
-              },
-            }
-          : {}),
-      }
-    : undefined;
-  const running = Boolean(live);
+  const requests = requestsQuery.data?.requests ?? [];
+  const activeRequest: RequestSummary | undefined =
+    requests.find((item) => item.id === requestId) ?? requests[0];
 
   const activityQuery = useQuery({
     queryKey: ['studio', 'activity'],
@@ -95,9 +62,50 @@ export function MissionPage() {
   });
   const shotAvailable = Boolean(shotMeta.data?.available);
 
-  const requests = requestsQuery.data?.requests ?? [];
-  const activeRequest: RequestSummary | undefined =
-    requests.find((item) => item.id === requestId) ?? requests[0];
+
+
+
+  const batches = agent.data?.batches ?? [];
+  const LIVE_STATUSES = ['running', 'queued', 'awaiting-approval'];
+  /**
+   * 哪一批还活着。
+   *
+   * 不能只看 `active`：服务重启过之后 `activeBatchId` 会丢，但那批仍然卡在
+   * awaiting-approval 里等批准——这时"活跃批次"是空的，批准卡片就跟着消失了，
+   * 用户只看到一轮静止的会话。退一步在 batches 里找未终结的那一批。
+   */
+  const liveBatch = [agent.data?.active, ...batches]
+    .filter((batch): batch is NonNullable<typeof batch> => Boolean(batch))
+    .filter((batch) => LIVE_STATUSES.includes(batch.status))
+    // 优先这条需求自己的批次：另一条需求卡着等批准时，不该在这里弹卡片
+    .sort((left, right) => {
+      const mine = (batch: { requestId?: string }) =>
+        activeRequest && batch.requestId === activeRequest.id ? 0 : 1;
+      return mine(left) - mine(right);
+    })[0];
+  const activeRun = liveBatch?.candidates?.[0];
+  const liveStatus = liveBatch?.status as 'running' | 'queued' | 'awaiting-approval' | undefined;
+  const pendingApproval = activeRun?.approvals.find((approval) => approval.status === 'pending');
+  const lastEvent = activeRun?.events?.[activeRun.events.length - 1];
+  const live = liveStatus
+    ? {
+        status: liveStatus,
+        ...(liveBatch?.createdAt ? { startedAt: liveBatch.createdAt } : {}),
+        ...(lastEvent?.at ? { lastEventAt: lastEvent.at } : {}),
+        ...(typeof lastEvent?.tool === 'string' ? { lastTool: lastEvent.tool } : {}),
+        ...(pendingApproval
+          ? {
+              approval: {
+                id: pendingApproval.id,
+                tool: pendingApproval.tool,
+                args: pendingApproval.args,
+                createdAt: pendingApproval.createdAt,
+              },
+            }
+          : {}),
+      }
+    : undefined;
+  const running = Boolean(live);
 
   /**
    * 看哪一轮：空 = 最新一轮（跑起来会自动跟到新的那一轮）。
@@ -117,6 +125,35 @@ export function MissionPage() {
     refetchInterval: running ? 1500 : 6000,
   });
   const rounds = sessionQuery.data?.rounds ?? [];
+
+  /**
+   * 上一轮的结果。
+   *
+   * 没有它，一轮失败之后页面只是"安静下来"：头部还写着进行中（请求状态没人改）、
+   * 会话停在最后一行、按钮变回发送——用户不知道是结束了还是又卡了，也不知道
+   * 刚才那个"拒绝"到底起了什么作用。
+   */
+  const requestBatch = activeRequest
+    ? batches.find((batch) => batch.requestId === activeRequest.id)
+    : undefined;
+  // 老批次没记 requestId，退一步用最新一批；新一轮都带 requestId，不会串需求
+  const lastBatch = requestBatch ?? batches[0];
+  const ended = lastBatch
+    && ['finished', 'failed', 'canceled', 'budget-exceeded'].includes(lastBatch.status)
+    ? lastBatch
+    : undefined;
+  const outcome = !live && ended
+    ? {
+        status: ended.status,
+        ...(ended.candidates[0]?.error ? { error: ended.candidates[0].error } : {}),
+        ...(ended.candidates[0]?.report?.steps !== undefined
+          ? { steps: ended.candidates[0].report.steps }
+          : {}),
+        denied: (ended.candidates[0]?.approvals ?? [])
+          .filter((approval) => approval.status === 'denied')
+          .map((approval) => approval.tool),
+      }
+    : undefined;
 
   const scenesQuery = useQuery({ queryKey: ['studio', 'scenes'], queryFn: api.scenes });
   const allScenes = scenesQuery.data?.scenes ?? [];
@@ -184,7 +221,7 @@ export function MissionPage() {
 
   /** 待批请求：允许/拒绝都要立刻刷新，否则界面还停在"需要你确认" */
   async function decideApproval(allowed: boolean) {
-    const batchId = activeBatch?.id;
+    const batchId = liveBatch?.id;
     const runId = activeRun?.id;
     if (!batchId || !runId || !pendingApproval) return;
     try {
@@ -192,6 +229,20 @@ export function MissionPage() {
       await refreshAll();
     } catch (error) {
       toast.push((error as Error).message, 'error');
+    }
+  }
+
+  /** 重跑上一轮：同一句需求再跑一次（治"跑了一半就失败"） */
+  async function retryLastBatch() {
+    if (!ended) return;
+    setBusy(true);
+    try {
+      await api.retryBatch(ended.id);
+      await refreshAll();
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -365,6 +416,8 @@ export function MissionPage() {
         busy={busy}
         running={running}
         live={live}
+        outcome={outcome}
+        onRetry={() => void retryLastBatch()}
         onApprove={(allowed) => void decideApproval(allowed)}
         onSend={(text) => void send(text)}
         onStop={() => void stop()}

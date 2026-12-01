@@ -64,6 +64,14 @@ interface MissionChatProps {
   /** 上一轮还在跑（此时发送键变停止） */
   running: boolean;
   live?: LiveState;
+  /** 上一轮怎么结束的（没有 live 时才有意义） */
+  outcome?: {
+    status: string;
+    error?: string;
+    steps?: number;
+    denied: string[];
+  };
+  onRetry: () => void;
   onApprove: (allowed: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
@@ -95,6 +103,8 @@ export function MissionChat({
   busy,
   running,
   live,
+  outcome,
+  onRetry,
   onApprove,
   onSend,
   onStop,
@@ -339,6 +349,31 @@ export function MissionChat({
               {stalled && <p className="chat-live-note">{t('studio.runStalled', { age: humanAge(silent) })}</p>}
             </>
           )}
+        </div>
+      )}
+
+      {!live && outcome && (
+        <div className={`chat-outcome is-${outcome.status}`}>
+          <div className="chat-outcome-head">
+            <span className="chat-outcome-dot" />
+            <strong>{t(`studio.outcome.${outcome.status}`)}</strong>
+            {outcome.steps !== undefined && (
+              <span className="chat-live-age">
+                {outcome.steps} {t('studio.stepCount')}
+              </span>
+            )}
+          </div>
+          {outcome.error && <p className="chat-outcome-msg">{outcome.error}</p>}
+          {outcome.denied.length > 0 && (
+            <p className="chat-outcome-note">
+              {t('studio.outcomeDenied', { tools: outcome.denied.join(', ') })}
+            </p>
+          )}
+          <div className="chat-live-actions">
+            <button className="button secondary" type="button" disabled={busy} onClick={onRetry}>
+              {t('studio.retryRound')}
+            </button>
+          </div>
         </div>
       )}
 

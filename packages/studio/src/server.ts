@@ -500,6 +500,24 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     cliEntry,
     env: agentEnv,
     provider: settings.model.provider,
+    /**
+     * 一轮结束把需求状态收回来。
+     *
+     * 之前失败之后请求永远停在 running：页头一直写"进行中"，而实际上进程早就退了——
+     * 这是"到底还在不在跑"最直接的误导来源。
+     */
+    onBatchEnd: (batch) => {
+      if (!batch.requestId) return;
+      try {
+        const record = loadRequest(root, batch.requestId);
+        if (!record || record.status !== 'running') return;
+        // 成功等用户点"接受"，失败/停止/超预算都退回待办
+        if (batch.status === 'finished') return;
+        setRequestStatus(root, batch.requestId, 'open');
+      } catch {
+        // 对账失败不影响批次收尾
+      }
+    },
   });
   const assetAgent = new AssetAgentManager({
     root,

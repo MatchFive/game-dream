@@ -2015,6 +2015,27 @@
 .chat-live-note { margin: 0; color: var(--danger, #a4442f); font: 10px/1.55 var(--sans); }
 .chat-live-actions { display: flex; gap: 6px; }
 
+/* 上一轮结果：失败要红、完成要绿，别让"安静下来"等于"不知道" */
+.chat-outcome {
+  display: grid; gap: 6px; padding: 8px 10px;
+  border-top: 1px solid var(--line); background: var(--panel-2);
+  font: 10px/1.55 var(--sans); color: var(--muted);
+}
+.chat-outcome-head { display: flex; align-items: center; gap: 6px; }
+.chat-outcome-head strong { color: var(--text); font-weight: 600; }
+.chat-outcome-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex: none; }
+.chat-outcome.is-finished .chat-outcome-dot { background: var(--ok, #5c8a4a); }
+.chat-outcome.is-failed .chat-outcome-dot { background: var(--danger, #a4442f); }
+.chat-outcome.is-canceled .chat-outcome-dot,
+.chat-outcome.is-budget-exceeded .chat-outcome-dot { background: var(--warn, #b8862f); }
+.chat-outcome-msg {
+  margin: 0; overflow-wrap: anywhere;
+  color: var(--danger, #a4442f); font: 10px/1.55 var(--mono);
+}
+.chat-outcome.is-canceled .chat-outcome-msg,
+.chat-outcome.is-budget-exceeded .chat-outcome-msg { color: var(--warn, #b8862f); }
+.chat-outcome-note { margin: 0; color: var(--muted); }
+
 .chat-composer { display: grid; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--line); }
 .chat-composer textarea {
   width: 100%; min-height: 48px; max-height: 180px; resize: vertical; padding: 7px 8px;
