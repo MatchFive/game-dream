@@ -166,10 +166,19 @@ export function MissionChat({
     setEditing(false);
   }, [request?.id]);
 
+  /**
+   * 头部状态以"实际发生的事"为准，不信存储里的 request.status。
+   *
+   * 跑完一轮之后没人改状态，`running` 会一直挂在那儿——页头写"进行中"而其实什么都没跑。
+   * 这里按 live / 上一轮结果来算：在跑 → 进行中；跑完了 → 待你确认。
+   */
   const statusLabel = useMemo(() => {
+    if (live) return t('studio.requestStatus.running');
+    if (outcome?.status === 'finished') return t('studio.statusAwaitReview');
+    if (outcome?.status === 'failed') return t('studio.statusFailed');
     if (!request) return undefined;
     return t(`studio.requestStatus.${request.status}`);
-  }, [request, t]);
+  }, [live, outcome, request, t]);
 
   function submit(): void {
     const text = draft.trim();
@@ -364,16 +373,20 @@ export function MissionChat({
             )}
           </div>
           {outcome.error && <p className="chat-outcome-msg">{outcome.error}</p>}
-          {outcome.denied.length > 0 && (
+          {/* 成功的轮次不提被拒的工具：它已经绕过去了，说了反而像出了问题 */}
+          {outcome.status !== 'finished' && outcome.denied.length > 0 && (
             <p className="chat-outcome-note">
-              {t('studio.outcomeDenied', { tools: outcome.denied.join(', ') })}
+              {t('studio.outcomeDenied', { tools: [...new Set(outcome.denied)].join(', ') })}
             </p>
           )}
-          <div className="chat-live-actions">
-            <button className="button secondary" type="button" disabled={busy} onClick={onRetry}>
-              {t('studio.retryRound')}
-            </button>
-          </div>
+          {/* 完成的那一轮没什么可重跑的：想再改直接在下边发一句话 */}
+          {outcome.status !== 'finished' && (
+            <div className="chat-live-actions">
+              <button className="button secondary" type="button" disabled={busy} onClick={onRetry}>
+                {t('studio.retryRound')}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

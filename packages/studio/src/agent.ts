@@ -204,6 +204,27 @@ interface AgentManagerOptions {
   onBatchEnd?: (batch: AgentBatch) => void;
 }
 
+/**
+ * 失败原因要说人话。
+ *
+ * 以前一律写 "agent finished without a passing verification"——用户看到这句话
+ * 不知道是步子不够、还是验收没过、还是缺标记，只能猜。
+ */
+function describeFailure(report: AgentReport | undefined, maxSteps?: number): string {
+  const steps = report?.steps ?? 0;
+  if (maxSteps && steps >= maxSteps) {
+    return `步数熔断：${steps}/${maxSteps} 步用完还没收工`;
+  }
+  const gates = report?.verify?.gates ?? {};
+  const failed = Object.entries(gates)
+    .filter(([, gate]) => gate?.status === 'fail')
+    .map(([name]) => name);
+  if (failed.length > 0) return `验收未通过：${failed.join(', ')}`;
+  const missing = report?.missingMarkers ?? [];
+  if (missing.length > 0) return `还缺标记：${missing.slice(0, 3).join(', ')}`;
+  return 'agent 提前收工，验收没有通过';
+}
+
 const SKIP_APPLY = new Set([
   '.git',
   '.gamedream',
@@ -605,6 +626,8 @@ export class AgentManager {
       : undefined;
     const batch = await this.start({
       prompt: previous.prompt,
+      // 重跑属于同一条需求：不带这个，新的一轮不进需求的历史、结果条也读不到它
+      ...(previous.requestId ? { requestId: previous.requestId } : {}),
       provider: previous.provider,
       skill: previous.skill,
       maxSteps: inheritedSteps,
@@ -951,7 +974,7 @@ export class AgentManager {
         }
         run.finishedAt = event.at;
         if (run.status === 'failed' && !run.error) {
-          run.error = 'agent finished without a passing verification';
+          run.error = describeFailure(run.report, batch.maxSteps);
         }
       } else if (event.type === 'run/error') {
         run.status = 'failed';

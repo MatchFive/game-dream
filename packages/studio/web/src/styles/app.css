@@ -5,6 +5,14 @@
 .mission-grid {
   display: grid;
   grid-template-columns: 420px minmax(0, 1fr);
+  /**
+   * 行高必须被容器钉住。
+   *
+   * 不写这一行，隐式行是 auto：会话一长（113 步），左栏内容把行撑到 5000px，
+   * 右栏跟着变成 5000px 高，`.stage-canvas` 的 flex:1 拿到的是"剩下的一大截"，
+   * 图片被居中到看不见的地方——页面上就是一块黑的。
+   */
+  grid-template-rows: minmax(0, 1fr);
   height: calc(100dvh - 52px);
   min-height: 0;
   overflow: hidden;
@@ -842,7 +850,16 @@
 
 /* 窄屏：三栏塌陷成单栏，靠顶部按钮切换 */
 @media (max-width: 1180px) {
-  .mission-grid,
+  /**
+   * 任务页不塌成单栏。它是"对话 + 产物"两件事并排看的页面，塌成一栏就变成
+   * 上面几千像素的对话、下面才是产物——而且高度 auto 会让舞台画布失去参照，
+   * 预览图被居中到看不见的地方（页面上就是一块黑）。
+   * 窄屏只缩左栏，不换结构。
+   */
+  .mission-grid {
+    grid-template-columns: minmax(260px, 42%) minmax(0, 1fr);
+    height: calc(100dvh - 52px);
+  }
   .assets-grid {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
@@ -1541,15 +1558,19 @@
 
 .page-head-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 
-/* 页面自己不再算顶栏高度，统一减「外壳 + 页头」 */
-.mission-grid { height: calc(100dvh - var(--shell-bar-h) - var(--page-head-h)); }
+/* 页面自己不再算顶栏高度，统一减「外壳 + 页头」。
+   任务页不在这里：它没有 PageHeader，标题在对话栏里，高度只减外壳。 */
 .assets-grid { height: calc(100dvh - var(--shell-bar-h) - var(--page-head-h)); }
 .scenes-layout { height: calc(100dvh - var(--shell-bar-h) - var(--page-head-h)); }
 .insights-layout { height: calc(100dvh - var(--shell-bar-h) - var(--page-head-h)); }
 .library-layout { height: calc(100dvh - var(--shell-bar-h) - var(--page-head-h)); }
 
 @media (max-width: 1180px) {
-  .mission-grid,
+  /**
+   * 任务页**不参与**这条：它内部是"对话滚动 + 舞台填充"，高度必须是定值。
+   * 改成 auto 之后，113 步的会话把整页撑到 5000px，舞台画布跟着变 5000px 高，
+   * 预览图被居中到看不见的地方——页面上就是一块黑的。
+   */
   .assets-grid,
   .scenes-layout,
   .insights-layout,

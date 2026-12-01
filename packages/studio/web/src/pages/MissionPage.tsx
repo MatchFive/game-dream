@@ -133,9 +133,19 @@ export function MissionPage() {
    * 会话停在最后一行、按钮变回发送——用户不知道是结束了还是又卡了，也不知道
    * 刚才那个"拒绝"到底起了什么作用。
    */
-  const requestBatch = activeRequest
-    ? batches.find((batch) => batch.requestId === activeRequest.id)
-    : undefined;
+  /**
+   * 这条需求最近的一轮。
+   *
+   * 不能只按 `requestId` 找：重跑出来的批次在旧版本里没带 requestId
+   * （已在 `AgentManager.retry` 里修），于是页面上一直显示"上一轮失败"，
+   * 而实际上重跑那一轮已经跑完 113 步成功了。
+   */
+  const myBatchIds = new Set(
+    batches.filter((batch) => activeRequest && batch.requestId === activeRequest.id).map((batch) => batch.id),
+  );
+  const requestBatch = batches.find(
+    (batch) => myBatchIds.has(batch.id) || Boolean(batch.retryOf && myBatchIds.has(batch.retryOf)),
+  );
   // 老批次没记 requestId，退一步用最新一批；新一轮都带 requestId，不会串需求
   const lastBatch = requestBatch ?? batches[0];
   const ended = lastBatch
