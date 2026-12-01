@@ -10,6 +10,8 @@ import {
   pickKitForPrompt,
   importTiles,
   loadKit,
+  PROP_KINDS,
+  TERRAINS,
   parseSceneSpec,
   renderSceneSvg,
   runSceneAgent,
@@ -213,7 +215,50 @@ function writeArtifacts(
   writeFileSync(layoutPath, `${JSON.stringify(layout, null, 2)}\n`, 'utf8');
   files.push(layoutPath);
   const svgPath = join(outDir, 'scene.svg');
-  writeFileSync(svgPath, renderSceneSvg(layout), 'utf8');
+  /**
+   * 预览要跟导出用同一套素材。
+   *
+   * 这里原来调 `renderSceneSvg(layout)`——不带任何贴图，所以 `--out` 出来的
+   * scene.svg 是一张纯色平面图：建筑是方块、地面是色块。而同一份 layout 导进
+   * Godot 却是砖石与草地，两边看起来像两个场景。
+   */
+  const artRoot = options.artDir ? resolve(options.artDir) : undefined;
+  const readPng = (path: string): Buffer | undefined => {
+    if (!existsSync(path)) return undefined;
+    try {
+      return readFileSync(path);
+    } catch {
+      return undefined;
+    }
+  };
+  const prefabIds = [...new Set(layout.buildings.map((building) => building.prefab))];
+  const art = new Map<string, Buffer>();
+  const artSize = new Map<string, { width: number; height: number }>();
+  for (const prefab of prefabIds) {
+    const file = artRoot ? readPng(join(artRoot, layout.kitId, `${prefab}.png`)) : undefined;
+    if (!file) continue;
+    art.set(prefab, file);
+    if (file.length > 24 && file.toString('ascii', 1, 4) === 'PNG') {
+      artSize.set(prefab, { width: file.readUInt32BE(16), height: file.readUInt32BE(20) });
+    }
+  }
+  const tileArt = new Map<string, Buffer>();
+  for (const terrain of TERRAINS) {
+    const file = artRoot ? readPng(join(artRoot, layout.kitId, 'tiles', `${terrain}.png`)) : undefined;
+    if (file) tileArt.set(terrain, file);
+  }
+  const propArt = new Map<string, Buffer>();
+  for (const kind of PROP_KINDS) {
+    const file = artRoot ? readPng(join(artRoot, layout.kitId, 'props', `${kind}.png`)) : undefined;
+    if (file) propArt.set(kind, file);
+  }
+  writeFileSync(svgPath, renderSceneSvg(layout, {
+    ...(art.size > 0 ? { art } : {}),
+    ...(tileArt.size > 0 ? { tileArt } : {}),
+    ...(propArt.size > 0 ? { propArt } : {}),
+    artSize: (prefab) => artSize.get(prefab),
+    artStyle: options.artStyle ?? 'billboard',
+  }), 'utf8');
   files.push(svgPath);
   // 直接产出可编辑的引擎工程：地面是 TileMapLayer，建筑是 prefab 实例
   const godotDir = join(outDir, 'godot');

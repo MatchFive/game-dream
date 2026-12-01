@@ -65,6 +65,8 @@ export {
   type StudioSettings,
 } from './settings.js';
 export {
+  deleteLibraryAsset,
+  deleteLibrarySprite,
   libraryIndexPath,
   librarySprites,
   libraryState,

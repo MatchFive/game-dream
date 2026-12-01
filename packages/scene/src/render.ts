@@ -21,32 +21,62 @@ export function renderSceneSvg(
     artSize?: (prefab: string) => { width: number; height: number } | undefined;
     /** 与 Godot 导出保持一致：tile 铺满，billboard 底边对齐并向上溢出 */
     artStyle?: 'tile' | 'billboard';
+    /**
+     * 地形贴图（`<kit>/tiles/<terrain>.png`）。给了就铺贴图，没给退回色块。
+     *
+     * 之前预览只有色块：同一条导出管线在 Godot 里是砖石草地，页面上是一张
+     * 纯色卡——看起来像"没用素材"，其实素材只进了导出、没进预览。
+     */
+    tileUrl?: (terrain: string) => string | undefined;
+    tileArt?: Map<string, Buffer>;
+    /** 道具贴图（`<kit>/props/<kind>.png`，透明底），没有就画程序图标 */
+    propUrl?: (kind: string) => string | undefined;
+    propArt?: Map<string, Buffer>;
   } = {},
 ): string {
   const t = 12;
   const width = layout.bounds.width * t;
   const height = layout.bounds.height * t;
   const parts: string[] = [];
+  const defs: string[] = [];
+
+  /** 一种地形怎么填：有贴图就用 pattern，否则用调色板颜色 */
+  const TILE_KINDS = ['ground', 'green', 'road', 'plaza', 'water', 'sand', 'rock', 'wall'];
+  const tileFill = (kind: string, fallback: string): string => {
+    if (!TILE_KINDS.includes(kind)) return fallback;
+    const link = options.tileUrl?.(kind);
+    const raw = options.tileArt?.get(kind);
+    const href = link ?? (raw ? `data:image/png;base64,${raw.toString('base64')}` : undefined);
+    if (!href) return fallback;
+    defs.push(
+      `<pattern id="tf-${kind}" width="${t}" height="${t}" patternUnits="userSpaceOnUse">`
+      + `<image href="${href}" width="${t}" height="${t}" preserveAspectRatio="none" style="image-rendering:pixelated"/>`
+      + '</pattern>',
+    );
+    return `url(#tf-${kind})`;
+  };
 
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`);
-  parts.push(`<rect width="${width}" height="${height}" fill="${layout.palette.ground}"/>`);
+
+  const groundFill = tileFill('ground', layout.palette.ground);
+  parts.push(`<rect width="${width}" height="${height}" fill="${groundFill}"/>`);
 
   for (const lot of layout.lots) {
-    const color = lot.kind === 'plaza'
+    const base = lot.kind === 'plaza'
       ? layout.palette.plaza
       : lot.kind === 'green'
         ? layout.palette.green
         : lot.kind === 'water'
           ? layout.palette.water
           : null;
-    if (!color) continue;
+    if (!base) continue;
     parts.push(
-      `<rect x="${lot.rect.x * t}" y="${lot.rect.y * t}" width="${lot.rect.w * t}" height="${lot.rect.h * t}" fill="${color}"/>`,
+      `<rect x="${lot.rect.x * t}" y="${lot.rect.y * t}" width="${lot.rect.w * t}" height="${lot.rect.h * t}" fill="${tileFill(lot.kind, base)}"/>`,
     );
   }
 
   // 崖壁：深色横带 + 顶部一道亮边。俯视图里没有真实高差，只能靠"边缘光"表达。
-  const rock = shade(layout.palette.ground, 0.45);
+  const rock = tileFill('rock', shade(layout.palette.ground, 0.45));
   for (const cliff of layout.cliffs) {
     const isHorizontal = cliff.rect.w >= cliff.rect.h;
     parts.push(
@@ -70,17 +100,19 @@ export function renderSceneSvg(
       .join(' ');
     // 巷道用平头：圆头会朝两端多画半条路，看起来像戳进邻居家
     const cap = road.kind === 'alley' ? 'butt' : 'round';
+    const roadFill = tileFill('road', layout.palette.road);
     parts.push(
-      `<polyline points="${points}" fill="none" stroke="${layout.palette.road}" stroke-width="${road.width * t}" stroke-linecap="${cap}" stroke-linejoin="round"/>`,
+      `<polyline points="${points}" fill="none" stroke="${roadFill}" stroke-width="${road.width * t}" stroke-linecap="${cap}" stroke-linejoin="round"/>`,
     );
-    if (road.kind === 'alley') continue;
+    // 铺了真石板就不用再画虚线：虚线是"这是条路"的示意图，素材自己会说
+    if (road.kind === 'alley' || roadFill.startsWith('url(')) continue;
     parts.push(
       `<polyline points="${points}" fill="none" stroke="${shade(layout.palette.road, 0.25)}" stroke-width="${Math.max(1, t / 4)}" stroke-dasharray="${t} ${t * 1.4}" opacity="0.5"/>`,
     );
   }
 
   // 城墙：砌块色 + 深描边；门洞本来就是缺口，不用额外画
-  const wallColor = shade(layout.palette.road, 0.42);
+  const wallColor = tileFill('wall', shade(layout.palette.road, 0.42));
   for (const segment of layout.walls) {
     parts.push(
       `<rect x="${segment.rect.x * t}" y="${segment.rect.y * t}" width="${segment.rect.w * t}" height="${segment.rect.h * t}" fill="${wallColor}" stroke="${shade(layout.palette.road, 0.6)}" stroke-width="1"/>`,
@@ -155,6 +187,16 @@ export function renderSceneSvg(
   for (const prop of layout.props) {
     const cx = prop.at[0] * t + t / 2;
     const cy = prop.at[1] * t + t / 2;
+    // 有道具素材就贴素材：2×2 格、底边对齐，和引擎里 Sprite2D 的锚点一致
+    const propLink = options.propUrl?.(prop.type);
+    const propRaw = options.propArt?.get(prop.type);
+    const propHref = propLink ?? (propRaw ? `data:image/png;base64,${propRaw.toString('base64')}` : undefined);
+    if (propHref) {
+      parts.push(
+        `<image x="${(cx - t).toFixed(2)}" y="${(cy + t / 2 - t * 2).toFixed(2)}" width="${t * 2}" height="${t * 2}" href="${propHref}" preserveAspectRatio="xMidYMax meet" style="image-rendering:pixelated"/>`,
+      );
+      continue;
+    }
     if (prop.type === 'tree') {
       parts.push(
         `<circle cx="${cx}" cy="${cy}" r="${t * 0.62}" fill="${shade(layout.palette.green, 0.55)}" opacity="0.35"/>`,
@@ -210,6 +252,7 @@ export function renderSceneSvg(
     );
   }
 
+  if (defs.length > 0) parts.splice(1, 0, `<defs>${defs.join('')}</defs>`);
   parts.push('</svg>');
   return parts.join('\n');
 }

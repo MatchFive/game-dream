@@ -10,6 +10,7 @@ import {
 import { join, relative, sep } from 'node:path';
 import { createProvider, type ModelProvider } from '@gamedream/agent';
 import { loadStudioSettings, studioEnv } from './settings.js';
+import { planKitArtwork, type ArtworkPlan } from './scene-art.js';
 import {
   appendTrace,
   buildSceneWithTrace,
@@ -86,6 +87,8 @@ export interface BuildSceneInput {
   seed?: number;
   attempts?: number;
   traceFile?: string;
+  /** 素材库目录：建场景前先按索引把缺的 prefab/prop/tile 补进 kit 素材目录 */
+  libraryDir?: string;
   env?: NodeJS.ProcessEnv;
   /** 显式传入的 provider：CLI 的 --provider fake 靠它，测试也不必碰真模型 */
   provider?: ModelProvider;
@@ -150,14 +153,76 @@ function artUrlFor(root: string, kitId: string, prefabIds: Iterable<string>): (p
   return (prefab) => (wanted.has(prefab) && available.has(prefab) ? `/api/scenes/art/${kitId}/${prefab}.png` : undefined);
 }
 
-/** 没有素材时生成一套占位美术，让预览与导出立刻有东西可用。 */
-export function ensureArtwork(root: string, kit: Kit): { dir: string; count: number; created: boolean } {
-  const dir = artDir(root);
-  const kitDir = join(dir, kit.id);
-  const existing = existsSync(kitDir) ? readdirSync(kitDir).filter((file) => file.endsWith('.png')).length : 0;
-  if (existing > 0) return { dir: kitDir, count: existing, created: false };
-  const manifest = writeKitArtwork(kit, dir, { tileSize: 32 });
-  return { dir: kitDir, count: manifest.entries.length, created: true };
+/**
+ * 地形/道具贴图的 URL。
+ *
+ * 约定与导出器一致（`<kit>/tiles/<terrain>.png`、`<kit>/props/<kind>.png`）。文件在就给
+ * URL、不在就返回 undefined——渲染器据此退回色块/程序图标，页面和引擎不会各画一套。
+ */
+function tileUrlFor(root: string, kitId: string): (terrain: string) => string | undefined {
+  const dir = join(artDir(root), kitId, 'tiles');
+  const available = new Set<string>();
+  if (existsSync(dir)) {
+    for (const file of readdirSync(dir)) {
+      // ground-1.png 这类变体在预览里只用第一张：页面是给人看结构的，不是看铺砖随机性
+      const match = file.match(/^([a-z]+)(?:-\d+)?\.png$/);
+      if (match && !available.has(match[1])) available.add(match[1]);
+    }
+  }
+  return (terrain) => (available.has(terrain) ? `/api/scenes/art/${kitId}/tiles/${terrain}.png` : undefined);
+}
+
+function propUrlFor(root: string, kitId: string): (kind: string) => string | undefined {
+  const dir = join(artDir(root), kitId, 'props');
+  const available = new Set<string>();
+  if (existsSync(dir)) {
+    for (const file of readdirSync(dir)) {
+      if (file.endsWith('.png')) available.add(file.slice(0, -4));
+    }
+  }
+  return (kind) => (available.has(kind) ? `/api/scenes/art/${kitId}/props/${kind}.png` : undefined);
+}
+
+/** 预览与重建共用的渲染参数：一处配齐，画面各处一致 */
+function renderOptions(root: string, kitId: string, prefabs: Iterable<string>) {
+  return {
+    artUrl: artUrlFor(root, kitId, prefabs),
+    artSize: artSizeFor(root, kitId),
+    artStyle: 'billboard' as const,
+    tileUrl: tileUrlFor(root, kitId),
+    propUrl: propUrlFor(root, kitId),
+  };
+}
+
+/**
+ * 建场景前先补素材：素材库里标了 prefab 的图直接裁出来用。
+ *
+ * 以前这里只会"没有就画占位方块"——于是素材库里有对得上的图（索引里写着
+ * `market-hall`）也永远用不上，页面上一堆色块，还没人知道缺什么。
+ * 现在：先按索引补，补不到的进 plan.missing，页面据此提示、点一下就去生成。
+ */
+export function ensureArtwork(
+  root: string,
+  kit: Kit,
+  options: { libraryDir?: string } = {},
+): { dir: string; count: number; created: boolean; plan: ArtworkPlan } {
+  const plan = planKitArtwork(root, kit, {
+    ...(options.libraryDir ? { libraryDir: options.libraryDir } : {}),
+    importMissing: true,
+  });
+  return { dir: plan.dir, count: plan.ready, created: plan.ready > 0, plan };
+}
+
+/** 素材换过之后重画这张场景的预览：存下来的 svg 不会自己变 */
+export function rerenderScene(root: string, id: string): StoredScene | undefined {
+  const scene = loadScene(root, id);
+  if (!scene) return undefined;
+  scene.svg = renderSceneSvg(
+    scene.layout,
+    renderOptions(root, scene.layout.kitId, scene.layout.buildings.map((item) => item.prefab)),
+  );
+  saveScene(root, scene);
+  return scene;
 }
 
 /**
@@ -379,6 +444,8 @@ export interface SceneBuildOutcome {
  */
 export async function buildScene(root: string, input: BuildSceneInput): Promise<SceneBuildOutcome> {
   const kit = resolveKit(input);
+  // 先补素材，再布局：渲染时要读这些图，顺序反了场景就是"上一版素材"的样子
+  ensureArtwork(root, kit, input.libraryDir ? { libraryDir: input.libraryDir } : {});
   const traceFile = input.traceFile ?? tracesPath(root);
 
   if (input.spec) {
@@ -395,11 +462,10 @@ export async function buildScene(root: string, input: BuildSceneInput): Promise<
       spec,
       layout: built.layout,
       validation: built.validation,
-      svg: renderSceneSvg(built.layout, {
-        artUrl: artUrlFor(root, kit.id, built.layout.buildings.map((building) => building.prefab)),
-        artSize: artSizeFor(root, kit.id),
-        artStyle: 'billboard',
-      }),
+      svg: renderSceneSvg(
+        built.layout,
+        renderOptions(root, kit.id, built.layout.buildings.map((building) => building.prefab)),
+      ),
       traceId: built.trace.id,
       attempts: 1,
     });
@@ -453,11 +519,10 @@ export async function buildScene(root: string, input: BuildSceneInput): Promise<
     spec: finalSpec,
     layout: finalLayout,
     validation: finalValidation,
-    svg: renderSceneSvg(finalLayout, {
-      artUrl: artUrlFor(root, kit.id, finalLayout.buildings.map((building) => building.prefab)),
-      artSize: artSizeFor(root, kit.id),
-      artStyle: 'billboard',
-    }),
+    svg: renderSceneSvg(
+      finalLayout,
+      renderOptions(root, kit.id, finalLayout.buildings.map((building) => building.prefab)),
+    ),
     traceId: agent.traces[agent.traces.length - 1]?.id ?? 'unknown',
     attempts: agent.attempts.length,
   });
@@ -662,11 +727,10 @@ export function editScene(root: string, id: string, edit: SceneEdit): StoredScen
     );
   }
 
-  scene.svg = renderSceneSvg(layout, {
-    artUrl: artUrlFor(root, layout.kitId, layout.buildings.map((item) => item.prefab)),
-    artSize: artSizeFor(root, layout.kitId),
-    artStyle: 'billboard',
-  });
+  scene.svg = renderSceneSvg(
+    layout,
+    renderOptions(root, layout.kitId, layout.buildings.map((item) => item.prefab)),
+  );
   scene.validation = next;
   scene.edited = { at: now, ops: (scene.edited?.ops ?? 0) + 1 };
   saveScene(root, scene);

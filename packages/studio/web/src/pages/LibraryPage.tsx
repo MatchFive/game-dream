@@ -41,6 +41,8 @@ export function LibraryPage() {
   // 选中的素材写进 URL：可以直接把"这一块"发给别人，也让刷新后不丢焦点
   const [params, setParams] = useSearchParams();
   const [saving, setSaving] = useState(false);
+  // 大图：索引里切出来的精灵最大的有 500px，网格里那格只有 90px——看不清就别谈"查看"
+  const [zoom, setZoom] = useState(false);
 
   // 输入防抖：每敲一个字都打一次服务端没必要
   useEffect(() => {
@@ -89,6 +91,35 @@ export function LibraryPage() {
     try {
       await api.setSpritePrefab({ sheet: sprite.sheet, index: sprite.index, prefab });
       await queryClient.invalidateQueries({ queryKey: ['library'] });
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /**
+   * 删素材。两种粒度分开：
+   * - 生成入库的图（`ingested/`）：连文件一起删——这是"生成的素材不能删除"的直接解法
+   * - 原始图集里的一块：只从索引移除，图集本身不动（删一张图等于毁掉几百块的来源）
+   */
+  async function remove(sprite: LibrarySprite) {
+    const whole = sprite.generated && sprite.sheetSprites <= 1;
+    const target = whole ? sprite.file : `${sprite.label || sprite.id}`;
+    const question = whole
+      ? t('library.confirmDeleteAsset', { name: target })
+      : t('library.confirmDeleteSprite', { name: target });
+    if (!window.confirm(question)) return;
+    setSaving(true);
+    try {
+      if (whole) await api.deleteLibraryAsset(sprite.sheet);
+      else await api.deleteLibrarySprite({ sheet: sprite.sheet, index: sprite.index });
+      // 选中的那块没了：把 URL 里的 sprite 清掉，否则详情面板会指向一块不存在的图
+      const next = new URLSearchParams(params);
+      next.delete('sprite');
+      setParams(next, { replace: true });
+      await queryClient.invalidateQueries({ queryKey: ['library'] });
+      toast.push(t('library.deleted'));
     } catch (error) {
       toast.push((error as Error).message, 'error');
     } finally {
@@ -200,9 +231,15 @@ export function LibraryPage() {
           {!selected && <p className="context-path">{t('library.pick')}</p>}
           {selected && (
             <>
-              <div className="library-preview">
+              <button
+                type="button"
+                className="library-preview"
+                title={t('library.viewLarge')}
+                onClick={() => setZoom(true)}
+              >
                 <img src={selected.thumb} alt={selected.label} />
-              </div>
+                <span className="library-preview-hint">{t('library.viewLarge')}</span>
+              </button>
               <div className="eyebrow">{t('library.detail')}</div>
               {/* 名称单独一行：context-list 是"标签 …… 值"的两端对齐，中文长名会被推到最右边 */}
               <h3 className="library-name">{selected.label || selected.kind}</h3>
@@ -226,13 +263,70 @@ export function LibraryPage() {
                 <option value="">{t('library.noPrefab')}</option>
                 {PREFABS.map((prefab) => <option key={prefab} value={prefab}>{prefab}</option>)}
               </select>
+              <div className="library-actions">
+                <button type="button" className="button secondary" onClick={() => setZoom(true)}>
+                  {t('library.viewLarge')}
+                </button>
+                <a className="button secondary" href={selected.thumb} target="_blank" rel="noreferrer">
+                  {t('library.openOriginal')}
+                </a>
+                <button
+                  type="button"
+                  className="button secondary danger"
+                  disabled={saving}
+                  onClick={() => void remove(selected)}
+                >
+                  {t('library.remove')}
+                </button>
+              </div>
               <p className="context-path">
-                {t('library.idHint', { id: selected.id })}
+                {selected.generated
+                  ? t('library.generatedHint', { file: selected.file })
+                  : t('library.idHint', { id: selected.id })}
               </p>
             </>
           )}
         </aside>
       </div>
+
+      {zoom && selected && (
+        <div
+          className="library-zoom"
+          role="dialog"
+          aria-modal="true"
+          aria-label={selected.label}
+          onClick={() => setZoom(false)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setZoom(false);
+          }}
+          tabIndex={-1}
+          ref={(node) => node?.focus()}
+        >
+          <figure className="library-zoom-body" onClick={(event) => event.stopPropagation()}>
+            <img
+              src={selected.thumb}
+              alt={selected.label}
+              /* 16×16 的图块原样显示就是一个小点：按整数倍放大到至少 160px，
+                 像素图只能用整数倍，否则边缘会糊 */
+              style={{
+                imageRendering: 'pixelated',
+                width: selected.w * Math.max(1, Math.ceil(160 / Math.max(selected.w, selected.h))),
+                height: 'auto',
+              }}
+            />
+            <figcaption>
+              <strong>{selected.label || selected.kind}</strong>
+              <span>
+                {selected.w}×{selected.h} · {selected.kind}
+                {selected.prefab ? ` · ${selected.prefab}` : ''}
+              </span>
+              <button type="button" className="button secondary" onClick={() => setZoom(false)}>
+                {t('library.close')}
+              </button>
+            </figcaption>
+          </figure>
+        </div>
+      )}
     </>
   );
 }

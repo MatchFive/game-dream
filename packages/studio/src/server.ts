@@ -72,9 +72,13 @@ import {
   reviewScene,
   sceneKits,
   resolveKit,
+  rerenderScene,
 } from './scenes.js';
 import { exportBadcase, sceneInsights } from './insights.js';
+import { generateArtwork, planKitArtwork, type ArtworkGenerateState } from './scene-art.js';
 import {
+  deleteLibraryAsset,
+  deleteLibrarySprite,
   librarySprites,
   libraryState,
   libraryThumbnail,
@@ -120,6 +124,9 @@ interface StudioRuntime {
   getRunner(): ComfyWorkflowRunner;
   getAudioRunner(): ComfyAudioRunner;
   getAssetAgent(): AssetAgentManager;
+  /** 场景素材生成任务：页面按 id 轮询"补到第几张了" */
+  artTasks: Map<string, ArtworkGenerateState>;
+  generateSceneArtwork(prompt: string, transparent?: boolean): Promise<string | null>;
 }
 
 export interface StudioServerHandle {
@@ -465,6 +472,8 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     };
   }
   const generatedDir = join(root, '.gamedream', 'studio', 'generated');
+  /** 场景素材生成任务（缺口补图）：页面按 id 轮询进度 */
+  const artTasks = new Map<string, ArtworkGenerateState>();
   const projectWorkflows = join(root, '.gamedream', 'studio', 'workflows');
   const createWorkflowRunner = (current: StudioSettings): ComfyWorkflowRunner => {
     const workspaceWorkflows = current.image.workflowsDir
@@ -487,6 +496,29 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     workflowsDir: settings.image.workflowsDir,
   };
   let runner = createWorkflowRunner(settings);
+
+  /**
+   * 生成一张场景素材并等它落盘。
+   *
+   * 画布那条路是"发任务、前端轮询"，这里要的是**一个文件**（要裁/要写进 kit 目录），
+   * 所以就地等。串行是刻意的：ComfyUI 单队列，并发只会让每张都变慢，
+   * 而"第 3/7 张"这种进度如实报出来更有用。
+   */
+  const generateSceneArtwork = async (prompt: string, transparent = true): Promise<string | null> => {
+    // 地形瓦片**不能**透明：地面铺出来会漏出底色，一条条半透明的缝比没图还难看
+    const [job] = runner.startBatch(prompt, transparent, 1, undefined, { width: 768, height: 768, steps: 25 });
+    if (!job) throw new Error('任务没起来');
+    const file = join(generatedDir, `${job.id}.png`);
+    const deadline = Date.now() + 4 * 60 * 1000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const state = runner.getJob(job.id);
+      if (!state) return null;
+      if (state.status === 'done') return existsSync(file) ? file : null;
+      if (state.status === 'error') throw new Error(state.error ?? '生成失败');
+    }
+    throw new Error('生成超时（4 分钟）');
+  };
   let audioRunner = new ComfyAudioRunner(
     comfyui.url,
     generatedDir,
@@ -535,6 +567,8 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     getRunner: () => runner,
     getAudioRunner: () => audioRunner,
     getAssetAgent: () => assetAgent,
+    artTasks,
+    generateSceneArtwork,
   };
   const applySettings = (next: StudioSettings): void => {
     settings = next;
@@ -1752,9 +1786,11 @@ async function handleApi(
   }
 
   // 场景预览里的贴图：稳定 URL，浏览器直接缓存，避免把 base64 塞进 SVG
-  const sceneArtMatch = pathname.match(/^\/api\/scenes\/art\/([a-z0-9-]+)\/([a-z0-9-]+)\.png$/);
+  // `<kit>/<prefab>.png` 之外还要能取 `<kit>/tiles/<terrain>.png`、`<kit>/props/<kind>.png`：
+  // 预览里铺地形/道具走的是同一套素材目录，页面和引擎看到的不该是两张图
+  const sceneArtMatch = pathname.match(/^\/api\/scenes\/art\/([a-z0-9-]+)\/(?:(tiles|props)\/)?([a-z0-9-]+)\.png$/);
   if (method === 'GET' && sceneArtMatch) {
-    const file = join(artDir(root), sceneArtMatch[1], `${sceneArtMatch[2]}.png`);
+    const file = join(artDir(root), sceneArtMatch[1], sceneArtMatch[2] ?? '', `${sceneArtMatch[3]}.png`);
     if (!existsSync(file)) {
       json(response, 404, { error: 'artwork not found' });
       return;
@@ -1764,11 +1800,102 @@ async function handleApi(
     return;
   }
 
+  // 素材缺口：套件里每个 prefab / 道具 / 地形各自"有还是没有"
+  if (method === 'GET' && pathname === '/api/scenes/art/plan') {
+    try {
+      const kitId = new URL(request.url ?? '/', 'http://localhost').searchParams.get('kit') ?? undefined;
+      const kit = resolveKit({ kitId });
+      // 只盘点，不落盘：看一眼缺口不该悄悄往里写图（挑错了还得靠人发现）
+      const plan = planKitArtwork(root, kit, {
+        ...(runtime.getSettings().art.library ? { libraryDir: runtime.getSettings().art.library } : {}),
+      });
+      json(response, 200, { plan });
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+    }
+    return;
+  }
+
+  /**
+   * 缺口生成：一次一张、串行跑。
+   *
+   * 素材缺口是"人一看就知道要补"的东西，但不该让建场景这一步等上五分钟——
+   * 所以生成是后台任务，页面按 taskId 轮询进度，跑完再重画预览。
+   */
+  if (pathname === '/api/scenes/art/generate') {
+    if (method === 'GET') {
+      const taskId = new URL(request.url ?? '/', 'http://localhost').searchParams.get('task') ?? '';
+      const task = runtime.artTasks.get(taskId);
+      if (!task) {
+        json(response, 404, { error: 'task not found' });
+        return;
+      }
+      json(response, 200, { task });
+      return;
+    }
+    if (method === 'POST') {
+      try {
+        const body = (await readJson(request)) as { kitId?: unknown };
+        const kit = resolveKit({ kitId: typeof body.kitId === 'string' ? body.kitId : undefined });
+        const plan = planKitArtwork(root, kit, {
+          ...(runtime.getSettings().art.library ? { libraryDir: runtime.getSettings().art.library } : {}),
+          importMissing: true,
+        });
+        if (plan.missing === 0) {
+          json(response, 200, { task: { id: 'noop', kitId: kit.id, total: 0, done: 0, status: 'done', log: [] } });
+          return;
+        }
+        const task: ArtworkGenerateState = {
+          id: `art-${Date.now().toString(36)}`,
+          kitId: kit.id,
+          total: plan.missing,
+          done: 0,
+          status: 'running',
+          log: [],
+        };
+        runtime.artTasks.set(task.id, task);
+        void generateArtwork(
+          plan,
+          (prompt, kind) => runtime.generateSceneArtwork(prompt, kind !== 'tile'),
+          (next) => runtime.artTasks.set(next.id, { ...next }),
+        );
+        json(response, 202, { task });
+      } catch (error) {
+        json(response, 400, { error: (error as Error).message });
+      }
+      return;
+    }
+  }
+
+  // 素材换过之后重画预览：存下来的 svg 不会自己变
+  const sceneRerenderMatch = pathname.match(/^\/api\/scenes\/([^/]+)\/rerender$/);
+  if (method === 'POST' && sceneRerenderMatch) {
+    try {
+      const scene = rerenderScene(root, sceneRerenderMatch[1]);
+      if (!scene) {
+        json(response, 404, { error: 'scene not found' });
+        return;
+      }
+      json(response, 200, { scene });
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+    }
+    return;
+  }
+
   if (method === 'POST' && pathname === '/api/scenes/art') {
     try {
       const body = (await readJson(request)) as { kitId?: unknown };
       const kit = resolveKit({ kitId: typeof body.kitId === 'string' ? body.kitId : undefined });
-      json(response, 200, { artwork: ensureArtwork(root, kit) });
+      const artwork = ensureArtwork(root, kit, {
+        ...(runtime.getSettings().art.library ? { libraryDir: runtime.getSettings().art.library } : {}),
+      });
+      // 素材换了，用这个套件的场景全部重画一遍：存下来的 svg 不会自己变
+      const refreshed = listScenes(root)
+        .filter((summary) => loadScene(root, summary.id)?.layout.kitId === kit.id)
+        .map((summary) => rerenderScene(root, summary.id))
+        .filter(Boolean).length;
+      json(response, 200, { artwork, refreshed });
     } catch (error) {
       json(response, 400, { error: (error as Error).message });
     }
@@ -1800,9 +1927,21 @@ async function handleApi(
     return;
   }
 
-  const libraryThumbMatch = pathname.match(/^\/api\/library\/thumb\/([^/]+)\/(\d+)\.png$/);
+  /**
+   * 缩略图：`file` 允许带子目录（生成入库的图在 `ingested/` 下）。
+   *
+   * 这里原来写的是 `([^/]+)`，而 pathname 在上面已经 decode 过一次——于是
+   * `ingested%2Fxxx.png` 变成 `ingested/xxx.png` 就匹配不上了。表现是**生成的素材
+   * 一张都显示不出来**（网格里空白、点开也是空），但它们明明在索引里。
+   */
+  const libraryThumbMatch = pathname.match(/^\/api\/library\/thumb\/(.+)\/(\d+)\.png$/);
   if (method === 'GET' && libraryThumbMatch) {
-    const png = libraryThumbnail(root, decodeURIComponent(libraryThumbMatch[1]), Number(libraryThumbMatch[2]));
+    const png = libraryThumbnail(
+      root,
+      libraryThumbMatch[1],
+      Number(libraryThumbMatch[2]),
+      runtime.getSettings().art.library,
+    );
     if (!png) {
       json(response, 404, { error: 'sprite not found' });
       return;
@@ -1820,12 +1959,58 @@ async function handleApi(
         return;
       }
       const prefab = typeof body.prefab === 'string' && body.prefab.trim() ? body.prefab.trim() : null;
-      const result = setSpritePrefab(root, { sheet: body.sheet, index: body.index, prefab });
+      const result = setSpritePrefab(
+        root,
+        { sheet: body.sheet, index: body.index, prefab },
+        runtime.getSettings().art.library,
+      );
       if (!result.ok) {
         json(response, 404, { error: 'sprite not found' });
         return;
       }
       json(response, 200, { sprite: result.sprite });
+    } catch (error) {
+      json(response, 400, { error: (error as Error).message });
+    }
+    return;
+  }
+
+  /**
+   * 删素材：两种粒度，别混成一个按钮。
+   *
+   * - `DELETE /api/library/asset`：整张**生成入库**的图（`ingested/`），连文件一起删
+   * - `DELETE /api/library/sprite`：只从索引里移除这一块，图集本身不动
+   *
+   * 原始图集（几百块的那张）永远走 sprite 粒度：删一张图等于毁掉几百块的来源，
+   * 不该由页面上的一个按钮决定。
+   */
+  if (method === 'DELETE' && (pathname === '/api/library/asset' || pathname === '/api/library/sprite')) {
+    try {
+      const body = (await readJson(request)) as { sheet?: unknown; index?: unknown };
+      if (typeof body.sheet !== 'string' || !body.sheet) {
+        json(response, 400, { error: 'sheet is required' });
+        return;
+      }
+      const libraryDir = runtime.getSettings().art.library;
+      if (pathname === '/api/library/asset') {
+        const result = deleteLibraryAsset(root, { sheet: body.sheet }, libraryDir);
+        if (!result.ok) {
+          json(response, result.error?.startsWith('只删除') ? 403 : 404, { error: result.error });
+          return;
+        }
+        json(response, 200, result);
+        return;
+      }
+      if (typeof body.index !== 'number') {
+        json(response, 400, { error: 'index (number) is required' });
+        return;
+      }
+      const result = deleteLibrarySprite(root, { sheet: body.sheet, index: body.index }, libraryDir);
+      if (!result.ok) {
+        json(response, 404, { error: result.error });
+        return;
+      }
+      json(response, 200, result);
     } catch (error) {
       json(response, 400, { error: (error as Error).message });
     }
@@ -2054,6 +2239,7 @@ async function handleApi(
         seed: typeof body.seed === 'number' ? body.seed : undefined,
         attempts: typeof body.attempts === 'number' ? body.attempts : undefined,
         env: studioEnvironment,
+        libraryDir: runtime.getSettings().art.library,
       });
       if (requestId) {
         linkScene(root, requestId, {

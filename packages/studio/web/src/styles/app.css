@@ -1152,15 +1152,61 @@
 .library-cell-prefab { font: 9px/1.2 var(--mono); color: var(--lime); }
 
 .library-preview {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
   min-height: 132px;
+  padding: 6px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: repeating-conic-gradient(#00000008 0 25%, transparent 0 50%) 0 0/12px 12px;
+  cursor: zoom-in;
 }
+.library-preview:hover { border-color: var(--line-strong); }
 .library-preview img { max-width: 100%; max-height: 200px; image-rendering: pixelated; }
+/* "查看大图"只在悬停时浮出来：常态它是个图，不该长着按钮的脸 */
+.library-preview-hint {
+  position: absolute; right: 6px; bottom: 6px;
+  padding: 1px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+  color: var(--muted); font: 9px/1.5 var(--sans); opacity: 0;
+  transition: opacity 120ms ease;
+}
+.library-preview:hover .library-preview-hint { opacity: 1; }
+
+.library-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.library-actions .button { flex: 1; min-width: 78px; justify-content: center; }
+.button.danger { color: var(--danger, #a4442f); border-color: color-mix(in srgb, var(--danger, #a4442f) 40%, var(--line)); }
+.button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger, #a4442f) 10%, transparent); }
+
+/* 大图：整屏遮罩 + 居中原图，点空白或 Esc 关 */
+.library-zoom {
+  position: fixed; inset: 0; z-index: 60;
+  display: grid; place-items: center; padding: 32px;
+  background: color-mix(in srgb, #000 62%, transparent);
+  outline: none;
+}
+.library-zoom-body {
+  display: grid; gap: 10px; margin: 0; padding: 14px;
+  border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--panel); box-shadow: var(--shadow-2);
+  max-width: min(92vw, 1100px); max-height: 88vh;
+}
+.library-zoom-body img {
+  max-width: 100%; max-height: 72vh; object-fit: contain;
+  background: repeating-conic-gradient(#00000008 0 25%, transparent 0 50%) 0 0/16px 16px;
+}
+.library-zoom-body figcaption { display: flex; align-items: center; gap: 10px; }
+.library-zoom-body figcaption strong { color: var(--text); font: 600 12px/1.4 var(--sans); }
+.library-zoom-body figcaption span { color: var(--dim); font: 10px var(--mono); }
+.library-zoom-body figcaption button { margin-left: auto; }
+
+/* 素材缺口：红点提醒，但要能一眼看出缺的是哪几项 */
+.scene-art-gaps { margin: 0; max-height: 132px; overflow: auto; }
+.scene-art-gaps li { font: 10px/1.7 var(--mono); }
+.scene-art-gaps .warn { color: var(--warn, #b8862f); }
 
 .library-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip.small { font-size: 9.5px; padding: 1px 6px; }

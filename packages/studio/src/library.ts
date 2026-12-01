@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import {
   cropSprite,
   decodePngImage,
@@ -108,6 +108,12 @@ export interface LibrarySpriteView {
   prefab: string | null;
   tileable: boolean;
   thumb: string;
+  /** 图集文件名（相对素材库）。删除/查源文件时用它，不用再拼一次 */
+  file: string;
+  /** 这张图是"生成入库"的（`<素材库>/ingested/<id>.png`），可以连文件一起删 */
+  generated: boolean;
+  /** 同一张图集里切出多少块：>1 时删掉一块不等于删掉这张图 */
+  sheetSprites: number;
 }
 
 export interface LibraryQuery extends ArtQuery {
@@ -130,10 +136,11 @@ export function librarySprites(
     tileable: query.tileable,
     limit: query.limit,
   });
-  return sprites.map(toView);
+  const counts = new Map(index.sheets.map((sheet) => [sheet.file, sheet.sprites.length]));
+  return sprites.map((sprite) => toView(sprite, counts.get(sprite.sheet) ?? 1));
 }
 
-function toView(sprite: IndexedSprite): LibrarySpriteView {
+function toView(sprite: IndexedSprite, sheetSprites = 1): LibrarySpriteView {
   return {
     id: sprite.id,
     sheet: sprite.sheet,
@@ -148,6 +155,9 @@ function toView(sprite: IndexedSprite): LibrarySpriteView {
     prefab: sprite.prefab,
     tileable: sprite.tileable,
     thumb: `/api/library/thumb/${encodeURIComponent(sprite.sheet)}/${sprite.index}.png`,
+    file: sprite.sheet,
+    generated: sprite.sheet.split('/')[0] === 'ingested',
+    sheetSprites,
   };
 }
 
@@ -157,8 +167,8 @@ function toView(sprite: IndexedSprite): LibrarySpriteView {
  * 不预生成缩略图：索引本来就知道每块的坐标，裁一次不到 1ms；预生成几千张小图
  * 反而要处理失效与清理。缓存交给浏览器（ETag 用 id + 尺寸）。
  */
-export function libraryThumbnail(root: string, sheet: string, index: number): Buffer | null {
-  const art = loadLibrary(root);
+export function libraryThumbnail(root: string, sheet: string, index: number, libraryDir?: string): Buffer | null {
+  const art = loadLibrary(root, libraryDir);
   if (!art) return null;
   const entry = art.sheets.find((item) => item.file === sheet);
   if (!entry) return null;
@@ -179,14 +189,73 @@ export function libraryThumbnail(root: string, sheet: string, index: number): Bu
 export function setSpritePrefab(
   root: string,
   input: { sheet: string; index: number; prefab: string | null },
+  libraryDir?: string,
 ): { ok: boolean; sprite?: LibrarySpriteView } {
-  const file = libraryIndexPath(root);
-  const index = loadLibrary(root);
+  /**
+   * 写回**读到的那一份**，不是项目里那份。
+   *
+   * 配了素材库之后读的是共享索引（`<库>/.gamedream-index.json`），而这里原来固定写
+   * `.gamedream/studio/art-index.json`：改完刷新就"没生效"——因为下次读的还是共享那份。
+   */
+  const file = resolveLibraryIndex(root, libraryDir);
+  const index = loadLibrary(root, libraryDir);
   if (!index) return { ok: false };
   const sheet = index.sheets.find((item) => item.file === input.sheet);
   const sprite = sheet?.sprites.find((item) => item.index === input.index);
   if (!sprite) return { ok: false };
   sprite.prefab = input.prefab;
+  writeIndexFile(file, index);
+  return { ok: true, sprite: toView(sprite, sheet?.sprites.length ?? 1) };
+}
+
+function writeIndexFile(file: string, index: ArtIndex): void {
   writeFileSync(file, `${JSON.stringify(index, null, 2)}\n`, 'utf8');
-  return { ok: true, sprite: toView(sprite) };
+}
+
+/** 删掉索引里的一块（文件还在，只是不当素材用了） */
+export function deleteLibrarySprite(
+  root: string,
+  input: { sheet: string; index: number },
+  libraryDir?: string,
+): { ok: boolean; error?: string; remaining?: number } {
+  const file = resolveLibraryIndex(root, libraryDir);
+  const index = loadLibrary(root, libraryDir);
+  if (!index) return { ok: false, error: '素材库还没有索引' };
+  const sheet = index.sheets.find((item) => item.file === input.sheet);
+  if (!sheet) return { ok: false, error: '索引里没有这张图' };
+  const at = sheet.sprites.findIndex((item) => item.index === input.index);
+  if (at < 0) return { ok: false, error: '这块不在索引里' };
+  sheet.sprites.splice(at, 1);
+  if (sheet.sprites.length === 0) index.sheets = index.sheets.filter((item) => item !== sheet);
+  writeIndexFile(file, index);
+  return { ok: true, remaining: sheet.sprites.length };
+}
+
+/**
+ * 删掉一张**生成入库**的图：文件 + 索引里它切出来的所有块。
+ *
+ * 只允许动 `<素材库>/ingested/`——那是我们在库里自己的落点。素材库其它目录是用户的
+ * 原始图集，删一张就等于毁掉几百块的来源，不能由页面上的一个按钮决定。
+ */
+export function deleteLibraryAsset(
+  root: string,
+  input: { sheet: string },
+  libraryDir?: string,
+): { ok: boolean; error?: string; file?: string; sprites?: number } {
+  const file = resolveLibraryIndex(root, libraryDir);
+  const index = loadLibrary(root, libraryDir);
+  if (!index) return { ok: false, error: '素材库还没有索引' };
+  const sheet = index.sheets.find((item) => item.file === input.sheet);
+  if (!sheet) return { ok: false, error: '索引里没有这张图' };
+  const abs = resolve(index.source, sheet.file);
+  const ingestDir = resolve(index.source, 'ingested');
+  if (abs !== ingestDir && !abs.startsWith(`${ingestDir}${sep}`)) {
+    return { ok: false, error: '只删除生成入库的素材（素材库/ingested/）；原始图集请在素材库里自己处理' };
+  }
+  if (existsSync(abs)) unlinkSync(abs);
+  // 索引里同一张图的块全清掉，否则列表里会留下一堆点开就 404 的空格子
+  const sprites = sheet.sprites.length;
+  index.sheets = index.sheets.filter((item) => item.file !== input.sheet);
+  writeIndexFile(file, index);
+  return { ok: true, file: abs, sprites };
 }

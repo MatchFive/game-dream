@@ -3,6 +3,8 @@ import type {
   BadcaseExport,
   LibraryResponse,
   LibrarySprite,
+  SceneArtTask,
+  SceneArtworkPlan,
   SceneInsights,
   HandoffCheck,
   SceneKit,
@@ -186,11 +188,33 @@ export const api = {
   },
   setSpritePrefab: (body: { sheet: string; index: number; prefab: string | null }) =>
     post<{ sprite: LibrarySprite }>('/api/library/prefab', body),
+  /** 删掉整张生成入库的图（文件 + 索引里的所有块） */
+  deleteLibraryAsset: (sheet: string) =>
+    request<{ file: string; sprites: number }>('/api/library/asset', {
+      method: 'DELETE',
+      body: JSON.stringify({ sheet }),
+    }),
+  /** 只从索引里移除这一块，图集文件不动 */
+  deleteLibrarySprite: (body: { sheet: string; index: number }) =>
+    request<{ remaining: number }>('/api/library/sprite', {
+      method: 'DELETE',
+      body: JSON.stringify(body),
+    }),
   exportBadcase: (body: { kind: 'issue' | 'unmet'; key: string }) =>
     post<{ export: BadcaseExport }>('/api/scenes/insights/export', body),
   scene: (id: string) => request<{ scene: StoredScene }>(`/api/scenes/${id}`),
   buildScene: (body: { prompt?: string; spec?: unknown; kitId?: string; preset?: 'center' | 'twin' | 'ring' | 'grid' | 'highstreet'; seed?: number; attempts?: number; requestId?: string }) =>
     post<{ scene: StoredScene; finished: boolean; failure?: string }>('/api/scenes', body),
+  /** 套件素材盘点：缺哪些 prefab / 道具 / 地形 */
+  sceneArtPlan: (kitId: string) =>
+    request<{ plan: SceneArtworkPlan }>(`/api/scenes/art/plan?kit=${encodeURIComponent(kitId)}`),
+  /** 缺口生成：后台串行跑，按 taskId 轮询进度 */
+  generateSceneArt: (kitId: string) =>
+    post<{ task: SceneArtTask }>('/api/scenes/art/generate', { kitId }),
+  sceneArtTask: (taskId: string) =>
+    request<{ task: SceneArtTask }>(`/api/scenes/art/generate?task=${encodeURIComponent(taskId)}`),
+  /** 素材换过之后重画预览（存下来的 svg 不会自己变） */
+  rerenderScene: (id: string) => post<{ scene: StoredScene }>(`/api/scenes/${id}/rerender`),
   reviewScene: (id: string, body: { verdict: 'good' | 'acceptable' | 'bad'; score?: number; notes?: string }) =>
     post<{ scene: StoredScene }>(`/api/scenes/${id}/review`, body),
   /**

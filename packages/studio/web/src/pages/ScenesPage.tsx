@@ -7,7 +7,7 @@ import { Icon } from '../components/Sprite';
 import { SceneTilemap } from '../components/SceneTilemap';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../i18n';
-import type { SceneReview } from '../api/types';
+import type { SceneArtTask, SceneReview } from '../api/types';
 
 const VERDICTS: Array<SceneReview['verdict']> = ['good', 'acceptable', 'bad'];
 
@@ -30,6 +30,9 @@ export function ScenesPage() {
   const [enginePath, setEnginePath] = useState<string>();
   const [building, setBuilding] = useState(false);
   const [notes, setNotes] = useState('');
+  // 素材缺口：缺什么、补到第几张
+  const [artTaskId, setArtTaskId] = useState<string>();
+  const [artTask, setArtTask] = useState<SceneArtTask>();
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState<{
     dir: string;
@@ -57,6 +60,58 @@ export function ScenesPage() {
     queryFn: () => api.engineScene(enginePath as string),
     enabled: Boolean(enginePath),
   });
+
+  /**
+   * 素材盘点：每种 prefab / 道具 / 地形各自有没有图。
+   *
+   * 没有这一步，缺素材时的表现是"场景里一片色块"，而且没人知道缺的是什么——
+   * 现在缺口是列出来的，点一下就去 ComfyUI 补。
+   */
+  const artPlan = useQuery({
+    queryKey: ['studio', 'scene-art-plan', scene.data?.scene.layout.kitId],
+    queryFn: () => api.sceneArtPlan(scene.data!.scene.layout.kitId),
+    enabled: Boolean(scene.data?.scene.layout.kitId),
+  });
+  const plan = artPlan.data?.plan;
+
+  // 生成是后台任务：每 2 秒问一次，跑完重画预览
+  useEffect(() => {
+    if (!artTaskId) return;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        try {
+          const { task } = await api.sceneArtTask(artTaskId);
+          setArtTask(task);
+          if (task.status === 'running') return;
+          window.clearInterval(timer);
+          setArtTaskId(undefined);
+          if (selectedId) await api.rerenderScene(selectedId);
+          await queryClient.invalidateQueries({ queryKey: ['studio', 'scenes'] });
+          await queryClient.invalidateQueries({ queryKey: ['studio', 'scene'] });
+          await queryClient.invalidateQueries({ queryKey: ['studio', 'scene-art-plan'] });
+          toast.push(t('scenes.artDone', { done: task.done, total: task.total }));
+        } catch (error) {
+          window.clearInterval(timer);
+          setArtTaskId(undefined);
+          toast.push((error as Error).message, 'error');
+        }
+      })();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [artTaskId, selectedId, queryClient, t, toast]);
+
+  async function fillArtwork() {
+    const kitIdForArt = scene.data?.scene.layout.kitId;
+    if (!kitIdForArt) return;
+    try {
+      const { task } = await api.generateSceneArt(kitIdForArt);
+      setArtTask(task);
+      if (task.status === 'running') setArtTaskId(task.id);
+      else toast.push(t('scenes.artNothing'));
+    } catch (error) {
+      toast.push((error as Error).message, 'error');
+    }
+  }
 
   const allItems = scenes.data?.scenes ?? [];
   // 工程自己的 .tscn：用 request run 做出来的游戏只有这一类，别让页面看起来是空的
@@ -393,6 +448,40 @@ export function ScenesPage() {
                     ))}
                   </ul>
                   <p className="context-path">{t('scenes.unmetHint')}</p>
+                </>
+              )}
+
+              <div className="eyebrow">{t('scenes.artTitle')}</div>
+              {plan && (
+                <>
+                  <p className="context-path">
+                    {t('scenes.artSummary', { kit: plan.kitId, ready: plan.ready, total: plan.items.length })}
+                  </p>
+                  {plan.missing > 0 && (
+                    <ul className="context-list scene-art-gaps">
+                      {plan.items.filter((item) => item.status === 'missing').map((item) => (
+                        <li key={`${item.kind}:${item.id}`}>
+                          <span className="warn">!</span> {item.kind} · {item.id}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {artTask && artTask.status === 'running' && (
+                    <p className="context-path">
+                      {t('scenes.artProgress', { done: artTask.done, total: artTask.total })}
+                      {artTask.current ? ` · ${artTask.current}` : ''}
+                    </p>
+                  )}
+                  {plan.missing > 0 && (
+                    <button
+                      className="button secondary"
+                      type="button"
+                      disabled={Boolean(artTaskId)}
+                      onClick={() => void fillArtwork()}
+                    >
+                      {artTaskId ? t('scenes.artGenerating') : t('scenes.artGenerate')}
+                    </button>
+                  )}
                 </>
               )}
 

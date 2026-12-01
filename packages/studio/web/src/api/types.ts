@@ -267,6 +267,8 @@ export interface StoredScene {
   edited?: { at: string; ops: number };
   spec: { unmet?: string[]; [key: string]: unknown };
   layout: {
+    /** 用哪个套件解的：素材缺口、地形贴图都按它找 */
+    kitId: string;
     buildings: Array<{
       id: string;
       prefab: string;
@@ -347,6 +349,33 @@ export interface LibraryState {
   summary?: LibrarySummary;
 }
 
+export interface SceneArtworkItem {
+  kind: 'prefab' | 'prop' | 'tile';
+  id: string;
+  status: 'ready' | 'missing';
+  source?: string;
+  prompt?: string;
+}
+
+/** 套件素材盘点：哪些有、哪些缺口（缺的要么去素材库标 prefab，要么让 ComfyUI 生成） */
+export interface SceneArtworkPlan {
+  kitId: string;
+  dir: string;
+  items: SceneArtworkItem[];
+  ready: number;
+  missing: number;
+}
+
+export interface SceneArtTask {
+  id: string;
+  kitId: string;
+  total: number;
+  done: number;
+  status: 'running' | 'done' | 'failed';
+  current?: string;
+  log: Array<{ id: string; kind: string; ok: boolean; detail?: string }>;
+}
+
 export interface LibrarySprite {
   id: string;
   sheet: string;
@@ -361,6 +390,12 @@ export interface LibrarySprite {
   prefab: string | null;
   tileable: boolean;
   thumb: string;
+  /** 图集文件名（相对素材库） */
+  file: string;
+  /** 这张图是生成入库的（素材库/ingested/），可以连文件一起删 */
+  generated: boolean;
+  /** 同一张图集切出多少块 */
+  sheetSprites: number;
 }
 
 export interface LibraryResponse {
