@@ -335,9 +335,10 @@ interface EditSnapshot {
  * 不做真正的 LCS：一个 1900 行的脚本做 O(n*m) 会把 runner 卡住，而自评要的是
  * "你是不是真的看过自己改了什么"，不是可提交的 patch。
  */
-function renderSelfReview(
+export function renderSelfReview(
   entries: EditSnapshot[],
   bulk: Array<{ tool: string; count: number }>,
+  lineBudget = DEFAULT_SCRIPT_LINE_BUDGET,
 ): string {
   const lines: string[] = [];
   for (const entry of entries) {
@@ -365,7 +366,20 @@ function renderSelfReview(
     if (added.length > 10 || removed.length > 4) lines.push('  … (truncated)');
   }
   for (const item of bulk) lines.push(`${item.tool}  ${item.count} 次（批量生成，未逐行比对）`);
-  return lines.slice(0, 120).join('\n');
+  // 超长脚本清单放在截断之后：这是"该不该继续往这个文件里加"的判据，不能被 120 行截掉
+  const oversized = entries
+    .filter((entry) => entry.path.endsWith('.gd'))
+    .map((entry) => ({ path: entry.path, lines: entry.after ? entry.after.split('\n').length : 0 }))
+    .filter((entry) => entry.lines > lineBudget)
+    .sort((left, right) => right.lines - left.lines);
+  const body = lines.slice(0, 120).join('\n');
+  if (oversized.length === 0) return body;
+  return [
+    body,
+    `[size] ${oversized.length} changed script(s) over the ${lineBudget}-line budget:`,
+    ...oversized.slice(0, 8).map((entry) => `  ${entry.path}  ${entry.lines} lines`),
+    'New behaviour belongs in a new script; split one cohesive group of functions instead of growing these.',
+  ].join('\n');
 }
 
 async function checkGdScript(
@@ -702,6 +716,84 @@ function readArtIndexFile(file: string): ArtIndexFile | undefined {
  */
 const READ_RESULT_BUDGET = 36_000;
 
+/**
+ * 单个脚本的行数预算。
+ *
+ * 现场：`survivor.gd` 3482 行、150 个函数——6 轮 agent 每轮往里加，谁也没拆。
+ * 后果是连锁的：模型读它要分页 15 次、改它要先定位、人也没法 review。
+ * 600 行大约是"一个职责、能一次读完"的量级；`GAMEDREAM_MAX_SCRIPT_LINES` 可覆盖。
+ *
+ * 只提示、不做闸门：已经超长的工程一旦被闸门卡住，就再也过不了 verify，
+ * 反而逼模型去删代码。规范要能落地，不能变成死锁。
+ */
+const DEFAULT_SCRIPT_LINE_BUDGET = 600;
+
+function scriptLineBudget(env: NodeJS.ProcessEnv | undefined): number {
+  const raw = Number(env?.GAMEDREAM_MAX_SCRIPT_LINES);
+  if (Number.isFinite(raw) && raw >= 100) return Math.trunc(raw);
+  return DEFAULT_SCRIPT_LINE_BUDGET;
+}
+
+/** 写完之后提醒一次："这个文件已经超预算了，新代码该另起脚本" */
+function oversizedScriptNote(relative: string, lines: number, budget: number): string {
+  if (lines <= budget) return '';
+  const ratio = (lines / budget).toFixed(1);
+  if (lines > budget * 2) {
+    return `\n[size] ${relative} is now ${lines} lines (${ratio}x the ${budget}-line budget). `
+      + 'Do not add more code here: put the new behaviour in its own script and preload it from this one.';
+  }
+  return `\n[size] ${relative} is ${lines} lines, over the ${budget}-line budget. `
+    + 'Prefer moving one cohesive group of functions into its own script before adding more.';
+}
+
+/** 搜索时跳过的目录：构建产物、依赖、工具链状态都不该出现在结果里 */
+const SEARCH_SKIP = new Set([
+  '.godot', '.git', 'node_modules', '.gamedream', 'dist', 'build', 'export', 'screenshots',
+]);
+
+/** 搜索只认这些文本类型：图片/音频/二进制扫了也没意义 */
+const SEARCH_EXT = /\.(gd|tscn|tres|godot|cfg|json|ya?ml|md|cs|ts|tsx|js|html|css|txt)$/i;
+
+function walkSearchable(
+  root: string,
+  prefix = '',
+  depth = 0,
+  out: string[] = [],
+  limit = 4000,
+): string[] {
+  if (depth > 8 || out.length >= limit) return out;
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (out.length >= limit) break;
+    if (SEARCH_SKIP.has(entry.name)) continue;
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      walkSearchable(join(root, entry.name), relative, depth + 1, out, limit);
+      continue;
+    }
+    if (SEARCH_EXT.test(entry.name)) out.push(relative);
+  }
+  return out;
+}
+
+/** `*.gd` / `arena_*.gd` 这类简单通配，够用且不引入依赖 */
+function globToRegExp(glob: string): RegExp {
+  const escaped = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
+function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(number)));
+}
+
+
 export const TOOLS: Tool[] = [
   {
     name: 'scaffold',
@@ -1037,11 +1129,140 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'grep',
+    description:
+      'Search project files for a regex or literal text: {"pattern":"...","path":"modules","glob":"*.gd","context":1,"limit":40}. '
+      + 'Returns "path:line: text", far cheaper than listing and reading whole files. '
+      + 'Use it to locate where a marker/function/field lives before editing — on a 3000-line script this beats paging through it.',
+    async run(args, context) {
+      const raw = String(args.pattern ?? '').trim();
+      if (!raw) return { ok: false, output: 'pattern is required (regex or literal text)' };
+      let pattern: RegExp;
+      try {
+        pattern = new RegExp(raw, args.caseSensitive === true ? 'g' : 'gi');
+      } catch {
+        // 写坏的正则当字面量处理：模型经常忘了转义括号
+        pattern = new RegExp(raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      }
+      try {
+        const root = inside(context.outDir, String(args.path ?? '.'));
+        const prefix = String(args.path ?? '.') === '.' ? '' : String(args.path).replace(/^\.\//, '');
+        const glob = typeof args.glob === 'string' && args.glob ? globToRegExp(String(args.glob)) : undefined;
+        const before = clampInt(args.context, 1, 0, 5);
+        const limit = clampInt(args.limit, 40, 1, 200);
+        const lines: string[] = [];
+        let size = 0;
+        let matches = 0;
+        let files = 0;
+        let scanned = 0;
+        for (const relative of walkSearchable(root, prefix)) {
+          if (glob && !glob.test(relative.split('/').pop() ?? '')) continue;
+          scanned += 1;
+          let text: string;
+          try {
+            text = readFileSync(join(context.outDir, relative), 'utf8');
+          } catch {
+            continue;
+          }
+          if (text.length > 2_000_000) continue;
+          const body = text.split('\n');
+          let hitInFile = false;
+          for (let index = 0; index < body.length; index += 1) {
+            pattern.lastIndex = 0;
+            if (!pattern.test(body[index])) continue;
+            hitInFile = true;
+            matches += 1;
+            if (lines.length >= limit || size > 30_000) continue;
+            for (let back = Math.max(0, index - before); back < index; back += 1) {
+              const row = `${relative}:${back + 1}- ${body[back].trim().slice(0, 160)}`;
+              lines.push(row);
+              size += row.length + 1;
+            }
+            const row = `${relative}:${index + 1}: ${body[index].trim().slice(0, 200)}`;
+            lines.push(row);
+            size += row.length + 1;
+          }
+          if (hitInFile) files += 1;
+        }
+        if (matches === 0) {
+          return {
+            ok: true,
+            output: `no match for /${raw}/ in ${scanned} files`
+              + (glob ? ` (glob ${String(args.glob)})` : '')
+              + '. Try a shorter pattern, drop the glob, or list_files the directory first.',
+          };
+        }
+        const shown = Math.min(matches, limit);
+        return {
+          ok: true,
+          output: `${lines.join('\n')}\n--- ${matches} match(es) in ${files} file(s)`
+            + `${shown < matches ? `, showing first ${shown}` : ''} · scanned ${scanned} files`,
+        };
+      } catch (error) {
+        return { ok: false, output: (error as Error).message };
+      }
+    },
+  },
+  {
+    name: 'outline',
+    description:
+      'List one file\'s structure without its body: class_name/extends/signal/const/var/func with line numbers, plus the total line count. '
+      + 'Call it before read_file on any file over ~400 lines, then read only the functions you need.',
+    async run(args, context) {
+      const relative = String(args.path ?? '');
+      try {
+        const path = inside(context.outDir, relative);
+        if (!existsSync(path) || statSync(path).isDirectory()) {
+          return missingPathResult(context.outDir, relative);
+        }
+        const text = readFileSync(path, 'utf8');
+        const body = text.split('\n');
+        const isScript = /\.(gd|cs|ts|js)$/i.test(relative);
+        // 默认只列"能跳过去的地方"（类型/信号/函数）；常量和变量对定位没帮助，折叠成计数，
+        // 需要时传 vars:true —— 一个 3400 行的脚本全列出来是 200 行噪声。
+        const declaration = isScript
+          ? /^(?:class_name|extends|signal|func|static func|class )/
+          : /^(?:class |def |function |export |interface |type |pub fn |fn )/;
+        const stateDeclaration = isScript
+          ? /^(?:@export|@onready|@tool|const|var )/
+          : /^(?:const |let |var )/;
+        const wantVars = args.vars === true;
+        const rows: string[] = [];
+        let stateCount = 0;
+        for (let index = 0; index < body.length; index += 1) {
+          const line = body[index];
+          if (stateDeclaration.test(line)) stateCount += 1;
+          if (!declaration.test(line) && !(wantVars && stateDeclaration.test(line))) continue;
+          if (rows.length >= 200) break;
+          rows.push(`${String(index + 1).padStart(5, ' ')}| ${line.trim().slice(0, 150)}`);
+        }
+        if (rows.length === 0) {
+          return {
+            ok: true,
+            output: `${relative}: ${body.length} lines, no top-level declarations found. Read it with read_file.`,
+          };
+        }
+        return {
+          ok: true,
+          output: [
+            `${relative} — ${body.length} lines, ${rows.length} top-level declaration(s)`
+              + (wantVars ? '' : `, ${stateCount} const/var not listed (pass vars:true to include)`),
+            ...rows,
+            ...(rows.length >= 200 ? ['… truncated at 200; use grep to find a specific name'] : []),
+            `next: read_file {"path":"${relative}","offset":<line>,"limit":<n>}`,
+          ].join('\n'),
+        };
+      } catch (error) {
+        return { ok: false, output: (error as Error).message };
+      }
+    },
+  },
+  {
     name: 'read_file',
     description:
-      'Read a UTF-8 file relative to the generated project. The default returns the whole file; for very long files page with '
-      + 'offset (1-based line to start at) and limit (number of lines, default 200, max 400). '
-      + 'The reply says which lines were returned and how many the file has.',
+      'Read a UTF-8 file relative to the generated project. Returns at most ~36KB, so very long files are paged: '
+      + 'the reply starts with "lines A-B of N" and ends with "call read_file again with offset=B+1". '
+      + 'For files over ~400 lines call outline first, then read only the functions you need with offset/limit.',
     async run(args, context) {
       try {
         const path = inside(context.outDir, String(args.path ?? ''));
@@ -1053,7 +1274,8 @@ export const TOOLS: Tool[] = [
         // 大文件必须能翻页：不给分页时模型会编造 offset/start_line 之类的参数反复试，
         // 把整个 step 预算耗在"读不到后半段"上（survivor.gd 536 行就是这么卡住的）。
         const rawOffset = Number(args.offset ?? args.start_line ?? 1);
-        const rawLimit = Number(args.limit ?? args.lines ?? 2000);
+        // 默认 800 行：一次拉 2000 行只会被 36KB 预算砍到一半，模型还得再读一次
+        const rawLimit = Number(args.limit ?? args.lines ?? 800);
         const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 1;
         const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(2000, Math.floor(rawLimit)) : 2000;
         const from = offset - 1;
@@ -1125,10 +1347,15 @@ export const TOOLS: Tool[] = [
           ? text.split(oldString).join(newString)
           : text.replace(oldString, newString);
         writeFileSync(path, next, 'utf8');
+        const editedRelative = relative(context.outDir, path).replaceAll('\\', '/');
+        const editedSize = path.endsWith('.gd')
+          ? oversizedScriptNote(editedRelative, next.split('\n').length, scriptLineBudget(context.env))
+          : '';
         return {
           ok: true,
           output: `edited ${args.path} (${occurrences} match${occurrences > 1 ? 'es' : ''})`
-            + formatLineStats(lineStats(text, next)),
+            + formatLineStats(lineStats(text, next))
+            + editedSize,
         };
       } catch (error) {
         return { ok: false, output: (error as Error).message };
@@ -1155,8 +1382,11 @@ export const TOOLS: Tool[] = [
         const stats = formatLineStats(lineStats(before, content));
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, content, 'utf8');
+        const relativePath = relative(context.outDir, path).replaceAll('\\', '/');
+        const sizeNote = path.endsWith('.gd')
+          ? oversizedScriptNote(relativePath, content.split('\n').length, scriptLineBudget(context.env))
+          : '';
         if (path.endsWith('.gd')) {
-          const relativePath = relative(context.outDir, path).replaceAll('\\', '/');
           const checked = await checkGdScript(context, relativePath);
           if (!checked.ok) {
             // 写坏的文件必须撤回去。
@@ -1174,7 +1404,7 @@ export const TOOLS: Tool[] = [
             };
           }
         }
-        return { ok: true, output: `Wrote ${content.length} bytes to ${args.path}${stats}` };
+        return { ok: true, output: `Wrote ${content.length} bytes to ${args.path}${stats}${sizeNote}` };
       } catch (error) {
         return { ok: false, output: (error as Error).message };
       }
@@ -1528,7 +1758,11 @@ function systemPrompt(
     'Prefer editing an existing file over creating a new one. Before you create a file, list_files its directory:',
     'if a similar loader/runtime already exists (from an earlier round), extend it instead of adding a sibling.',
     'Never edit the shared kit (skills/, templates/, modules shipped with the CLI) unless the request explicitly asks to improve the shared system itself.',
+    'Locate before you read: grep for the symbol/marker you need, outline a large file, then read only those lines.',
+    'Never page through a 3000-line script from the top — that is how a run burns 30 steps without changing anything.',
     'Read what you need (2-5 files), then write. The work counts only when files change.',
+    'Keep one script under ~600 lines (one responsibility). If a file is already over budget, put new behaviour in a',
+    'new script and preload/instantiate it from the old one — do not keep growing a 3000-line file.',
     'Call finish only when verification passes AND every acceptance item in the request is met.',
     'finish takes {"summary","acceptance":[{"item","evidence"}]}: one entry per acceptance item, evidence names the file/marker/gate that proves it. It is rejected otherwise.',
     'Prove runtime acceptance with run_game (it returns the printed GAMEDREAM_* markers). Do not read log files to guess what the game printed.',
@@ -1955,6 +2189,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
         const output = renderSelfReview(
           [...edits.values()],
           [...bulkSteps.entries()].map(([name, count]) => ({ tool: name, count })),
+          scriptLineBudget(toolContext.env),
         ) || '(no file changes tracked in this run)';
         lastReviewSeq = seq;
         emitEvent({

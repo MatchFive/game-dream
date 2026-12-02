@@ -23,7 +23,7 @@
 当前验证基线：
 
 - `pnpm typecheck` / `pnpm build`：exit `0`
-- 全量测试：**720 passed / 15 skipped**
+- 全量测试：**735 passed / 15 skipped**
 - Agent focused tests：**20 passed**
 - 真实 Godot runtime：`G1=pass`、`G2=pass`、`G3=pass`、`engine=present`
 - 真实 Unity 6000.6.9f1：EditorVerifier、Windows build、runtime smoke、截图、BGM smoke **4/4 pass**
@@ -128,6 +128,7 @@
 | AS44 | 写坏回滚：`write_file` 写完 `.gd` 立即 `--check-only`，不通过就恢复旧内容（新文件则删除）并回具体报错，让失败只损失这一笔写入 | `write-rollback.test.ts` 3 条：旧内容恢复、新文件删除、通过时保留 | Done |
 | AS45 | 工具按项目状态裁剪：`selectTools()` 统一决定递哪些工具——kit 镜像缺失时不递 `compose`（系统提示同步），未连 MCP 时不递 `mcp` | `tool-selection.test.ts` 3 条：镜像缺失无 compose、补回后恢复、mcp 跟随连接状态 | Done |
 | AS46 | 项目地图重写：原来按字母序取前 120 个条目，`assets/` 一展开就吃满预算、`modules/` 进不来（首改平均 27 步）。改成结构优先：顶层 → 模块（`system.*` 优先）与入口文件（标 `(start)`）→ `game/` 与已有场景 id → 建议起点，约 10 行（每模块一行） | `project-map.test.ts` 2 条：含入口与场景 id、不含资产、空工程不崩；效果待下一批真实运行复测（目标首改 ≤12 步） | Done |
+| AS47 | 上下文组织：补 `grep`（正则/字面量、glob、上下文行、跳过构建产物）与 `outline`（类型/信号/函数 + 行号，const/var 折叠）；`read_file` 默认 800 行且自带 36KB 预算保证 footer 存活；单文件 600 行预算在写入与 review_diff 处提示（不设闸门，避免已超长工程永远过不了 verify）；系统提示改为「先 grep/outline 再精读」 | `search-tools.test.ts` 6 条 + `script-budget.test.ts` 5 条 + `read-page.test.ts` 2 条；文档 `docs/design/agent-context.md`（含"为什么暂不上 embedding"的触发条件） | Done |
 | AS7 | ComfyUI 工作流目录 | 一个工作流一个 JSON（name/description/kind/graph/bindings），UI 选择，Agent 可保存；旧单文件 fallback | Done |
 | AS9 | 素材画布迁 React Flow（v13）：节点=React 组件（图片+prompt 摘要+label），parentId→虚线 Edge；拖拽 `onNodeDragStop` 回写坐标；NodeToolbar 选中浮出 编辑/去背景/删除；就地编辑面板（最小 320px，Ctrl+Enter 提交）；Shift 多选/框选/Delete 删除；按代际整理 || Done |
 | AS10 | 画布编辑能力：NodeResizer 拖边缘改宽度（只提交 width，高度由图片比例带出，120–560）；拖动吸附 16px 网格；小地图仅在节点 > 12 时出现（少量节点时视口遮罩会盖满缩略图） || Done |

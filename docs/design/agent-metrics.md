@@ -2,7 +2,7 @@
 
 > 状态：已实装（2026-12-01，commit `ef00283`）
 > 入口：`gamedream report` · `GET /api/agent/metrics` · Studio 舞台「分析」页签
-> 相关：[`loop-guard.md`](loop-guard.md)（循环治理，§10–§11 是同一次复盘的原始记录）、
+> 相关：[`loop-guard.md`](loop-guard.md)（循环治理）、[`agent-context.md`](agent-context.md)（上下文怎么组织）、
 > roadmap `AS39`–`AS46`、代码 `packages/studio/src/agent-metrics.ts`
 
 ## 0. 结论先行

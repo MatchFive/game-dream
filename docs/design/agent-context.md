@@ -1,0 +1,152 @@
+# Agent 上下文组织（agent-context）
+
+> 状态：已实装（2026-12-02，commit `b2e1c90` 起）
+> 相关：`docs/design/agent-metrics.md`（怎么衡量）、`docs/design/loop-guard.md`（怎么止损）
+> 代码：`packages/cli/src/commands/develop.ts`（read_file / outline / grep / projectMap）
+
+## 0. 一句话
+
+**模型的问题不是"读得不够多"，是"不知道读哪里"。** 工具要负责把"找"和"读"分开。
+
+起因是一轮 30 步、0 次写入的运行：它在读一个 3482 行的 `survivor.gd`，
+从第 1 行翻到第 3100 行，中间还因为结果被截断而反复猜 offset。
+而它要找的东西，`grep` 一次就能定位（1136 字符 vs 110KB）。
+
+## 1. 现状（2026-12-02 之前）
+
+| 能力 | 有没有 | 后果 |
+| --- | --- | --- |
+| 列文件 | 有（`list_files`） | 只有路径，没有内容线索 |
+| 整文件/分页读 | 有（`read_file`） | 大文件只能一页页翻 |
+| 按名字找 | **没有** | 找函数只能翻 |
+| 看结构 | **没有** | 不知道文件里有什么，只能从头读 |
+| 语义检索 | 没有 | — |
+
+实测代价：`survivor.gd` 3482 行 / 150 个函数，模型为定位一个函数花了 15 次 read、
+其中 9 次是在猜 offset。
+
+## 2. 现在的工具分工
+
+| 工具 | 回答的问题 | 典型成本 |
+| --- | --- | --- |
+| `grep` | 这个符号/标记在**哪** | 1.1KB（5 处命中带上下文） |
+| `outline` | 这个文件里**有什么** | 7.9KB（150 个函数 + 行号） |
+| `read_file` | 这几行**写了什么** | ≤36KB/次，带 header 与续读 footer |
+| `list_files` | 目录里**有哪些文件** | 小 |
+| 项目地图（初始 prompt） | 我该从**哪个文件**下手 | ~10 行 |
+
+推荐顺序：**地图 → grep/outline → read_file 精确行**。system prompt 里已经写成硬要求：
+
+```
+Locate before you read: grep for the symbol/marker you need, outline a large file,
+then read only those lines.
+Never page through a 3000-line script from the top.
+```
+
+### 2.1 `grep`
+
+```
+grep {"pattern":"GAMEDREAM_ARENA","glob":"*.gd","context":1,"limit":40}
+→ modules/system.survivor/src/arena.gd:60: print("GAMEDREAM_ARENA_SCENE %s" % id)
+  --- 14 match(es) in 4 file(s), showing first 8 · scanned 29 files
+```
+
+- 正则或字面量（正则写坏了按字面量处理，不报错——模型经常忘转义括号）
+- 跳过 `.godot/.git/node_modules/.gamedream/dist/build`；只扫文本类型；单文件 >2MB 跳过
+- 无命中时给下一步建议，而不是干巴巴一句 "no match"
+
+### 2.2 `outline`
+
+```
+outline {"path":"modules/system.survivor/src/survivor.gd"}
+→ modules/system.survivor/src/survivor.gd — 3483 lines, 150 top-level declaration(s),
+  259 const/var not listed (pass vars:true to include)
+     1| extends Node2D
+   673| func _ready() -> void:
+  1021| func _apply_scene_theme(instant: bool = false) -> void:
+  next: read_file {"path":"...","offset":<line>,"limit":<n>}
+```
+
+默认只列"能跳过去的地方"（类型/信号/函数）。259 个 const/var 对定位没帮助，
+全列出来就是 200 行噪声；要时传 `vars:true`。
+
+**副作用也是价值**：`150 top-level declaration(s)` 这句话本身就是"这个文件该拆了"的证据。
+
+### 2.3 `read_file`
+
+- 单次结果 ≤36KB（`READ_RESULT_BUDGET`），**在工具内部**按行累加控制
+- header 报真实返回行数，footer 永远在：`call read_file again with offset=<真实下一行>`
+- 默认 800 行（一次要 2000 行只会被预算砍半，白跑一趟）
+- 36KB 必须小于 loop 的 `MAX_TOOL_OUTPUT`（40KB）：那里的截断是"切掉尾巴"，
+  而这里的尾巴是路标。切掉路标比切掉正文更贵。
+
+## 3. 单文件长度预算
+
+**600 行**（`GAMEDREAM_MAX_SCRIPT_LINES` 可覆盖）。`survivor.gd` 是 3482 行，5.8 倍。
+
+| 位置 | 行为 |
+| --- | --- |
+| `write_file` / `edit_file` | 写完后若超预算，结果末尾加 `[size]`：1–2 倍提示"考虑拆"，>2 倍提示"新代码不要加在这里" |
+| `review_diff` | 列出所有超预算的改动文件（放在 120 行截断**之后**，保证看得见） |
+| system prompt | "一个脚本 ~600 行、一个职责；超了就另起脚本并 preload" |
+
+**为什么是提示而不是闸门**：已经超长的工程一旦被闸门卡住，就再也过不了 verify，
+模型会去删代码凑数——规范变成了死锁。长度是设计气味，不是正确性。
+
+**为什么是 600**：一个职责的量级，人能一次读完、review 得动；也接近"一次 read_file
+刚好装下"（600 行 × 平均 45 字节 ≈ 27KB < 36KB）。真正该拆的信号是
+`outline` 里声明数超过 ~60、或单文件超过 2 倍预算。
+
+## 4. 上下文预算的整体分工
+
+| 机制 | 在哪 | 作用 |
+| --- | --- | --- |
+| 项目地图 | 初始 prompt，~10 行 | 从哪个文件下手 |
+| 单次工具输出 | `MAX_TOOL_OUTPUT` 40KB | 防单个结果吃掉上下文 |
+| 读结果预算 | `read_file` 36KB | 保证 footer 存活 |
+| 压缩 | `AgentSession.compact` | 保留工作日志（改了哪些文件、计划、最近 gate） |
+| 停滞判定 | `loop.ts` | 没新信息就停，别把步数烧在重复读上 |
+
+## 5. 为什么暂时不做 embedding 检索
+
+用户提到 Claude Code 用小的 embedding 模型做语义匹配。澄清一下：
+
+- **Claude Code / ripgrep 路线**：grep + glob + 让模型自己决定读什么（agentic search），
+  官方没有把 embedding 作为代码检索的主路径。
+- **Cursor / Copilot 路线**：确实做 embedding 索引，但它们有常驻进程、预建索引、
+  和"编辑器里开着整个仓库"的前提。
+
+对本项目的判断：
+
+| 维度 | grep/outline | embedding |
+| --- | --- | --- |
+| 代码检索的命中方式 | 标识符是精确字符串（`_apply_scene_theme`、`GAMEDREAM_ARENA_SCENE`），字面匹配就够 | 语义匹配在"我不知道叫什么"时才有优势 |
+| 依赖与体积 | 零依赖 | onnxruntime + 20–100MB 模型，绿色 exe 体积直接翻倍 |
+| 索引维护 | 无 | 每次写文件都要失效/增量重建 |
+| Windows 打包 | 无风险 | native 模块，PyInstaller/单文件分发容易踩坑 |
+| 可解释性 | 命中就是命中，模型能自己调 pattern | top-k 召回不可解释，错了只能重试 |
+
+**触发条件**（满足任一条再考虑上）：
+1. 实测出现"按语义找得到、按关键字找不到"的样本 ≥ 10 条（例如"哪里处理精英怪刷新"，
+   而代码里叫 `_spawn_elite` 且注释没有"刷新"）。
+2. 仓库规模到 grep 无法在 1 秒内扫完（当前 ~11k 行 .gd，远未到）。
+3. grep 命中过多（>200）导致模型仍要读很多文件。
+
+在那之前，先把 grep + outline + 项目地图用到极限——它们覆盖的是"知道要找什么"的 90% 场景，
+而代码修改本来就必须知道要找什么（不知道名字就没法改）。
+
+## 6. 验收
+
+| 场景 | 期望 | 测试 |
+| --- | --- | --- |
+| grep 命中符号 | 返回 `path:line: text`，远小于读全文 | `search-tools.test.ts` |
+| grep 无命中 | 给下一步建议 | `search-tools.test.ts` |
+| grep 正则写坏 | 当字面量，不失败 | `search-tools.test.ts` |
+| grep 不扫镜像/构建产物 | 结果不含 `.gamedream` | `search-tools.test.ts` |
+| outline | 有行号、无正文、默认不含 const/var | `search-tools.test.ts` |
+| 超预算写入 | `[size]` 提示，>2 倍升级措辞 | `script-budget.test.ts` |
+| review_diff | 末尾汇总超预算文件 | `script-budget.test.ts` |
+| 大文件分页 | footer 存活、按 footer 续读接得上 | `read-page.test.ts` |
+
+指标上看 `agent-metrics.md` 的 `firstChangeStep`（目标 ≤12）与
+`read_file` 的调用占比——检索生效后，读文件次数应该显著下降。

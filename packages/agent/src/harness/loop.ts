@@ -79,12 +79,14 @@ function describeGuard(event: { kind: string; tool: string; step: number; refSte
 
 /** 会产生"新信息"的工具：读了没见过的内容，就算有进展 */
 const INFO_TOOLS = new Set([
-  'read_file', 'list_files', 'read_skill', 'search', 'grep', 'list_art', 'find_art',
+  'read_file', 'list_files', 'read_skill', 'search', 'grep', 'outline', 'list_art', 'find_art',
   'verify', 'check_script', 'run_game', 'playtest',
 ]);
 
 /** 哪些工具算"只看不改" */
-const READ_ONLY = new Set(['read_file', 'list_files', 'read_skill', 'search', 'grep', 'list_art', 'find_art']);
+const READ_ONLY = new Set([
+  'read_file', 'list_files', 'read_skill', 'search', 'grep', 'outline', 'list_art', 'find_art',
+]);
 
 /**
  * 这些工具重复调用是**正常流程**，不该被判成环：
