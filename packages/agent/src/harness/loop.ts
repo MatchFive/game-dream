@@ -141,9 +141,32 @@ const REPEATABLE = new Set([
   'todo_write', 'list_tools',
 ]);
 
+/**
+ * 收工提示。
+ *
+ * 现场：verify 全过、计划也勾完了，模型还在把模块里的文件逐个读完——40 步耗光，
+ * 一次 finish 都没调。旧文案是"检查每个验收项，都满足了就 finish"，语气是**建议**，
+ * 而且要到预算 40% 才开始说。可 `canFinish()` 为真本身就是"闸门过了 + 改了文件 + 有计划"
+ * 的完整证据，这时候继续读文件没有任何收益。
+ *
+ * 所以：一旦可以收工就立刻说，并明确"不要再读"。
+ */
 const FINISH_NUDGE =
-  'Verification is clean. Check every acceptance item in the request: if they are all met, call finish; '
-  + 'otherwise keep implementing the missing parts (do not finish early).';
+  'The round is done: verification passed, the plan is complete, files are changed. Call finish now. '
+  + 'Do not read more files and do not re-check what the gates already passed — that only burns steps. '
+  + 'If an acceptance item truly cannot be met under the stated rules, say so in the finish summary '
+  + 'instead of adding new systems or constants to force it.';
+
+/** 已经可以收工、却还在读：每隔几步再说一次（不提频率会退化成每步一顶） */
+const FINISH_NUDGE_GAP = 4;
+
+/**
+ * 闸门全绿后连续这么多步没改文件，就替模型收工（见 autoFinishReached）。
+ *
+ * 6 步太紧：实测那一轮在第 45 步刚说出"测量结果是决定性的"、正要下结论时被关掉，
+ * 调试用的 TEMP 打印还留在项目里。10 步给"读完 → 下结论 → 收尾"留出余量。
+ */
+const AUTO_FINISH_STEPS = 10;
 
 export interface HarnessToolResult {
   ok: boolean;
@@ -327,11 +350,14 @@ export class AgentLoop<TContext> {
     session.record('turn/start', 0);
     save();
 
-    // 步数过半 + verify 通过才开始催收工。
-    // 以前是只要 verify 通过就每步都催，模型第 3 步就 finish，需求里的功能一个没做。
-    // 但"只催一次"又走到另一个极端：现场 12 轮里 8 轮闸门全过、却只有 3 次 finish 调用——
-    // 模型第 160 步被催了一次没理会，之后一路干到 400 步。改成按间隔重提。
+    // 一旦 canFinish() 为真就立刻催收工，之后按间隔重提。
+    // 以前要"步数过半"才开始催，而且文案是"检查一下验收项"——现场 verify 全过、
+    // 计划也勾完了，模型还在逐个读模块文件，40 步耗光都没调 finish。
     let lastFinishNudgeAt = Number.NEGATIVE_INFINITY;
+    /** 上一轮判定是否已经可以收工：用来抓"刚刚变绿"这一刻，立刻说一次 */
+    let finishReady = false;
+    /** 上一次说"只差一份计划"的步数 */
+    let lastBlockerNudgeAt = Number.NEGATIVE_INFINITY;
     /**
      * 连续"只看不改"的步数，到 6 步就明确要求动手。
      * 实测推理模型会一路 read_file / list_files，把 32 步全花在探索上，一步不写。
@@ -449,10 +475,63 @@ export class AgentLoop<TContext> {
       if (idleSteps >= READ_LIMIT) return readWarning(idleSteps, noWriteSteps);
       return noWriteSteps % 5 === 0 ? readWarning(idleSteps, noWriteSteps) : '';
     };
-    const canNudgeFinish = (): boolean =>
-      options.canFinish().ok
-      && steps >= Math.max(3, Math.ceil(options.maxSteps * 0.4))
-      && steps - lastFinishNudgeAt >= Math.max(20, Math.ceil(options.maxSteps * 0.1));
+    /**
+     * 该不该插一句"现在就 finish"。
+     *
+     * 返回 true 的两种情形：刚变成可以收工（立刻说），或距上次提醒已过 `FINISH_NUDGE_GAP` 步。
+     * 不能回到"每步都说"——那会让模型跳过收尾直接 finish（曾经第 3 步就收工）。
+     */
+    const shouldNudgeFinish = (ready: boolean): boolean => {
+      if (!ready) {
+        finishReady = false;
+        return false;
+      }
+      if (!finishReady) {
+        finishReady = true;
+        lastFinishNudgeAt = steps;
+        return true;
+      }
+      if (steps - lastFinishNudgeAt >= FINISH_NUDGE_GAP) {
+        lastFinishNudgeAt = steps;
+        return true;
+      }
+      return false;
+    };
+
+    /**
+     * 只差一份计划时也要说话。
+     *
+     * 现场的另一半问题：verify 已经过了、文件也改了，只因为没调用 todo_write，
+     * `canFinish()` 永远是 false，于是"立刻收工"这句提示一次都不会出现，
+     * 模型继续把模块里每个文件读一遍，直到步数耗尽。
+     * 这里把 canFinish() 给出的**拒绝原因**直接转述给它，并且只在"缺计划"时开口——
+     * 缺验收/缺写入的原因会随着干活自然消失，没必要催。
+     */
+    const finishBlockerNote = (decision: { ok: boolean; reason?: string }): string => {
+      if (decision.ok || !decision.reason) return '';
+      if (!/todo_write/.test(decision.reason)) return '';
+      if (steps - lastBlockerNudgeAt < FINISH_NUDGE_GAP * 2) return '';
+      lastBlockerNudgeAt = steps;
+      return `You cannot finish yet: ${decision.reason}\n`
+        + 'Do that one thing (3-8 items is enough), then call finish — do not keep reading files first.';
+    };
+
+    /**
+     * 闸门全绿之后还在"最后再确认一遍"：连续这么多步没改文件，就替它收工。
+     *
+     * 提醒是建议，实测不够：现场一轮 G1–G3 全过、12 个标记全在、diff 也复核过了，
+     * 它还在做"final confirming run"和"confirm the final file states"，80 步用完一次
+     * finish 都没调。已经绿了还不收工，对用户来说就是"没做完"。
+     * 只在**一步都没写**的情况下计数：清理调试代码、补 api.md 这些真实写入会把计数清零，
+     * 所以正常的收尾工作不会被这个闸打断。
+     */
+    let readyIdleSteps = 0;
+    /** 这一轮是被"自动收工"结束的（不是模型自己调的 finish） */
+    let autoFinished = false;
+    const autoFinishReached = (ready: boolean, wrote: boolean): boolean => {
+      readyIdleSteps = ready && !wrote ? readyIdleSteps + 1 : 0;
+      return readyIdleSteps >= AUTO_FINISH_STEPS;
+    };
 
     // 判环守卫：不设业务轮数上限，靠"重复/循环/无进展"三种判定兜底
     const guard = new LoopGuard({
@@ -614,9 +693,15 @@ export class AgentLoop<TContext> {
           noWriteSteps = wroteThisStep ? 0 : noWriteSteps + 1;
           const decision = options.canFinish();
           if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
-          if (canNudgeFinish()) {
-            lastFinishNudgeAt = steps;
+          if (!finishRequested && shouldNudgeFinish(decision.ok)) {
             session.appendNudge(FINISH_NUDGE, 'finish');
+          }
+          if (!finishRequested) {
+            const blocker = finishBlockerNote(decision);
+            if (blocker) session.appendNudge(blocker, 'finish-blocked');
+          }
+          if (!finishRequested && autoFinishReached(decision.ok, wroteThisStep)) {
+            autoFinished = true;
           }
           session.compact(options.compactChars);
           session.checkpoint(`step ${steps}`);
@@ -631,6 +716,16 @@ export class AgentLoop<TContext> {
               continue;
             }
             finished = true;
+            break;
+          }
+          if (autoFinished) {
+            finished = true;
+            session.appendNudge(
+              `Round closed automatically: verification passed and the last ${readyIdleSteps} steps changed nothing, `
+              + 'but the model never called finish. The work is recorded; a human should confirm the acceptance items.',
+              'auto-finish',
+            );
+            save();
             break;
           }
           if (idleSteps >= stallSteps) {
@@ -722,9 +817,13 @@ export class AgentLoop<TContext> {
         noWriteSteps = wroteThisStep ? 0 : noWriteSteps + 1;
         const decision = options.canFinish();
         if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
-        if (canNudgeFinish()) {
-          lastFinishNudgeAt = steps;
+        if (action.tool !== 'finish' && shouldNudgeFinish(decision.ok)) {
           session.appendNudge(FINISH_NUDGE, 'finish');
+        }
+        if (action.tool !== 'finish') {
+          const blocker = finishBlockerNote(decision);
+          if (blocker) session.appendNudge(blocker, 'finish-blocked');
+          if (autoFinishReached(decision.ok, wroteThisStep)) autoFinished = true;
         }
         if (steps === options.maxSteps - 2) {
           session.appendNudge(
@@ -753,6 +852,16 @@ export class AgentLoop<TContext> {
           finished = true;
           break;
         }
+        if (autoFinished) {
+          finished = true;
+          session.appendNudge(
+            `Round closed automatically: verification passed and the last ${readyIdleSteps} steps changed nothing, `
+            + 'but the model never called finish. The work is recorded; a human should confirm the acceptance items.',
+            'auto-finish',
+          );
+          save();
+          break;
+        }
         if (idleSteps >= stallSteps) {
           stalled = 'no-progress';
           break;
@@ -779,7 +888,9 @@ export class AgentLoop<TContext> {
         );
       }
       reason = finished
-        ? 'finished'
+        ? autoFinished
+          ? 'auto-finished'
+          : 'finished'
         : budgetExceeded
           ? 'budget'
           : stalled === 'no-write'

@@ -54,7 +54,10 @@ describe('AgentLoop native tools', () => {
       context: { value: 'ctx' },
       maxSteps: 4,
       nativeTools: true,
-      canFinish: () => ({ ok: true }),
+      // 第 1 步还没写文件、闸门也没跑过：这时候不该催收工。
+      // 真实 canFinish 就是这个语义（verify 过了 + 改过文件 + 有计划），
+      // 这里用 turn 模拟"第 2 步才真的能收工"。
+      canFinish: () => ({ ok: turn >= 2 }),
     });
     const result = await loop.run();
     expect(result.finished).toBe(true);
@@ -74,7 +77,7 @@ describe('AgentLoop native tools', () => {
     ]);
   });
 
-  it('nudges finish once, and only after half the step budget is spent', async () => {
+  it('nudges finish as soon as the round is actually ready', async () => {
     let turn = 0;
     const provider: ModelProvider = {
       name: 'nudge-test',
@@ -109,14 +112,18 @@ describe('AgentLoop native tools', () => {
       context: {},
       maxSteps: 6,
       nativeTools: true,
+      // 闸门已过 + 文件已改 + 有计划：这就是"可以收工"的完整证据，
+      // 不该等到步数过半才提醒（现场因此 40 步一个文件一个文件读到预算耗尽）
       canFinish: () => ({ ok: true }),
     });
     const result = await loop.run();
     const nudges = result.session.messages.filter(
-      (message) => message.role === 'user' && /acceptance item/.test(message.content),
+      (message) => message.role === 'user' && /Call finish now/.test(message.content),
     );
     expect(nudges).toHaveLength(1);
-    expect(nudges[0]?.content).toMatch(/do not finish early/);
+    expect(nudges[0]?.content).toMatch(/Do not read more files/);
+    // 它的下一句才是关键：做不到的验收项写进总结，不要加机制硬凑
+    expect(nudges[0]?.content).toMatch(/cannot be met under the stated rules/);
   });
 
   it('does not report success when the finish tool rejects itself', async () => {
@@ -526,6 +533,148 @@ describe('AgentLoop finish nudges', () => {
       (event) => event.type === 'system/nudge' && event.kind === 'finish',
     );
     expect(nudges.length).toBeGreaterThan(1);
+  });
+
+  /**
+   * verify 过了、文件改了，只差一份计划——这是最常见的"磨到步数上限"现场：
+   * canFinish 永远是 false，于是"可以收工了"这句提示一次都不会出现，
+   * 模型继续把模块里的文件逐个读完。
+   */
+  it('names the one missing thing when the plan is the only blocker', async () => {
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'plan-blocker-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        return {
+          content: '',
+          toolCalls: [{ id: `c${turn}`, name: 'read_file', arguments: '{"path":"a.gd"}' }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    const tools: HarnessTool<Record<string, never>>[] = [{
+      name: 'read_file',
+      description: 'Read',
+      async execute() {
+        // 每次都是新内容：不然会被判成"原地打转"
+        return { ok: true, output: `page ${Math.random()}` };
+      },
+    }];
+    const loop = new AgentLoop<Record<string, never>>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools,
+      context: {},
+      maxSteps: 14,
+      stallSteps: 999,
+      nativeTools: true,
+      canFinish: () => ({ ok: false, reason: 'call todo_write first to split the request into 3-8 steps, then implement them' }),
+    });
+    const result = await loop.run();
+    const nudges = result.session.events.filter(
+      (event) => event.type === 'system/nudge' && event.kind === 'finish-blocked',
+    );
+    expect(nudges.length).toBeGreaterThan(0);
+    expect(String(nudges[0]?.content)).toMatch(/todo_write/);
+  });
+
+  /**
+   * 闸门全绿、12 个标记全在、diff 也复核完了，它还在做"final confirming run"——
+   * 80 步用完一次 finish 都没调。提醒是建议，建议不够就要有闸。
+   */
+  it('closes the round by itself when the gates are green and nothing changes', async () => {
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'auto-finish-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        return {
+          content: '',
+          toolCalls: [{
+            id: `c${turn}`,
+            name: 'todo_write',
+            arguments: JSON.stringify({ items: [{ title: `s${turn}`, status: 'done' }] }),
+          }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    const tools: HarnessTool<Record<string, never>>[] = [{
+      name: 'todo_write',
+      description: 'Plan',
+      async execute() {
+        return { ok: true, output: '1. [x] x' };
+      },
+    }];
+    const loop = new AgentLoop<Record<string, never>>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools,
+      context: {},
+      maxSteps: 40,
+      stallSteps: 999,
+      nativeTools: true,
+      canFinish: () => ({ ok: true }),
+    });
+    const result = await loop.run();
+    expect(result.finished).toBe(true);
+    expect(result.stopReason).toBe('auto-finished');
+    // 10 步没写入就收工：再等下去只是把预算耗在"再确认一遍"上
+    expect(result.steps).toBe(10);
+    const closed = result.session.events.filter(
+      (event) => event.type === 'system/nudge' && event.kind === 'auto-finish',
+    );
+    expect(closed).toHaveLength(1);
+  });
+
+  it('does not auto-finish while a real edit is still landing', async () => {
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'auto-finish-write-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        // 每隔一步写一个文件：收尾阶段的清理工作不该被自动收工打断
+        const write = turn % 2 === 0;
+        return {
+          content: '',
+          toolCalls: [{
+            id: `c${turn}`,
+            name: write ? 'write_file' : 'todo_write',
+            arguments: write ? JSON.stringify({ path: 'a.gd', content: 'x' }) : '{}',
+          }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    const tools: HarnessTool<Record<string, never>>[] = [
+      { name: 'todo_write', description: 'Plan', async execute() { return { ok: true, output: 'plan' }; } },
+      { name: 'write_file', description: 'Write', async execute() { return { ok: true, output: 'wrote' }; } },
+    ];
+    const loop = new AgentLoop<Record<string, never>>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools,
+      context: {},
+      maxSteps: 12,
+      stallSteps: 999,
+      nativeTools: true,
+      canFinish: () => ({ ok: true }),
+    });
+    const result = await loop.run();
+    expect(result.stopReason).toBe('max-steps');
   });
 });
 
