@@ -1,5 +1,5 @@
 import { AgentSession } from './session.js';
-import { LoopGuard } from './guard.js';
+import { LoopGuard, resultFingerprint } from './guard.js';
 import { WRITE_TOOLS } from './tool-kinds.js';
 import type { AgentPluginTree } from './plugins.js';
 import { extractJson } from '../intake/extract-json.js';
@@ -43,13 +43,21 @@ const READ_NUDGE =
 const READ_LIMIT = 10;
 
 /**
- * 连续这么多步没有一次成功写入，就认定这一轮在原地打转，提前收工。
+ * 连续这么多步**没有拿到任何新信息**，才认定在原地打转。
  *
- * 现场：400 步用完、669 次工具调用、只有 1 个文件真的变了——模型不是不想做，
- * 是它已经陷在"读不到 → 换个路径读 → 还是读不到"里出不来。让它跑满 400 步
- * 只是把 27 分钟和几百万 token 换成一句"步数熔断"，不如在 30 步时说实话。
+ * 一开始写成"连续 30 步没有写入"，结果第一轮就误杀了：模型在分页读一个 3482 行的
+ * 文件（offset 1→1020→1350→…），30 步全是有信息增量的读取，却被判成空转。
+ * 探索不是空转——反复读同一段、或被守卫拦下才是。判据改成"结果指纹是否见过"。
  */
 const STALL_LIMIT = 30;
+
+/**
+ * 连续这么多步**没有写入**也收工，哪怕每步都在读新内容。
+ *
+ * 光有"新信息"不够：一个几千行的工程可以一直读下去。读 80 步还不动一行代码，
+ * 说明它不是在准备动手，是在漫游。这个上限要明显高于正常探索（实测首改平均 27 步）。
+ */
+const NO_WRITE_LIMIT = 80;
 
 
 const readWarning = (idle: number): string =>
@@ -68,6 +76,12 @@ function describeGuard(event: { kind: string; tool: string; step: number; refSte
   }
   return `已经拦下第 ${event.step} 步的 ${event.tool}：同样的调用重复太多次，结果不会变。`;
 }
+
+/** 会产生"新信息"的工具：读了没见过的内容，就算有进展 */
+const INFO_TOOLS = new Set([
+  'read_file', 'list_files', 'read_skill', 'search', 'grep', 'list_art', 'find_art',
+  'verify', 'check_script', 'run_game', 'playtest',
+]);
 
 /** 哪些工具算"只看不改" */
 const READ_ONLY = new Set(['read_file', 'list_files', 'read_skill', 'search', 'grep', 'list_art', 'find_art']);
@@ -126,8 +140,10 @@ export interface HarnessLoopOptions<TContext> {
   tools: HarnessTool<TContext>[];
   context: TContext;
   maxSteps: number;
-  /** 连续多少步没有成功写入就提前结束（默认 30） */
+  /** 连续多少步没有新信息就提前结束（默认 30） */
   stallSteps?: number;
+  /** 连续多少步没有写入就提前结束（默认 80） */
+  noWriteLimit?: number;
   maxTokens?: number;
   maxPromptTokens?: number;
   maxCostUsd?: number;
@@ -278,18 +294,27 @@ export class AgentLoop<TContext> {
      * 只由**真的改了文件**清零：一度是"任何非读工具都清零"，于是模型学会了
      * 每读 10 个文件调一次 todo_write，把预算无限刷回来（现场 21 次 todo_write）。
      */
+    /** 连续"没有新信息"的步数：写入、或读到没见过的内容，都算进展 */
     let idleSteps = 0;
-    let stalled = false;
+    /** 连续"没有写入"的步数：读得再多也有上限 */
+    let noWriteSteps = 0;
+    /** 判定的停滞类型；undefined 表示还没停 */
+    let stalled: 'no-progress' | 'no-write' | undefined;
+    /** 见过的工具结果指纹：同一段内容再读一遍不算进展 */
+    const seenResults = new Set<string>();
     /** 这一轮为什么结束；在 finally 里定稿，随结果带出去 */
     let reason = 'stopped';
-    const stallSteps = options.stallSteps && options.stallSteps > 0
-      ? Math.min(options.stallSteps, options.maxSteps)
-      : STALL_LIMIT;
+    // 不夹到 maxSteps：设成很大的值就是"不启用这条闸"，夹完反而变成"到预算必停"
+    const stallSteps = options.stallSteps && options.stallSteps > 0 ? options.stallSteps : STALL_LIMIT;
+    const noWriteLimit = options.noWriteLimit && options.noWriteLimit > 0
+      ? options.noWriteLimit
+      : NO_WRITE_LIMIT;
     let lastNudgedAt = -1;
     // 提醒要能重复：只提醒一次的话，模型那一步没听就再没机会了
   const maybeNudgeReading = (): boolean => {
       if (idleSteps < 6) return false;
-      if (idleSteps === lastNudgedAt) return false;
+      // 每 5 步提醒一次就够：每步都插一条 user 消息，30 步能塞进 30 条噪声
+      if (idleSteps - lastNudgedAt < 5) return false;
       lastNudgedAt = idleSteps;
       return true;
     };
@@ -311,8 +336,22 @@ export class AgentLoop<TContext> {
         session.record('step/start', steps);
         await options.pluginTree?.onStepStart(pluginContext(steps));
         usage.calls += 1;
-        /** 这一步有没有真的改到文件；没有就是"空转一步" */
+        /** 这一步有没有真的改到文件 */
         let wroteThisStep = false;
+        /** 这一步有没有拿到之前没见过的内容（读新文件/新段落都算） */
+        let freshThisStep = false;
+        /** 结果计入"是否新信息"：warning 前缀带步数，必须先剥掉再算指纹 */
+        const noteResult = (tool: string, value: HarnessToolResult): void => {
+          if (!value.ok) return;
+          // 只有"观察"才产生信息。todo_write 的清单回显、写入成功的确认都是新文本，
+          // 但它们没有带来任何工程事实——把它们算成进展，等于永远不判空转。
+          if (!INFO_TOOLS.has(tool)) return;
+          const body = value.output.replace(/^\[warning\][^\n]*\n+/, '');
+          const fingerprint = resultFingerprint(body);
+          if (seenResults.has(fingerprint)) return;
+          seenResults.add(fingerprint);
+          freshThisStep = true;
+        };
         let raw: string;
         let nativeCalls: ChatToolCall[] = [];
         if (options.stream && options.provider.completeChatStream) {
@@ -405,6 +444,8 @@ export class AgentLoop<TContext> {
               }
             }
             session.appendTool(result.output.slice(0, MAX_TOOL_OUTPUT), call.name, result.ok, call.id);
+            // 守卫拦下的结果不算新信息：拒绝文案每次措辞都不同，但它没带来任何工程事实
+            if (!guardNote) noteResult(call.name, result);
             if (guardNote) session.appendNudge(guardNote, 'guard');
             if (tool && !parseError && !guardNote) {
               // 结果重复太多次（换着花样做无用功）也要说一句
@@ -426,7 +467,8 @@ export class AgentLoop<TContext> {
             if (WRITE_TOOLS.has(call.name) && result.ok) wroteThisStep = true;
           }
           session.record('step/end', steps);
-          idleSteps = wroteThisStep ? 0 : idleSteps + 1;
+          idleSteps = wroteThisStep || freshThisStep ? 0 : idleSteps + 1;
+          noWriteSteps = wroteThisStep ? 0 : noWriteSteps + 1;
           const decision = options.canFinish();
           if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
           if (canNudgeFinish()) {
@@ -449,7 +491,11 @@ export class AgentLoop<TContext> {
             break;
           }
           if (idleSteps >= stallSteps) {
-            stalled = true;
+            stalled = 'no-progress';
+            break;
+          }
+          if (noWriteSteps >= noWriteLimit) {
+            stalled = 'no-write';
             break;
           }
           continue;
@@ -496,6 +542,7 @@ export class AgentLoop<TContext> {
         }
         session.appendAssistant(raw);
         session.appendTool(result.output.slice(0, MAX_TOOL_OUTPUT), action.tool, result.ok);
+        if (!guardNote) noteResult(action.tool, result);
         if (guardNote) session.appendNudge(guardNote, 'guard');
         if (!guardNote) {
           const injected = guard.after(steps, action.tool, action.args, result);
@@ -513,7 +560,8 @@ export class AgentLoop<TContext> {
         session.record('step/end', steps);
 
         if (WRITE_TOOLS.has(action.tool) && result.ok) wroteThisStep = true;
-        idleSteps = wroteThisStep ? 0 : idleSteps + 1;
+        idleSteps = wroteThisStep || freshThisStep ? 0 : idleSteps + 1;
+        noWriteSteps = wroteThisStep ? 0 : noWriteSteps + 1;
         const decision = options.canFinish();
         if (maybeNudgeReading()) session.appendNudge(READ_NUDGE, 'reading');
         if (canNudgeFinish()) {
@@ -548,29 +596,37 @@ export class AgentLoop<TContext> {
           break;
         }
         if (idleSteps >= stallSteps) {
-          stalled = true;
+          stalled = 'no-progress';
+          break;
+        }
+        if (noWriteSteps >= noWriteLimit) {
+          stalled = 'no-write';
           break;
         }
       }
     } finally {
       if (stalled) {
-        // 说清事实，别让人去猜"是卡住了还是还在跑"
+        // 说清事实，别让人去猜"是卡住了还是还在跑"；两种停滞的病因不同，文案不能共用
         session.appendNudge(
-          `Stopped after ${idleSteps} steps with no file change: the loop is not making progress. `
-          + `Last changes were seen at step ${steps - idleSteps}. `
-          + 'Next attempt: change one concrete file first (edit_file on an existing loader/runtime), then verify.',
-          'stalled',
+          stalled === 'no-write'
+            ? `Stopped after ${noWriteSteps} steps of reading without a single edit. `
+              + 'Exploration is not the deliverable: pick one file and change it (edit_file), then verify.'
+            : `Stopped after ${idleSteps} steps with no new information: the same results keep coming back. `
+              + 'Change one concrete file first (edit_file on an existing loader/runtime), then verify.',
+          stalled === 'no-write' ? 'no-write' : 'stalled',
         );
       }
       reason = finished
         ? 'finished'
         : budgetExceeded
           ? 'budget'
-          : stalled
-            ? 'stalled'
-            : steps >= options.maxSteps
-              ? 'max-steps'
-              : 'stopped';
+          : stalled === 'no-write'
+            ? 'no-write'
+            : stalled
+              ? 'stalled'
+              : steps >= options.maxSteps
+                ? 'max-steps'
+                : 'stopped';
       session.recordTurnEnd(finished, steps, reason);
       save();
     }

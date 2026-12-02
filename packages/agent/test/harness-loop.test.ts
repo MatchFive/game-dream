@@ -284,18 +284,19 @@ describe('AgentLoop native tools', () => {
 /**
  * 空转治理。
  *
- * 现场：400 步、669 次工具调用、只改了 1 个文件，最后一句"步数熔断"什么也没说明。
- * 两个真实病症都在这里钉住：
- * 1) 读满 10 步之后仍然要读到内容（硬拒只会让模型换路径继续猜，116 次全废）；
- * 2) 连续多步没有改动就提前收工，而不是磨到步数上限。
+ * 现场 1：400 步、669 次调用、只改 1 个文件，最后一句"步数熔断"什么也没说明。
+ * 现场 2：第一版按"连续 30 步没有写入"判定，误杀了一轮分页读 3482 行文件的探索
+ * （每步都在读新段落），30 步就停。所以判据必须是"没有新信息"，并且另有一条
+ * 宽松的"读了 80 步还没动手"兜底。
  */
 describe('AgentLoop read budget and stall', () => {
-  const readonlyTools: HarnessTool<{ value: string }>[] = [
+  /** 固定内容的读工具：内容不随参数变，用来制造"没有新信息" */
+  const fixedContentTools: HarnessTool<{ value: string }>[] = [
     {
       name: 'read_file',
       description: 'Read a file',
-      async execute(args) {
-        return { ok: true, output: `lines 1-2 of 2\n  1| ${String(args.path)}` };
+      async execute() {
+        return { ok: true, output: 'lines 1-2 of 2\n  1| same body' };
       },
     },
     {
@@ -313,27 +314,32 @@ describe('AgentLoop read budget and stall', () => {
     usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
   });
 
-  it('still returns read content after the read budget is spent, with a warning', async () => {
+  const providerOf = (name: string, args: (turn: number) => Record<string, unknown>) => {
     let turn = 0;
     const provider: ModelProvider = {
-      name: 'read-budget-test',
+      name: 'scripted',
       async complete() {
         throw new Error('legacy complete should not be used');
       },
       async completeChatWithUsage(): Promise<ChatResult> {
         turn += 1;
-        // 12 步只读，每步换一个路径，避免被判成重复调用
-        return scripted('read_file', { path: `src/file-${turn}.gd` });
+        return scripted(name, args(turn));
       },
     };
+    return provider;
+  };
+
+  it('still returns read content after the read budget is spent, with a warning', async () => {
+    // 每次换路径（避开同参重复），但内容一样 → 不产生新信息
     const loop = new AgentLoop<{ value: string }>({
       system: 'system',
       initialUser: 'build',
-      provider,
-      tools: readonlyTools,
+      provider: providerOf('read_file', (turn) => ({ path: `src/file-${turn}.gd` })),
+      tools: fixedContentTools,
       context: { value: 'ctx' },
       maxSteps: 12,
       stallSteps: 99,
+      noWriteLimit: 99,
       nativeTools: true,
       canFinish: () => ({ ok: false }),
     });
@@ -348,23 +354,12 @@ describe('AgentLoop read budget and stall', () => {
     expect(last?.content).toContain('lines 1-2 of 2');
   });
 
-  it('stops early when nothing changes for too many steps', async () => {
-    let turn = 0;
-    const provider: ModelProvider = {
-      name: 'stall-test',
-      async complete() {
-        throw new Error('legacy complete should not be used');
-      },
-      async completeChatWithUsage(): Promise<ChatResult> {
-        turn += 1;
-        return scripted('read_file', { path: `src/file-${turn}.gd` });
-      },
-    };
+  it('stops when the same information keeps coming back', async () => {
     const loop = new AgentLoop<{ value: string }>({
       system: 'system',
       initialUser: 'build',
-      provider,
-      tools: readonlyTools,
+      provider: providerOf('read_file', (turn) => ({ path: `src/f${turn}.gd` })),
+      tools: fixedContentTools,
       context: { value: 'ctx' },
       maxSteps: 200,
       stallSteps: 4,
@@ -372,22 +367,75 @@ describe('AgentLoop read budget and stall', () => {
       canFinish: () => ({ ok: false }),
     });
     const result = await loop.run();
-    expect(result.finished).toBe(false);
     expect(result.stalled).toBe(true);
     expect(result.stopReason).toBe('stalled');
-    expect(result.steps).toBe(4);
+    // 第 1 步读到内容算新信息，第 2-5 步都是同一段 → 第 5 步触发
+    expect(result.steps).toBe(5);
     const turnEnd = result.session.events.find((event) => event.type === 'turn/end');
     expect(turnEnd).toMatchObject({ reason: 'stalled' });
   });
 
-  it('resets the idle counter only when a file really changes', async () => {
+  it('does not kill a run that keeps reading new pages of a big file', async () => {
+    // 分页读：每页内容都不同 = 有信息增量，不该被判空转
+    const pagedTools: HarnessTool<{ value: string }>[] = [{
+      name: 'read_file',
+      description: 'Read a page',
+      async execute(args) {
+        return { ok: true, output: `lines ${String(args.offset)}-… body of page ${String(args.offset)}` };
+      },
+    }];
+    const loop = new AgentLoop<{ value: string }>({
+      system: 'system',
+      initialUser: 'build',
+      provider: providerOf('read_file', (turn) => ({ path: 'big.gd', offset: turn * 200 })),
+      tools: pagedTools,
+      context: { value: 'ctx' },
+      maxSteps: 8,
+      stallSteps: 3,
+      noWriteLimit: 99,
+      nativeTools: true,
+      canFinish: () => ({ ok: false }),
+    });
+    const result = await loop.run();
+    // 跑满预算而不是被当空转砍掉：8 步都读到了新内容
+    expect(result.stalled).toBeUndefined();
+    expect(result.stopReason).toBe('max-steps');
+    expect(result.steps).toBe(8);
+  });
+
+  it('stops a run that explores without ever writing', async () => {
+    const pagedTools: HarnessTool<{ value: string }>[] = [{
+      name: 'read_file',
+      description: 'Read a page',
+      async execute(args) {
+        return { ok: true, output: `page ${String(args.offset)} content` };
+      },
+    }];
+    const loop = new AgentLoop<{ value: string }>({
+      system: 'system',
+      initialUser: 'build',
+      provider: providerOf('read_file', (turn) => ({ path: 'big.gd', offset: turn * 10 })),
+      tools: pagedTools,
+      context: { value: 'ctx' },
+      maxSteps: 200,
+      stallSteps: 99,
+      noWriteLimit: 5,
+      nativeTools: true,
+      canFinish: () => ({ ok: false }),
+    });
+    const result = await loop.run();
+    expect(result.stalled).toBe(true);
+    expect(result.stopReason).toBe('no-write');
+    expect(result.steps).toBe(5);
+  });
+
+  it('does not count a file change as idling', async () => {
     const plan: Array<[string, Record<string, unknown>]> = [
       ['read_file', { path: 'a.gd' }],
       ['todo_write', { items: [{ title: 'x', status: 'active' }] }],
       ['read_file', { path: 'b.gd' }],
       ['read_file', { path: 'c.gd' }],
       ['write_file', { path: 'a.gd', content: 'x' }],
-      ['read_file', { path: 'd.gd' }],
     ];
     let index = 0;
     const provider: ModelProvider = {
@@ -402,7 +450,7 @@ describe('AgentLoop read budget and stall', () => {
       },
     };
     const tools: HarnessTool<{ value: string }>[] = [
-      ...readonlyTools,
+      ...fixedContentTools,
       {
         name: 'todo_write',
         description: 'Plan',
@@ -417,24 +465,20 @@ describe('AgentLoop read budget and stall', () => {
       provider,
       tools,
       context: { value: 'ctx' },
-      maxSteps: 8,
+      maxSteps: 5,
       stallSteps: 3,
+      noWriteLimit: 99,
       nativeTools: true,
       canFinish: () => ({ ok: false }),
     });
     const result = await loop.run();
-    // todo_write 不算进展：读、todo、读 已经是 3 步空转 → 停在第 3 步
+    // 步 1 读（新信息）→ 0；步 2 todo_write（不是信息）→ 1；步 3 读同一内容 → 2；
+    // 步 4 还是旧内容 → 3 触发，不必等到第 5 步的写入
     expect(result.stopReason).toBe('stalled');
-    expect(result.steps).toBe(3);
+    expect(result.steps).toBe(4);
   });
 });
 
-/**
- * 收工提醒要能重提。
- *
- * 现场 12 轮里 8 轮验收闸门全过，却只有 3 次 finish 调用：模型第 160 步被提醒过一次
- * 没理会，之后一路跑到 400 步。提醒只发一次 = 只有一次机会。
- */
 describe('AgentLoop finish nudges', () => {
   it('repeats the finish reminder while verification stays green', async () => {
     let turn = 0;
