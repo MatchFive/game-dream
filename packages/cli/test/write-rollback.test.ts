@@ -80,3 +80,47 @@ describe('write_file rollback', () => {
     expect(readFileSync(target, 'utf8')).toBe('extends Node\n');
   });
 });
+
+/**
+ * edit_file 也要回滚。
+ *
+ * 现场：一轮 edit_file 在 survivor.gd:766 加了一处 `_refresh_hud_scene_label()` 调用，
+ * 函数没定义，那一轮又被取消——项目从此 parse 失败，下一轮开局 check_script 就挂。
+ * write_file 早就有回滚，edit_file 才是最常用的那个。
+ */
+describe('edit_file rollback', () => {
+  const editFile = TOOLS.find((tool) => tool.name === 'edit_file')!;
+
+  it('restores the file when the edited script no longer parses', async () => {
+    const outDir = project();
+    const target = join(outDir, 'modules', 'x', 'src', 'a.gd');
+    writeFileSync(target, 'extends Node\n\nfunc _ready() -> void:/n/tpass/n', 'utf8');
+
+    const result = await editFile.run(
+      {
+        path: 'modules/x/src/a.gd',
+        old_string: 'pass',
+        new_string: 'pass\n    _refresh_hud_scene_label()',
+      },
+      context(outDir, brokenGodot),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('rolled back');
+    expect(result.output).toContain('Parse Error');
+    // 必须回到编辑前：项目不能停在"改了一半"的状态
+    expect(readFileSync(target, 'utf8')).not.toContain('_refresh_hud_scene_label');
+    expect(readFileSync(target, 'utf8')).toContain('pass');
+  });
+
+  it('keeps the edit when it parses', async () => {
+    const outDir = project();
+    const target = join(outDir, 'modules', 'x', 'src', 'b.gd');
+    writeFileSync(target, 'extends Node\n', 'utf8');
+    const result = await editFile.run(
+      { path: 'modules/x/src/b.gd', old_string: 'extends Node', new_string: 'extends Node2D' },
+      context(outDir, okGodot),
+    );
+    expect(result.ok).toBe(true);
+    expect(readFileSync(target, 'utf8')).toContain('Node2D');
+  });
+});

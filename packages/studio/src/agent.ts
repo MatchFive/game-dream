@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { copyPath } from '@gamedream/core';
+import { isMirrorPath } from '@gamedream/agent';
 import { readRound, sessionFileFor, writeRoundMeta } from './sessions.js';
 
 export type AgentRunStatus =
@@ -544,9 +545,17 @@ export function previousRoundHandoff(root: string, batch: AgentBatch): string {
   }
   const changed = new Map<string, { added: number; removed: number }>();
   let lastGate = '';
+  /** 写到工具链镜像的次数：那些改动没有生效，混进"已改文件"里会把下一轮带偏 */
+  let mirrorWrites = 0;
   for (const entry of transcript.entries) {
     if (entry.kind !== 'tool' || !entry.detail) continue;
     if (entry.tool === 'write_file' || entry.tool === 'edit_file') {
+      // 镜像里的写入不生效（compose 会覆盖、游戏不读）。列出来等于教下一轮去改那些文件——
+      // 现场就是这么被带偏的：交接写了 6 个 .gamedream/ 路径，它第 1 步就去 list 镜像目录。
+      if (isMirrorPath(entry.detail)) {
+        mirrorWrites += 1;
+        continue;
+      }
       const current = changed.get(entry.detail) ?? { added: 0, removed: 0 };
       current.added += entry.added ?? 0;
       current.removed += entry.removed ?? 0;
@@ -568,7 +577,13 @@ export function previousRoundHandoff(root: string, batch: AgentBatch): string {
       lines.push(`- ${path}  (+${stats.added} −${stats.removed})`);
     }
   } else {
-    lines.push('上一轮没有产生任何文件改动。');
+    lines.push('上一轮没有产生任何有效的文件改动。');
+  }
+  if (mirrorWrites > 0) {
+    lines.push(
+      `上一轮还有 ${mirrorWrites} 次写入落在 .gamedream/（工具链镜像），**没有生效**：`
+      + '不要照着那里改，游戏读的是 modules/ 与 game/ 下的文件。',
+    );
   }
   if (lastGate) lines.push(`上一轮最后一次验收输出：${lastGate}`);
   if (reason) {
@@ -583,6 +598,7 @@ export function previousRoundHandoff(root: string, batch: AgentBatch): string {
   lines.push(
     '这一轮的要求：先 list_files 看清已有文件（尤其是上面这些），再对其中一个文件做一次具体修改；'
     + '路径不确定时用 list_files 而不是猜。',
+    '上一轮花了大量步数在读：这一轮**读够就动手**，用 grep/outline 定位，不要再整篇通读。',
   );
   return lines.join('\n');
 }

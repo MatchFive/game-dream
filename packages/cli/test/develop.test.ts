@@ -946,3 +946,94 @@ describe('path errors are actionable', () => {
     expect(existsSync(join(outDir, '.gamedream', 'templates'))).toBe(true);
   });
 });
+
+/**
+ * 镜像目录能列出来 ≠ 它是源码。
+ *
+ * 现场有一轮在两个目录之间来回看（第 1/39/45/65 步 list `.gamedream/modules/...`），
+ * 因为上一轮的错误写入在那里留下了文件。列目录时必须说清楚。
+ */
+describe('mirror directory is labelled', () => {
+  const context = (outDir: string) =>
+    ({ outDir, projectDir: outDir, skill: 'survivor-demo' }) as never;
+
+  it('says the mirror is not the game source', async () => {
+    const outDir = join(makeTempDir('gamedream mirror list '), 'proj');
+    mkdirSync(join(outDir, '.gamedream', 'modules', 'x', 'src'), { recursive: true });
+    writeFileSync(join(outDir, '.gamedream', 'modules', 'x', 'src', 'a.gd'), 'extends Node\n', 'utf8');
+    const listFiles = TOOLS.find((tool) => tool.name === 'list_files')!;
+    const result = await listFiles.run({ path: '.gamedream/modules' }, context(outDir));
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain('kit mirror');
+    expect(result.output).toContain('Never edit here');
+    // 文件照列，只是前面多一句说明
+    expect(result.output).toContain('x/src/a.gd');
+  });
+
+  it('stays quiet for real project directories', async () => {
+    const outDir = join(makeTempDir('gamedream plain list '), 'proj');
+    mkdirSync(join(outDir, 'modules', 'x'), { recursive: true });
+    writeFileSync(join(outDir, 'modules', 'x', 'a.gd'), 'extends Node\n', 'utf8');
+    const listFiles = TOOLS.find((tool) => tool.name === 'list_files')!;
+    const result = await listFiles.run({ path: 'modules' }, context(outDir));
+    expect(result.output).not.toContain('kit mirror');
+  });
+});
+
+/**
+ * 首条用户消息必须带项目地图和已有标记。
+ *
+ * 现场：session 自己拼了个精简版（只有需求 + 输出目录），而 loop 里那份带地图的
+ * `initialUser` 被 `options.session ?? ...` 短路——模型从头到尾没见过项目地图，
+ * 只能每次 grep GAMEDREAM_ 满仓库找标记，AS46 的地图一直是空转的。
+ */
+describe('initial user message', () => {
+  it('carries the project map and the existing acceptance markers', async () => {
+    const outDir = join(makeTempDir('gamedream prompt '), 'proj');
+    mkdirSync(join(outDir, 'modules', 'system.survivor', 'src'), { recursive: true });
+    mkdirSync(join(outDir, 'game'), { recursive: true });
+    writeFileSync(join(outDir, 'modules', 'system.survivor', 'src', 'survivor.gd'), 'extends Node\n', 'utf8');
+    writeFileSync(
+      join(outDir, 'game', 'game.manifest.json'),
+      JSON.stringify({ acceptance: { markers: ['GAMEDREAM_BOOT_OK', 'GAMEDREAM_WIN'] } }),
+      'utf8',
+    );
+
+    // 不需要真的做事：这里只验证首条消息的内容
+    const provider: ModelProvider = {
+      name: 'prompt-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage() {
+        return {
+          content: '',
+          toolCalls: [],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    await developCommand({
+      prompt: '加一个 HUD 标签',
+      outDir,
+      skillsDir: join(root, 'skills'),
+      skill: 'gdscript',
+      provider,
+      providerKind: 'fake',
+      env: {},
+      maxSteps: 4,
+      allowMissingEngine: true,
+    });
+
+    const first = readFileSync(join(outDir, '.gamedream', 'session.jsonl'), 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { type: string; content?: string })
+      .find((event) => event.type === 'user/message');
+    const text = first?.content ?? '';
+    expect(text).toContain('Project map');
+    expect(text).toContain('modules/system.survivor/src');
+    expect(text).toContain('Acceptance markers this project already prints');
+    expect(text).toContain('GAMEDREAM_BOOT_OK');
+  });
+});

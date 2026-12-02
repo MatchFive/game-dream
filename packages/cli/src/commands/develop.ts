@@ -408,6 +408,27 @@ async function checkGdScript(
   return { ok: !failed, output: output || `exit ${result.exitCode}` };
 }
 
+/**
+ * 项目"已经打印过"的验收标记。
+ *
+ * 现场：需求里写着"原有标记一个不少"，模型不知道有哪些，于是 grep GAMEDREAM_ 满仓库找，
+ * 还去翻 `.gamedream/plan.json`（那不是标记清单）——光这一件事花了十几步。
+ * 标记清单就在 `game/game.manifest.json`，直接给它。
+ */
+function existingMarkers(projectDir: string, limit = 24): string[] {
+  try {
+    const manifest = JSON.parse(
+      readFileSync(join(projectDir, 'game/game.manifest.json'), 'utf8'),
+    ) as { acceptance?: { markers?: unknown } };
+    const markers = Array.isArray(manifest.acceptance?.markers)
+      ? manifest.acceptance.markers.map(String).filter(Boolean)
+      : [];
+    return markers.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
 function missingExpectedMarkers(projectDir: string, expected: string[] | undefined): string[] {
   if (!expected || expected.length === 0) return [];
   try {
@@ -1457,6 +1478,21 @@ export const TOOLS: Tool[] = [
         const editedSize = path.endsWith('.gd')
           ? oversizedScriptNote(editedRelative, next.split('\n').length, scriptLineBudget(context.env))
           : '';
+        // 改完也要校验，失败就退回原文。
+        //
+        // 现场：一轮 edit_file 在 survivor.gd:766 加了一处 `_refresh_hud_scene_label()` 调用，
+        // 函数却没定义，然后那一轮被取消——项目从此 parse 失败，下一轮开局 check_script 就挂。
+        // write_file 早就有回滚（AS44），edit_file 才是最常用的那个。
+        if (path.endsWith('.gd')) {
+          const checked = await checkGdScript(context, editedRelative);
+          if (!checked.ok) {
+            writeFileSync(path, text, 'utf8');
+            return {
+              ok: false,
+              output: `GDScript check failed after edit, change rolled back (file left as it was).\n${checked.output}`,
+            };
+          }
+        }
         return {
           ok: true,
           output: `edited ${args.path} (${occurrences} match${occurrences > 1 ? 'es' : ''})`
@@ -1522,8 +1558,19 @@ export const TOOLS: Tool[] = [
     async run(args, context) {
       try {
         const root = inside(context.outDir, String(args.path ?? '.'));
-        const prefix = String(args.path ?? '.') === '.' ? '' : String(args.path);
-        return { ok: true, output: listFiles(root, prefix).join('\n') };
+        const requested = String(args.path ?? '.');
+        const prefix = requested === '.' ? '' : requested;
+        const listing = listFiles(root, prefix).join('\n');
+        // 镜像目录能列出来 ≠ 它是源码。不明说，模型会以为"这里也有 survivor.gd"，
+        // 现场就是这样在两个目录之间来回看的（第 1/39/45/65 步）。
+        if (isMirrorPath(requested)) {
+          return {
+            ok: true,
+            output: `(.gamedream/modules and .gamedream/templates are the toolchain kit mirror — `
+              + 'the game uses its own copy under modules/. Never edit here.)\n' + listing,
+          };
+        }
+        return { ok: true, output: listing };
       } catch (error) {
         return { ok: false, output: (error as Error).message };
       }
@@ -2016,6 +2063,30 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     : join(options.outDir, '.gamedream', 'session.json');
   let resumed = false;
   let forked: string | undefined;
+  /**
+   * 首条用户消息：需求 + 输出目录 + 项目地图 + 已有验收标记 + 续接的旧计划。
+   *
+   * 必须和 `AgentLoop.initialUser` 用**同一个字符串**。之前 session 自己拼了个精简版
+   * （只有需求 + 目录），而 loop 里那份带地图/标记的 initialUser 被
+   * `options.session ?? ...` 短路掉——模型从头到尾没见过项目地图和标记清单，
+   * 只能每次 grep GAMEDREAM_ 满仓库找；AS46 的地图因此一直是空转的。
+   */
+  const initialUser = [
+    `Build this game://n${options.prompt}`,
+    `Output directory: ${options.outDir}`,
+    'Project map (already scaffolded - do not call scaffold):',
+    projectMap(options.outDir),
+    ...(() => {
+      const markers = existingMarkers(options.outDir);
+      return markers.length > 0
+        ? [
+          'Acceptance markers this project already prints — keep every one of them, and add yours here:',
+          markers.join(', '),
+        ]
+        : [];
+    })(),
+    'Split the work with todo_write first, then implement step by step, verify, finish.',
+  ].join('\n\n');
   let session: AgentSession;
   if (options.fork && (!options.resume || !existsSync(sessionPath))) {
     throw new Error('--fork requires --resume with a saved session');
@@ -2054,10 +2125,7 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
       forked = options.fork;
     }
   } else {
-    session = new AgentSession(
-      system,
-      `Build this game:\n${options.prompt}\n\nOutput directory: ${options.outDir}`,
-    );
+    session = new AgentSession(system, initialUser);
   }
   mkdirSync(dirname(sessionPath), { recursive: true });
   let eventSeq = options.eventSeqStart ?? 0;
@@ -2215,6 +2283,12 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
     }
   };
   const plan = createPlanPlugin<DevelopContext>({ load: loadPlan, save: savePlan });
+  // initialUser 在 plan 创建之前就定稿了，旧计划的续接提示只能在这里补
+  if (plan.items().length > 0) {
+    session.appendUser(
+      `Plan from an earlier run of this same request - continue it, keep statuses accurate://n${plan.render()}`,
+    );
+  }
 
   /**
    * 同一个工具连续失败两次，就不再让它原样重试，必须先改计划。
@@ -2447,6 +2521,15 @@ export async function developCommand(options: DevelopOptions): Promise<DevelopRe
       `Output directory: ${options.outDir}`,
       'Project map (already scaffolded - do not call scaffold):',
       projectMap(options.outDir),
+      ...(() => {
+        const markers = existingMarkers(options.outDir);
+        return markers.length > 0
+          ? [
+            'Acceptance markers this project already prints — keep every one of them, and add yours here:',
+            markers.join(', '),
+          ]
+          : [];
+      })(),
       ...(plan.items().length > 0
         ? ['Plan from an earlier run of this same request - continue it, keep statuses accurate:', plan.render()]
         : []),

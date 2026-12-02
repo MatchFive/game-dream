@@ -173,3 +173,47 @@ describe('AgentSession compaction', () => {
     expect(text).toContain('把九天雷池接进战斗流程');
   });
 });
+
+/**
+ * 压缩要留下"看过什么"。
+ *
+ * 现场 80 步压了 4 次，每次压完都把刚读过的片段忘了：`survivor.gd` 读了 10 次、
+ * `arena_world_loader.gd` 6 次，还撞了 3 次重复调用拒绝。只记"改过什么"不够。
+ */
+describe('AgentSession read log', () => {
+  it('keeps which files and line ranges were already read across compaction', () => {
+    const session = new AgentSession('system', '接场景');
+    session.appendAssistantToolCalls('', [{
+      id: 'c1',
+      name: 'read_file',
+      arguments: JSON.stringify({ path: 'modules/x/src/big.gd', offset: 673, limit: 360 }),
+    }]);
+    session.appendTool('lines 673-1032 of 3483', 'read_file', true, 'c1');
+    session.appendAssistantToolCalls('', [{
+      id: 'c2',
+      name: 'grep',
+      arguments: JSON.stringify({ pattern: 'ART_VIEW_SIZE', path: 'modules/x/src' }),
+    }]);
+    session.appendTool('--- 4 match(es) in 1 file(s)', 'grep', true, 'c2');
+    // compact 要求消息数 > 8 才会动手：补几组调用，再撑爆预算
+    for (let index = 0; index < 3; index += 1) {
+      session.appendAssistantToolCalls('', [{
+        id: `r${index}`,
+        name: 'read_file',
+        arguments: JSON.stringify({ path: `modules/x/src/p${index}.gd`, limit: 100 }),
+      }]);
+      session.appendTool('lines 1-100 of 100', 'read_file', true, `r${index}`);
+    }
+    session.appendAssistant('x'.repeat(2000));
+
+    expect(session.compact(200)).toBe(true);
+    const compact = JSON.stringify(
+      session.events.filter((event) => event.type === 'session/compact').at(-1),
+    );
+    expect(compact).toContain('[Already read this turn');
+    expect(compact).toContain('modules/x/src/big.gd: lines 673-1032');
+    // JSON 里引号会被转义，按片段断言
+    expect(compact).toContain('ART_VIEW_SIZE');
+    expect(compact).toContain('4 hit(s)');
+  });
+});

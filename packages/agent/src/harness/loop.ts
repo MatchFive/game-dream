@@ -59,11 +59,43 @@ const STALL_LIMIT = 30;
  */
 const NO_WRITE_LIMIT = 80;
 
+/**
+ * 研究硬闸：连续这么多步没写入后，**读类工具直接拒绝**。
+ *
+ * 现场：加压提示从第 20 步就发（20/25/30 各一次），模型照读不误，一路读到 36 步，
+ * 还在 grep 同一个文件的不同关键字。软提示对这类"研究癖"无效，必须断开信息供给：
+ * 拿不到新内容，它才会去写。最多连拒 5 次——拒够就放行，避免真的卡死。
+ */
+const RESEARCH_BLOCK = 25;
+const RESEARCH_BLOCK_GRACE = 5;
 
-const readWarning = (idle: number): string =>
-  `[warning] ${idle} consecutive steps without a single file change. `
-  + 'More reading will not finish the task: the result below is returned anyway, '
-  + 'but the next step should be a write (edit_file / write_file) or verify.';
+/**
+ * 写成功一次之后，下一次的阻断阈值要更早到。
+ *
+ * 现场：第 28 步被拒 4 次后终于在 30 步改了一行，然后阈值清零、又能读 25 步——
+ * 于是"改一行 → 读 25 步 → 再被拒 → 再改一行"，43 步只落地一次编辑。
+ * 每次写入把阈值收紧 5 步（最低 12），逼它把修改连着做完。
+ */
+
+
+/** 连续这么多步没写入就开始加压：研究不是交付物 */
+const RESEARCH_STEPS = 20;
+
+/**
+ * 读类结果的头部提示。两条独立压力：
+ * - 没有新信息 → 说明在打转；
+ * - 迟迟不写   → 说明在无限研究。现场有 80 步全在读、一次 verify 都没跑的一轮，
+ *   只靠最后"止损"太晚：到第 20 步就该说"下一笔应该是写"。
+ */
+const readWarning = (idle: number, noWrite: number): string => {
+  const notes: string[] = [];
+  if (idle >= READ_LIMIT) notes.push(`${idle} steps without new information.`);
+  if (noWrite >= RESEARCH_STEPS) {
+    notes.push(`${noWrite} steps without a single edit — research is not the deliverable; write before reading more.`);
+  }
+  if (notes.length === 0) return '';
+  return `[warning] ${notes.join(' ')}`;
+};
 
 /** 守卫拦下之后给模型的一句说明（会作为 user 消息追加） */
 function describeGuard(event: { kind: string; tool: string; step: number; refStep?: number }): string {
@@ -304,6 +336,10 @@ export class AgentLoop<TContext> {
     let stalled: 'no-progress' | 'no-write' | undefined;
     /** 见过的工具结果指纹：同一段内容再读一遍不算进展 */
     const seenResults = new Set<string>();
+    /** 研究硬闸已经拒了几次（写成功即清零） */
+    let researchBlocks = 0;
+    /** 这一轮写成功过几次：用来收紧下一次的阻断阈值 */
+    let writesThisTurn = 0;
     /** 这一轮为什么结束；在 finally 里定稿，随结果带出去 */
     let reason = 'stopped';
     // 不夹到 maxSteps：设成很大的值就是"不启用这条闸"，夹完反而变成"到预算必停"
@@ -319,6 +355,31 @@ export class AgentLoop<TContext> {
       if (idleSteps - lastNudgedAt < 5) return false;
       lastNudgedAt = idleSteps;
       return true;
+    };
+    /**
+     * 读类工具要不要直接拒绝。
+     *
+     * 只在"很久没写 + 还没拒够"时拒；拒够次数就放行，宁可让它继续读也不要死锁。
+     */
+    const researchBlocked = (tool: string): HarnessToolResult | undefined => {
+      if (!READ_ONLY.has(tool)) return undefined;
+      const blockAt = Math.max(12, RESEARCH_BLOCK - writesThisTurn * 5);
+      if (noWriteSteps < blockAt) return undefined;
+      if (researchBlocks >= RESEARCH_BLOCK_GRACE) return undefined;
+      researchBlocks += 1;
+      return {
+        ok: false,
+        output: `[blocked] ${noWriteSteps} steps without a single edit: reading is paused so you actually change the project.\n`
+          + 'Do this next: pick the file you have been reading most and make the smallest edit that moves the request forward '
+          + '(edit_file), then run verify. You already have enough context — more reading will not help.',
+      };
+    };
+
+    /** 读类结果的提示：压力要持续，但不要每步都顶一行同样的字 */
+    const readNote = (): string => {
+      if (idleSteps < READ_LIMIT && noWriteSteps < RESEARCH_STEPS) return '';
+      if (idleSteps >= READ_LIMIT) return readWarning(idleSteps, noWriteSteps);
+      return noWriteSteps % 5 === 0 ? readWarning(idleSteps, noWriteSteps) : '';
     };
     const canNudgeFinish = (): boolean =>
       options.canFinish().ok
@@ -436,10 +497,16 @@ export class AgentLoop<TContext> {
                     tool: verdict.event.tool,
                     ...(verdict.event.refStep ? { refStep: verdict.event.refStep } : {}),
                   });
-                } else if (READ_ONLY.has(call.name) && idleSteps >= READ_LIMIT) {
-                  // 只警告不拦：扣住内容只会让模型换着路径继续猜
-                  result = await tool.execute(args, options.context);
-                  result = { ...result, output: `${readWarning(idleSteps)}\n\n${result.output}` };
+                } else if (READ_ONLY.has(call.name)) {
+                  // 平时只警告不拦；但"读了几十步还不写"时断开供给
+                  const blocked = researchBlocked(call.name);
+                  if (blocked) {
+                    result = blocked;
+                  } else {
+                    result = await tool.execute(args, options.context);
+                    const note = readNote();
+                    if (note) result = { ...result, output: `${note}\n\n${result.output}` };
+                  }
                 } else {
                   result = await tool.execute(args, options.context);
                 }
@@ -466,7 +533,11 @@ export class AgentLoop<TContext> {
             // 只有"执行成功"的 finish 才算收工：参数被截断、验收证据不足、计划没勾完，
             // 这些都会让 finish 返回 ok:false，不能因为"名字叫 finish"就判定完成。
             if (call.name === 'finish' && result.ok) finishRequested = true;
-            if (WRITE_TOOLS.has(call.name) && result.ok) wroteThisStep = true;
+            if (WRITE_TOOLS.has(call.name) && result.ok) {
+              wroteThisStep = true;
+              researchBlocks = 0;
+              writesThisTurn += 1;
+            }
           }
           session.record('step/end', steps);
           idleSteps = wroteThisStep || freshThisStep ? 0 : idleSteps + 1;
@@ -537,9 +608,13 @@ export class AgentLoop<TContext> {
             ...(verdict.event.refStep ? { refStep: verdict.event.refStep } : {}),
           });
         } else {
-          result = await tool.execute(action.args, options.context);
-          if (READ_ONLY.has(action.tool) && idleSteps >= READ_LIMIT) {
-            result = { ...result, output: `${readWarning(idleSteps)}\n\n${result.output}` };
+          const blocked = researchBlocked(action.tool);
+          if (blocked) {
+            result = blocked;
+          } else {
+            result = await tool.execute(action.args, options.context);
+            const note = readNote();
+            if (note) result = { ...result, output: `${note}\n\n${result.output}` };
           }
         }
         session.appendAssistant(raw);
@@ -561,7 +636,11 @@ export class AgentLoop<TContext> {
         });
         session.record('step/end', steps);
 
-        if (WRITE_TOOLS.has(action.tool) && result.ok) wroteThisStep = true;
+        if (WRITE_TOOLS.has(action.tool) && result.ok) {
+          wroteThisStep = true;
+          researchBlocks = 0;
+          writesThisTurn += 1;
+        }
         idleSteps = wroteThisStep || freshThisStep ? 0 : idleSteps + 1;
         noWriteSteps = wroteThisStep ? 0 : noWriteSteps + 1;
         const decision = options.canFinish();

@@ -187,6 +187,59 @@ export class AgentSession {
    * 再压一次——一个自己喂自己的循环。工作日志从 events 里重新合成，
    * 压多少次都不会丢。
    */
+  /**
+   * 已经看过什么——压缩时和工作日志一起留下。
+   *
+   * 现场：80 步里压了 4 次（第 26/44/53/64 步），每次压完模型都忘了刚才读过哪些片段，
+   * 于是重新读：`survivor.gd` 被读了 10 次、`arena_world_loader.gd` 6 次（还撞了 3 次
+   * 重复调用拒绝）。压缩只记"改过什么"不够，还得记"看过什么"，否则等于逼它重读。
+   */
+  private readLog(): string {
+    const pending = new Map<string, { name: string; args: Record<string, unknown> }>();
+    const ranges = new Map<string, Array<[number, number]>>();
+    const notes: string[] = [];
+    for (const event of this.events) {
+      if (event.type === 'assistant/tool_calls') {
+        for (const call of event.calls) {
+          let args: Record<string, unknown> = {};
+          try {
+            const parsed = JSON.parse(call.arguments || '{}') as unknown;
+            if (typeof parsed === 'object' && parsed !== null) args = parsed as Record<string, unknown>;
+          } catch {
+            // 参数坏了就记个空对象，不影响其它条目
+          }
+          pending.set(call.id, { name: call.name, args });
+        }
+        continue;
+      }
+      if (event.type !== 'tool/result' || !event.ok || !event.callId) continue;
+      const call = pending.get(event.callId);
+      const path = typeof call?.args.path === 'string' ? call.args.path : '';
+      if (call?.name === 'read_file' && path) {
+        const from = Number(call.args.offset ?? 1) || 1;
+        const limit = Number(call.args.limit ?? 800) || 800;
+        const list = ranges.get(path) ?? [];
+        list.push([from, from + limit - 1]);
+        ranges.set(path, list);
+      } else if (call?.name === 'outline' && path) {
+        notes.push(`outline ${path}`);
+      } else if (call?.name === 'grep') {
+        const hits = /--- (\d+) match/.exec(event.content)?.[1];
+        const pattern = String(call.args.pattern ?? '').slice(0, 40);
+        if (pattern) notes.push(`grep "${pattern}" → ${hits ?? '?'} hit(s)`);
+      }
+    }
+    const lines: string[] = [];
+    for (const [path, list] of [...ranges.entries()].slice(-8)) {
+      const shown = list.slice(-3).map(([from, to]) => `${from}-${to}`).join(', ');
+      const extra = list.length > 3 ? ` (+${list.length - 3} earlier)` : '';
+      lines.push(`- ${path}: lines ${shown}${extra}`);
+    }
+    for (const note of notes.slice(-4)) lines.push(`- ${note}`);
+    if (lines.length === 0) return '';
+    return ['[Already read this turn — do not re-read to rediscover it]', ...lines].join('\n');
+  }
+
   private workLog(): string {
     const changes = new Map<string, { added: number; removed: number }>();
     let lastGate = '';
@@ -230,7 +283,7 @@ export class AgentSession {
   compact(maxChars = 80_000): boolean {
     if (this.charCount() <= maxChars || this.messages.length <= 8) return false;
     const recent = this.messages.slice(-16);
-    const log = this.workLog();
+    const log = [this.workLog(), this.readLog()].filter(Boolean).join('\n\n');
     this.push({
       type: 'session/compact',
       messages: [

@@ -187,6 +187,59 @@ describe('retry handoff', () => {
     expect(handoff).toContain('不要新建同类文件');
   });
 
+
+  it('does not carry mirror writes into the next round', () => {
+    const dir = root();
+    const id = 'agent-test-2';
+    const sessions = join(dir, '.gamedream', 'studio', 'sessions');
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(sessionFileFor(dir, id), '{}', 'utf8');
+    writeFileSync(
+      join(sessions, `${id}.jsonl`),
+      [
+        JSON.stringify({
+          type: 'assistant/tool_calls',
+          content: '',
+          calls: [{
+            id: 'c1',
+            name: 'write_file',
+            arguments: '{"path":"modules/system.survivor/src/survivor.gd"}',
+          }],
+        }),
+        JSON.stringify({
+          type: 'tool/result',
+          tool: 'write_file',
+          ok: true,
+          content: 'Wrote 900 bytes to modules/system.survivor/src/survivor.gd (+29 −13 lines)',
+        }),
+        JSON.stringify({
+          type: 'assistant/tool_calls',
+          content: '',
+          calls: [{
+            id: 'c2',
+            name: 'write_file',
+            arguments: '{"path":".gamedream/modules/system.survivor/src/arena_stage.gd"}',
+          }],
+        }),
+        JSON.stringify({
+          type: 'tool/result',
+          tool: 'write_file',
+          ok: true,
+          content: 'Wrote 900 bytes to .gamedream/modules/system.survivor/src/arena_stage.gd (new file, +529 lines)',
+        }),
+        JSON.stringify({ type: 'turn/end', finished: false, steps: 80, reason: 'no-write' }),
+      ].join('\n'),
+      'utf8',
+    );
+
+    const handoff = previousRoundHandoff(dir, { candidates: [{ id }] } as never);
+    // 镜像里的改动不生效，不能出现在"接着改这些文件"里——现场就是这么把下一轮带偏的
+    expect(handoff).not.toContain('arena_stage.gd');
+    expect(handoff).toContain('modules/system.survivor/src/survivor.gd');
+    expect(handoff).toContain('1 次写入落在 .gamedream/');
+    expect(handoff).toContain('没有生效');
+  });
+
   it('stays empty when there is no previous round to hand off', () => {
     expect(previousRoundHandoff(root(), { candidates: [{ id: 'missing-1' }] } as never)).toBe('');
   });

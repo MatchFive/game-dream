@@ -526,3 +526,130 @@ describe('AgentLoop finish nudges', () => {
     expect(nudges.length).toBeGreaterThan(1);
   });
 });
+
+/**
+ * 研究配额：读了 20 步还没动手，就从"提醒"变成"施压"。
+ *
+ * 现场有一轮 80 步全在读、一次 verify 都没跑，最后靠 no-write 闸止损。
+ * 止损是对的，但到第 20 步就该说"下一笔应该是写"。
+ */
+describe('AgentLoop research pressure', () => {
+  it('warns the model that reading is not the deliverable', async () => {
+    let turn = 0;
+    const tools: HarnessTool<{ value: string }>[] = [{
+      name: 'read_file',
+      description: 'Read a page',
+      async execute(args) {
+        return { ok: true, output: `page ${String(args.offset)} content` };
+      },
+    }];
+    const provider: ModelProvider = {
+      name: 'research-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        return {
+          content: '',
+          toolCalls: [{
+            id: `c${turn}`,
+            name: 'read_file',
+            arguments: JSON.stringify({ path: 'big.gd', offset: turn * 10 }),
+          }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    const loop = new AgentLoop<{ value: string }>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools,
+      context: { value: 'ctx' },
+      maxSteps: 25,
+      stallSteps: 99,
+      noWriteLimit: 99,
+      nativeTools: true,
+      canFinish: () => ({ ok: false }),
+    });
+    const result = await loop.run();
+    const reads = result.session.events.filter(
+      (event) => event.type === 'tool/result' && event.ok,
+    );
+    const warned = reads.filter((event) => event.content.includes('research is not the deliverable'));
+    expect(warned.length).toBeGreaterThan(0);
+    // 前面 20 步不该被唠叨
+    expect(reads[5].content).not.toContain('research is not the deliverable');
+  });
+});
+
+/**
+ * 研究硬闸：软提示无效时断开信息供给。
+ *
+ * 现场：加压提示在第 20/25/30 步各发一次，模型照读不误，一路读到 36 步，
+ * 还在 grep 同一个文件的不同关键字。拿不到新内容，它才会去写。
+ */
+describe('AgentLoop research block', () => {
+  it('refuses reads after 25 idle steps, but lets it recover after a write', async () => {
+    let turn = 0;
+    const tools: HarnessTool<{ value: string }>[] = [
+      {
+        name: 'read_file',
+        description: 'Read a page',
+        async execute(args) {
+          return { ok: true, output: `page ${String(args.offset)} content` };
+        },
+      },
+      {
+        name: 'write_file',
+        description: 'Write',
+        async execute() {
+          return { ok: true, output: 'Wrote 3 bytes to game/a.gd (+1 −0 lines)' };
+        },
+      },
+    ];
+    const provider: ModelProvider = {
+      name: 'research-block-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        // 前 34 步只读（中途会被连拒 5 次），第 35 步写一次
+        const name = turn === 35 ? 'write_file' : 'read_file';
+        return {
+          content: '',
+          toolCalls: [{
+            id: `c${turn}`,
+            name,
+            arguments: JSON.stringify(name === 'write_file' ? { path: 'game/a.gd', content: 'x' } : { path: 'big.gd', offset: turn * 10 }),
+          }],
+          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+        };
+      },
+    };
+    const loop = new AgentLoop<{ value: string }>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools,
+      context: { value: 'ctx' },
+      maxSteps: 40,
+      stallSteps: 999,
+      noWriteLimit: 999,
+      nativeTools: true,
+      canFinish: () => ({ ok: false }),
+    });
+    const result = await loop.run();
+    const reads = result.session.events.filter(
+      (event) => event.type === 'tool/result' && event.tool === 'read_file',
+    );
+    const blocked = reads.filter((event) => !event.ok && event.content.startsWith('[blocked]'));
+    // 第 26 步起开始拒，连拒 5 次后放行（避免死锁），之后能继续读
+    expect(blocked.length).toBe(5);
+    expect(blocked[0].content).toContain('reading is paused');
+    // 拒够 5 次就放行：后面几步的读必须能成功，否则等于死锁
+    expect(reads.slice(-3).some((event) => event.ok)).toBe(true);
+  });
+});
