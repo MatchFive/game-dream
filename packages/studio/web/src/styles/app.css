@@ -2173,6 +2173,34 @@
   background: var(--panel-2); color: var(--text); font: 11px/1.5 var(--sans);
 }
 .chat-composer textarea:focus { outline: none; border-color: var(--line-strong); }
+/* 重构类需求的粒度提醒：一行、可点、不挡发送 */
+.chat-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--gold, #d8a33a);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--muted);
+  font: 10.5px/1.45 var(--sans);
+}
+.chat-hint .icon { flex: none; width: 12px; height: 12px; margin-top: 1px; color: var(--gold, #d8a33a); }
+.chat-hint span { min-width: 0; }
+.chat-hint-apply {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: 10px/1.5 var(--sans);
+  cursor: pointer;
+}
+.chat-hint-apply:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+
 .chat-composer-row { display: flex; align-items: center; gap: 8px; }
 .chat-model {
   color: var(--dim); font: 10px/1.2 var(--mono);

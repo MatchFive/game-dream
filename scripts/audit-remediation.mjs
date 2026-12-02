@@ -25,6 +25,8 @@ const FILES = {
   agent: read('packages/studio/src/agent.ts'),
   activity: read('packages/studio/src/activity.ts'),
   analysis: read('packages/studio/web/src/components/AgentAnalysis.tsx'),
+  refactorHint: read('packages/studio/web/src/lib/refactor-hint.ts'),
+  refactorHintTest: read('packages/studio/web/src/lib/refactor-hint.test.ts'),
   loopTest: read('packages/agent/test/harness-loop.test.ts'),
   sessionTest: read('packages/agent/test/harness-session.test.ts'),
   kindsTest: read('packages/agent/test/tool-kinds.test.ts'),
@@ -81,6 +83,9 @@ const CHECKS = [
   ['AS52 标记差集', 'develop', 'last-run-markers.json', 'markersTest', 'marker diff'],
   ['AS52 帧数不足不比较', 'develop', 'ran fewer frames, not compared', 'markersTest', 'does not compare a shorter run'],
   ['AS53 点名未登记的新标记', 'develop', 'not declared in game/game.manifest.json', 'markersTest', 'does not declare'],
+  // AS54：任务粒度产品化
+  ['AS54 重构需求识别', 'refactorHint', 'looksLikeRefactor', 'refactorHintTest', 'catches the phrasings'],
+  ['AS54 边界说明模板', 'refactorHint', 'boundaryHint', 'refactorHintTest', 'four things'],
   ['路径候选', 'develop', 'export function suggestPaths', 'developTest', 'points at the project copy'],
   ['拒写镜像', 'develop', 'function mirrorWriteDenied', 'developTest', 'refuses to write into the kit mirror'],
   ['list_files 标注镜像', 'develop', 'kit mirror — ', 'developTest', 'mirror directory is labelled'],

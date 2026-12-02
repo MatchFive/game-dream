@@ -23,7 +23,7 @@
 当前验证基线：
 
 - `pnpm typecheck` / `pnpm build`：exit `0`
-- 全量测试：**761 passed / 15 skipped**
+- 全量测试：**765 passed / 15 skipped**
 - Agent focused tests：**20 passed**
 - 真实 Godot runtime：`G1=pass`、`G2=pass`、`G3=pass`、`engine=present`
 - 真实 Unity 6000.6.9f1：EditorVerifier、Windows build、runtime smoke、截图、BGM smoke **4/4 pass**
@@ -135,6 +135,7 @@
 | AS51 | 工具摩擦三修：`compose` 裁剪改为检查 `gamedream.yaml` 里 `genre.template` 对应的**模板文件**（原先只判目录存在，模板名不匹配时仍在递、46 次调用 0% 成功）；`inside()` 统一剥 `res://` 前缀（模型按 Godot 惯例写，check_script 因此白失败一步）；`compact` 增加"列过哪些目录"（`list_files` 823 次调用中 212 次同参重复） | `tool-selection.test.ts` 4 条、`write-rollback.test.ts` res:// 1 条、`harness-session.test.ts` listing log 1 条 | Done |
 | AS52 | `run_game` 报告标记差集：上一趟标记记在 `.gamedream/last-run-markers.json`，本次输出 `vs last run: nothing lost (47 → 47, unchanged)`；**只在本次帧数 ≥ 上次时比较**（跑 200 帧当然打印得少，那不是标记消失） | 现场一轮改完后跑了 5 次 `run_game`（450/200/5000/1200/300 帧）：manifest 只登记 13 个标记、实际打印 47–50 个，agent 没有基线只能自己数。`run-markers.test.ts` 4 条 | Done |
 | AS53 | `run_game` 点名"新标记未登记"：本次新增、但不在 `game/game.manifest.json` 的 `acceptance.markers` 里的标记单独提示一句；**只在本次新增时提示**（该项目历史上有 34 个未登记标记，每次都说等于噪音） | 现场：加完连杀奖励，三个 STREAK 标记都打印、verify 也过，但 manifest 仍是原来 13 个——下一轮读到的清单里没有它们。`run-markers.test.ts` 3 条 | Done |
+| AS54 | 任务粒度产品化：Studio 的 composer 识别重构/拆分需求（`lib/refactor-hint.ts` 关键词表），在输入框上方给一行提示，点一下把「边界要求」追加进需求（一次一个单元 / 依赖边界 / 逐字照搬 / 搬不动要说清）；**不阻断发送、不自动改写、只对重构类出现**；顺带让输入框按内容自动长高（原来固定 48px，追加后看不见内容） | 实测依据：8 函数跨 1800 行两轮 0 写入，1 函数三轮 `finished`，首改 22 → 7。`refactor-hint.test.ts` 4 条 + 浏览器实测三条行为 | Done |
 | AS7 | ComfyUI 工作流目录 | 一个工作流一个 JSON（name/description/kind/graph/bindings），UI 选择，Agent 可保存；旧单文件 fallback | Done |
 | AS9 | 素材画布迁 React Flow（v13）：节点=React 组件（图片+prompt 摘要+label），parentId→虚线 Edge；拖拽 `onNodeDragStop` 回写坐标；NodeToolbar 选中浮出 编辑/去背景/删除；就地编辑面板（最小 320px，Ctrl+Enter 提交）；Shift 多选/框选/Delete 删除；按代际整理 || Done |
 | AS10 | 画布编辑能力：NodeResizer 拖边缘改宽度（只提交 width，高度由图片比例带出，120–560）；拖动吸附 16px 网格；小地图仅在节点 > 12 时出现（少量节点时视口遮罩会盖满缩略图） || Done |

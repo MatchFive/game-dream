@@ -7,9 +7,11 @@ import type {
   SessionTranscript,
 } from '../api/types';
 import { useI18n } from '../i18n';
+import { boundaryHint, looksLikeRefactor } from '../lib/refactor-hint';
 import { RequestRail } from './RequestRail';
 import { RoundSummary } from './RoundSummary';
 import { SessionView } from './SessionView';
+import { Icon } from './Sprite';
 
 /** 待批请求的一行说明：mcp 的关键信息在 server.name 里，不是一坨 JSON */
 function approvalSummary(approval: { tool: string; args: Record<string, unknown> }): string {
@@ -117,6 +119,13 @@ export function MissionChat({
 }: MissionChatProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState('');
+  /**
+   * 重构类需求的粒度提醒。
+   *
+   * 实测：一次搬 8 个函数两轮都没写成（0 写入），一次搬 1 个函数 + 写明依赖边界
+   * 三轮都 `finished`。这条提示不阻断发送，只是把「该说清什么」摆出来。
+   */
+  const needsBoundary = useMemo(() => looksLikeRefactor(draft), [draft]);
   const [listOpen, setListOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<RequestEditForm>({ title: '', prompt: '', acceptance: '', constraints: '' });
@@ -186,6 +195,19 @@ export function MissionChat({
     if (!text || busy || running) return;
     onSend(text);
     setDraft('');
+  }
+
+  /**
+   * 让输入框跟着内容长高（上限 180px，超过就滚动）。
+   *
+   * 固定 48px 时，点了「补上边界说明」只看得见第一行，用户会以为没生效；
+   * 手写多行需求时同样被截断。写完 draft 后下一帧再量高度才准。
+   */
+  function autoGrow(): void {
+    const element = textareaRef.current;
+    if (!element) return;
+    element.style.height = 'auto';
+    element.style.height = `${Math.min(180, element.scrollHeight)}px`;
   }
 
   async function saveEdit(): Promise<void> {
@@ -407,13 +429,36 @@ export function MissionChat({
       )}
 
       <div className="chat-composer">
+        {needsBoundary && (
+          <div className="chat-hint" role="note">
+            <Icon name="layers" />
+            <span>{t('studio.refactorHint')}</span>
+            <button
+              type="button"
+              className="chat-hint-apply"
+              onClick={() => {
+                // 追加而不是替换：用户可能已经写了半句，别把它冲掉
+                setDraft((current) => `${current.trimEnd()}\n\n${boundaryHint()}`);
+                requestAnimationFrame(() => {
+                  autoGrow();
+                  textareaRef.current?.focus();
+                });
+              }}
+            >
+              {t('studio.refactorHintApply')}
+            </button>
+          </div>
+        )}
         <textarea
           ref={textareaRef}
           rows={2}
           value={draft}
           aria-label={t('studio.continuePrompt')}
           placeholder={request ? t('studio.continuePrompt') : t('studio.requestPromptPlaceholder')}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            requestAnimationFrame(autoGrow);
+          }}
           onKeyDown={(event) => {
             // Enter 发送、Shift+Enter 换行——对话区的通用手感
             if (event.key === 'Enter' && !event.shiftKey) {
