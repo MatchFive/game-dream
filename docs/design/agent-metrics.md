@@ -217,6 +217,8 @@ gamedream report --path F:/test --json > tmp/baseline.json
 3. **改阈值**：先在真实项目上跑一次报告，把结果贴进 commit；阈值改动要说明依据。
 4. **每次发版**：`gamedream report --json` 存一份到 `tmp/`，与本文件 §8 对比，退化就查。
 5. **文档里的数字必须当场跑一遍**（这条沿用 `progress.md` §9）：抄旧数字等于造假。
+6. **"文档说修了"要能被机器核对**：`pnpm audit:remediation` 把每条整改映射到
+   「代码符号 + 测试断言」，缺一条就退出码 1。新增整改时同步加一行——只写文档等于没改。
 
 ## 12. 已知局限
 

@@ -24,6 +24,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      # 文档承诺的整改必须能在代码和测试里找到（见 scripts/audit-remediation.mjs）
+      - run: pnpm audit:remediation
       - name: Boundary check (external agents must not write game content)
         run: pnpm check:boundaries
       - name: MCP client smoke (fixture)

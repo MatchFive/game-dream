@@ -6,6 +6,7 @@
 - `pnpm typecheck`
 - `pnpm test`
 - `pnpm build`
+- `pnpm audit:remediation`: every remediation claimed in the docs must exist in code **and** have a test assertion (see `scripts/audit-remediation.mjs`)
 - a fixture-backed MCP client smoke: initialize, discover tools, add nodes,
   save a scene, and verify the scene file exists
 - a real Godot runtime job: download Godot 4.4.1, compose the M1 fixture, and
