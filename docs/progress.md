@@ -46,7 +46,7 @@
 
 ```
 pnpm typecheck / build              9 包通过
-pnpm test                           735 passed / 15 skipped / 0 failed
+pnpm test                           739 passed / 15 skipped / 0 failed
 scene 三示例（河湾村/石十字镇/湖畔小村）  闸门全 PASS，入口可达率 1.0
 真实 Godot 4.4.1 导出（六场景）      nav 32/32、65/65、15/15、33/33、60/60、72/72
 CI scene-export job                 有引擎跑真机加载；无引擎仍导出六工程做结构核对并写明 skip

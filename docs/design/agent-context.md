@@ -32,7 +32,8 @@
 | `grep` | 这个符号/标记在**哪** | 1.1KB（5 处命中带上下文） |
 | `outline` | 这个文件里**有什么** | 7.9KB（150 个函数 + 行号） |
 | `read_file` | 这几行**写了什么** | ≤36KB/次，带 header 与续读 footer |
-| `list_files` | 目录里**有哪些文件** | 小 |
+| `glob` | 符合某形状的路径**有哪些**（`**/*.gd`），最近改的在前 | 小（2–9ms） |
+| `list_files` | 目录里**有哪些文件**（全量、无筛选） | 小 |
 | 项目地图（初始 prompt） | 我该从**哪个文件**下手 | ~10 行 |
 
 推荐顺序：**地图 → grep/outline → read_file 精确行**。system prompt 里已经写成硬要求：
@@ -107,33 +108,61 @@ outline {"path":"modules/system.survivor/src/survivor.gd"}
 | 压缩 | `AgentSession.compact` | 保留工作日志（改了哪些文件、计划、最近 gate） |
 | 停滞判定 | `loop.ts` | 没新信息就停，别把步数烧在重复读上 |
 
-## 5. 为什么暂时不做 embedding 检索
+## 5. 检索后端：为什么现在用纯 JS，什么时候换 ripgrep
 
-用户提到 Claude Code 用小的 embedding 模型做语义匹配。澄清一下：
+### 5.1 实测（`F:/test`，2026-12-02）
 
-- **Claude Code / ripgrep 路线**：grep + glob + 让模型自己决定读什么（agentic search），
-  官方没有把 embedding 作为代码检索的主路径。
-- **Cursor / Copilot 路线**：确实做 embedding 索引，但它们有常驻进程、预建索引、
-  和"编辑器里开着整个仓库"的前提。
-
-对本项目的判断：
-
-| 维度 | grep/outline | embedding |
+| 操作 | 规模 | 耗时 |
 | --- | --- | --- |
-| 代码检索的命中方式 | 标识符是精确字符串（`_apply_scene_theme`、`GAMEDREAM_ARENA_SCENE`），字面匹配就够 | 语义匹配在"我不知道叫什么"时才有优势 |
-| 依赖与体积 | 零依赖 | onnxruntime + 20–100MB 模型，绿色 exe 体积直接翻倍 |
+| `grep "_apply_scene_theme"` | 423 文件 / 34MB / 29 个 `.gd` | 84ms（含首次读盘） |
+| `grep "func " --limit 200` | 同上 | 23ms |
+| `glob "**/*.gd"` | 同上 | 9ms |
+| `glob "game/scenes/*/scene.tscn"` | 同上 | 2ms |
+
+结论：**这个量级换 ripgrep 没有可感收益**。rg 的进程启动本身就要 10ms 上下，
+而一次工具调用是"一步"里的一环——省 50ms 对 400 步的回合没有意义。
+
+### 5.2 那 rg 的优势在哪
+
+| 维度 | 纯 JS（当前） | ripgrep |
+| --- | --- | --- |
+| 大仓库吞吐 | 线性，几千文件仍可接受；几万文件开始难说 | 多线程，几十万文件也是百毫秒级 |
+| 忽略规则 | 硬编码 skip 列表（`.godot/.git/node_modules/.gamedream/dist/build`） | 尊重 `.gitignore`，语义更准 |
+| 二进制安全 | 按扩展名白名单过滤 | 自动检测并跳过 |
+| 多行 / PCRE | 逐行匹配 | 支持多行与 PCRE |
+| 分发成本 | 零 | 多带一个 `rg.exe`（~4MB），绿色 exe 体积上涨 |
+| 依赖风险 | 无 | `@vscode/ripgrep` 安装时按平台下载二进制，离线打包会失败 |
+
+### 5.3 什么时候换（触发条件）
+
+满足任一条再把后端换掉，并且**做成可回退**（有 rg 用 rg，没有走 JS）：
+
+1. 单次 `grep` 稳定超过 1 秒（约等于 1 万文件 / 50 万行以上）；
+2. 模型因为"命中太多"而反复收窄 pattern（说明需要更好的忽略规则，`.gitignore` 能帮上）；
+3. 需要多行匹配（例如跨行的函数签名、`## 注释块`）。
+
+接入方式（届时）：读 `GAMEDREAM_RG` 或 PATH 里的 `rg`，用 `--vimgrep --no-heading` 输出，
+解析成同样的 `path:line: text`；解析失败就退回现在的 JS 实现。**工具的输出格式不变**，
+所以换后端不影响提示词、不影响测试断言。
+
+### 5.4 为什么不走 embedding 检索
+
+Claude Code 的主路径是 ripgrep + glob + 让模型自己决定读什么（agentic search），
+不是 embedding。用 embedding 索引仓库的是 Cursor / Copilot 那条路线，
+前提是有常驻进程和预建索引。
+
+对本项目：
+
+| 维度 | grep/outline/glob | embedding |
+| --- | --- | --- |
+| 命中方式 | 代码标识符是精确字符串（`_apply_scene_theme`、`GAMEDREAM_ARENA_SCENE`），字面匹配就够 | 只在"不知道叫什么"时有优势 |
+| 体积 | 零依赖 | onnxruntime + 20–100MB 模型 |
 | 索引维护 | 无 | 每次写文件都要失效/增量重建 |
-| Windows 打包 | 无风险 | native 模块，PyInstaller/单文件分发容易踩坑 |
-| 可解释性 | 命中就是命中，模型能自己调 pattern | top-k 召回不可解释，错了只能重试 |
+| Windows 分发 | 无风险 | native 模块，单文件分发容易踩坑 |
+| 可解释性 | 命中就是命中，pattern 可调 | top-k 召回不可解释 |
 
-**触发条件**（满足任一条再考虑上）：
-1. 实测出现"按语义找得到、按关键字找不到"的样本 ≥ 10 条（例如"哪里处理精英怪刷新"，
-   而代码里叫 `_spawn_elite` 且注释没有"刷新"）。
-2. 仓库规模到 grep 无法在 1 秒内扫完（当前 ~11k 行 .gd，远未到）。
-3. grep 命中过多（>200）导致模型仍要读很多文件。
-
-在那之前，先把 grep + outline + 项目地图用到极限——它们覆盖的是"知道要找什么"的 90% 场景，
-而代码修改本来就必须知道要找什么（不知道名字就没法改）。
+**升级到 embedding 的触发条件**：出现 ≥10 条"按语义找得到、按关键字找不到"的实测样本
+（例如"哪里处理精英怪刷新"，代码里叫 `_spawn_elite` 且注释没有"刷新"）。
 
 ## 6. 验收
 
@@ -143,6 +172,9 @@ outline {"path":"modules/system.survivor/src/survivor.gd"}
 | grep 无命中 | 给下一步建议 | `search-tools.test.ts` |
 | grep 正则写坏 | 当字面量，不失败 | `search-tools.test.ts` |
 | grep 不扫镜像/构建产物 | 结果不含 `.gamedream` | `search-tools.test.ts` |
+| glob `**` 匹配嵌套 | 命中深层路径并报总数 | `search-tools.test.ts` |
+| glob `*` 只一层 | `*.gd` 不会命中原深层文件 | `search-tools.test.ts` |
+| glob 排序 | 最近写的文件排第一 | `search-tools.test.ts` |
 | outline | 有行号、无正文、默认不含 const/var | `search-tools.test.ts` |
 | 超预算写入 | `[size]` 提示，>2 倍升级措辞 | `script-budget.test.ts` |
 | review_diff | 末尾汇总超预算文件 | `script-budget.test.ts` |

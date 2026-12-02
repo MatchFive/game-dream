@@ -90,3 +90,40 @@ describe('outline', () => {
     expect(withVars.output).toContain('signal scene_changed');
   });
 });
+
+describe('glob', () => {
+  const glob = TOOLS.find((tool) => tool.name === 'glob')!;
+
+  it('matches nested paths and reports what it found', async () => {
+    const outDir = project();
+    const result = await glob.run({ pattern: '**/*.gd' }, context(outDir));
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain('modules/x/src/big.gd');
+    expect(result.output).toContain('1 file(s)');
+  });
+
+  it('respects depth: * stays inside one level', async () => {
+    const outDir = project();
+    const oneLevel = await glob.run({ pattern: 'modules/*/src/*.gd' }, context(outDir));
+    expect(oneLevel.output).toContain('modules/x/src/big.gd');
+
+    const wrongDepth = await glob.run({ pattern: '*.gd' }, context(outDir));
+    expect(wrongDepth.output).toContain('no file matches');
+  });
+
+  it('puts the most recently written file first', async () => {
+    const outDir = project();
+    // 后写的文件 mtime 更大，应该排在前面（上一轮刚改过的文件往往就是这一轮要接着改的）
+    writeFileSync(join(outDir, 'modules', 'x', 'src', 'newer.gd'), 'extends Node\n', 'utf8');
+    const result = await glob.run({ pattern: 'modules/**/*.gd', limit: 2 }, context(outDir));
+    const first = result.output.split('\n')[0];
+    expect(first).toContain('newer.gd');
+  });
+
+  it('skips toolchain state and suggests a broader pattern when empty', async () => {
+    const outDir = project();
+    expect((await glob.run({ pattern: '**/*.gd' }, context(outDir))).output).not.toContain('.gamedream');
+    const empty = await glob.run({ pattern: '**/*.unity' }, context(outDir));
+    expect(empty.output).toContain('broader pattern');
+  });
+});

@@ -787,6 +787,64 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${escaped}$`, 'i');
 }
 
+/** 路径级 glob：支持 `**`（任意层）、`*`（单层内）、`?`。只用于 glob 工具列文件。 */
+function pathGlobToRegExp(pattern: string): RegExp {
+  const normalized = pattern.replaceAll('\\', '/').replace(/^\.\//, '');
+  let source = '';
+  for (let index = 0; index < normalized.length; index += 1) {
+    const char = normalized[index];
+    if (char === '*' && normalized[index + 1] === '*') {
+      // `**/` 吃掉零层或多层目录
+      if (normalized[index + 2] === '/') {
+        source += '(?:.*/)?';
+        index += 2;
+        continue;
+      }
+      source += '.*';
+      index += 1;
+      continue;
+    }
+    if (char === '*') {
+      source += '[^/]*';
+      continue;
+    }
+    if (char === '?') {
+      source += '[^/]';
+      continue;
+    }
+    source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${source}$`, 'i');
+}
+
+/** 列文件不按扩展名过滤（glob 就是用来找任意类型的），但同样跳过构建产物 */
+function walkAllFiles(
+  root: string,
+  prefix = '',
+  depth = 0,
+  out: string[] = [],
+  limit = 20_000,
+): string[] {
+  if (depth > 10 || out.length >= limit) return out;
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (out.length >= limit) break;
+    if (SEARCH_SKIP.has(entry.name)) continue;
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      walkAllFiles(join(root, entry.name), relative, depth + 1, out, limit);
+      continue;
+    }
+    out.push(relative);
+  }
+  return out;
+}
+
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
@@ -1126,6 +1184,54 @@ export const TOOLS: Tool[] = [
         ok: true,
         output: `copied ${from} -> ${to} (${statSync(destination).size} bytes)`,
       };
+    },
+  },
+  {
+    name: 'glob',
+    description:
+      'List files by path pattern: {"pattern":"**/*.gd","path":".","limit":80}. Supports ** (any depth), * and ?. '
+      + 'Newest files first, so the ones an earlier round just wrote are at the top. '
+      + 'Use it instead of list_files when you know the shape of the path you are looking for.',
+    async run(args, context) {
+      const raw = String(args.pattern ?? '').trim();
+      if (!raw) return { ok: false, output: 'pattern is required, e.g. "**/*.gd" or "modules/**/src/*.gd"' };
+      try {
+        const root = inside(context.outDir, String(args.path ?? '.'));
+        const prefix = String(args.path ?? '.') === '.' ? '' : String(args.path).replace(/^\.\//, '');
+        const matcher = pathGlobToRegExp(raw);
+        const limit = clampInt(args.limit, 80, 1, 500);
+        const hits: Array<{ path: string; size: number; at: number }> = [];
+        for (const relative of walkAllFiles(root, prefix)) {
+          if (!matcher.test(relative)) continue;
+          try {
+            const info = statSync(join(context.outDir, relative));
+            hits.push({ path: relative, size: info.size, at: info.mtimeMs });
+          } catch {
+            hits.push({ path: relative, size: 0, at: 0 });
+          }
+        }
+        if (hits.length === 0) {
+          return {
+            ok: true,
+            output: `no file matches ${raw} under ${prefix || '.'}. `
+              + 'Try a broader pattern (e.g. "**/*.gd") or list_files the directory to see what is there.',
+          };
+        }
+        // 最近改的排在前面：上一轮刚写过的文件往往就是这一轮要接着改的
+        hits.sort((left, right) => right.at - left.at || left.path.localeCompare(right.path));
+        const shown = hits.slice(0, limit);
+        const rows = shown.map((hit) => {
+          const size = hit.size >= 1024 ? `${(hit.size / 1024).toFixed(1)}KB` : `${hit.size}B`;
+          return `${hit.path}  (${size})`;
+        });
+        return {
+          ok: true,
+          output: `${rows.join('\n')}\n--- ${hits.length} file(s)`
+            + `${hits.length > shown.length ? `, showing newest ${shown.length}` : ''}`,
+        };
+      } catch (error) {
+        return { ok: false, output: (error as Error).message };
+      }
     },
   },
   {
