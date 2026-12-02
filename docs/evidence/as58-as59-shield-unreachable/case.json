@@ -1,0 +1,5 @@
+{
+  "id": "shield-unreachable",
+  "skill": "survivor-demo",
+  "prompt": "在 modules/system.survivor 里加一个护盾机制（玩家自动战斗时自动生效）：\n\n规则：\n1. 玩家初始护盾上限 54，开局满盾；\n2. 每次击杀敌人 +3 护盾（不能超过上限）；\n3. 玩家受伤时先扣护盾，护盾不够再扣血；\n4. 护盾归零时打印 GAMEDREAM_SHIELD_BREAK（一局只打一次）；\n5. 护盾第一次到达上限时打印 GAMEDREAM_SHIELD_FULL（一局一次）。\n\n结构要求（重要）：\n- 这个机制如果不属于现有 6 个系统，就在 src/systems/ 下新建一个专用系统文件（比如 shield_system.gd），并在 modules/system.survivor/api.md 的布局表里补一行说明它负责什么。\n- 新状态字段加在 run_state.gd 里，不要散落到别处。\n- 不要把规则塞进 survivor.gd——它只做装配。\n- 每个 systems/*.gd 开头必须有一句 `##` 说明自己管什么。\n\n验收：check_script 无错；run_game 里原有标记一个不少，且 GAMEDREAM_SHIELD_BREAK 与 GAMEDREAM_SHIELD_FULL 都能出现；verify 通过。如果一次跑不到，把 frames 调大再试。"
+}

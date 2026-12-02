@@ -403,6 +403,18 @@ when the active batch finishes or is canceled. `/api/agent` returns `active`,
 `queued`, and the persisted `batches` history; queued batches can be canceled
 before they start. Candidate fan-out inside one batch still runs in parallel.
 
+Canceling is not undoing. The child process is killed mid-flight, so the file it
+was writing can be left half-way through a function. The manager therefore tracks
+every `write_file` / `edit_file` / `patch` call from the run's event stream
+(`tool/start` records the path, `tool/end` confirms it) and, right after a cancel,
+re-checks the scripts that were written — using the same `checkScript` call as the
+agent's `check_script` tool. The result lands on the run as `interrupted`
+(`pass` / `fail` / `none` / `unknown`, plus `pendingWrites` for a write that never
+finished) and on the event stream as `run/interrupted`. The chat outcome banner
+prints it verbatim: "this round was stopped midway — the project may be left
+half-finished" alone is not enough, the banner also says whether the scripts it
+touched still parse and names the file that does not.
+
 Approval policy is persisted at `.gamedream/studio/agent-policy.json`.
 The Agent header's **Policy** button opens an editor listing the available Agent
 tools with `allow` / `ask` / `deny` selectors and a default mode. It also manages
