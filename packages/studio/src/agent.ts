@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { copyPath } from '@gamedream/core';
+import { checkScript, detectGodot } from '@gamedream/godot';
 import { isMirrorPath } from '@gamedream/agent';
 import { readRound, sessionFileFor, writeRoundMeta } from './sessions.js';
 
@@ -127,6 +128,19 @@ export interface AgentReport {
   [key: string]: unknown;
 }
 
+export interface AgentInterruptedCheck {
+  at: string;
+  /**
+   * pass = 这一轮改过的脚本都还能解析；fail = 有脚本坏了；
+   * none = 这一轮没改到脚本；unknown = 检查没跑成（没装 Godot / 进程起不来）。
+   */
+  status: 'pass' | 'fail' | 'none' | 'unknown';
+  checked: string[];
+  /** 只写了 begin 没有 end 的写入：被 kill 打断，可能只写了一半 */
+  pendingWrites?: string[];
+  message: string;
+}
+
 export interface AgentRun {
   id: string;
   index: number;
@@ -147,6 +161,13 @@ export interface AgentRun {
   exitCode?: number;
   pid?: number;
   log?: string;
+  /**
+   * 被取消之后的一次静态检查。
+   *
+   * 取消不是"回到刚才"：进程被 kill 时可能正写到一半，项目就停在那儿了。
+   * 界面必须说清楚这一点，否则用户会以为只是"没做完"，继续在坏项目上改。
+   */
+  interrupted?: AgentInterruptedCheck;
 }
 
 /**
@@ -271,6 +292,12 @@ function scoreReport(report: AgentReport | undefined): number | undefined {
     gateScore +
     colors;
 }
+
+/**
+ * 这些写工具的 args.path 就是"一个具体文件"，取消后能按路径复查。
+ * scaffold/compose 一次生成一堆文件、删文件不是"写坏"，都不在这里。
+ */
+const PATH_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'patch', 'apply_patch']);
 
 /** 轮询快照里每轮只带最近这么多事件（全量在会话记录里） */
 const LIVE_EVENT_WINDOW = 60;
@@ -615,6 +642,12 @@ export class AgentManager {
   private readonly queue: string[] = [];
   /** 每个 run 的事件文件读取偏移（增量读，见 readEventTail） */
   private readonly eventCursors = new Map<string, { offset: number }>();
+  /** 每个 run 这一轮真的写成功的脚本（相对路径）：取消后要逐个复查语法 */
+  private readonly writtenScripts = new Map<string, Set<string>>();
+  /** 已经开始、还没结束的写入：被 kill 时它们就是"可能只写了一半"的那几笔 */
+  private readonly pendingWrites = new Map<string, Set<string>>();
+  /** 写入调用与结果的对应关系（tool/end 不带 args，只能按顺序兑回来） */
+  private readonly writeQueue = new Map<string, string[]>();
   private activeBatchId?: string;
   /** 一批刚进入终态时通知外面（服务端据此把需求状态从 running 改回去） */
   private readonly onBatchEnd?: (batch: AgentBatch) => void;
@@ -898,8 +931,11 @@ export class AgentManager {
     const queuedIndex = this.queue.indexOf(batchId);
     if (queuedIndex >= 0) this.queue.splice(queuedIndex, 1);
     const wasActive = this.activeBatchId === batchId;
+    /** 跑过（不是排队时就取消）的轮次：等下要复查项目有没有被改坏 */
+    const toInspect: AgentRun[] = [];
     for (const run of batch.candidates) {
       const child = this.children.get(run.id);
+      const started = run.events.some((event) => event.type === 'run/start');
       if (child) this.kill(child);
       if (
         run.status === 'queued'
@@ -913,6 +949,12 @@ export class AgentManager {
           at: new Date().toISOString(),
           type: 'run/canceled',
         });
+        if (started) {
+          // 进程刚被 kill，事件文件里可能还有最后一笔"开始了但没结束"的写入，
+          // 先读干净再判——不然复查的就是一个已经过时的文件清单
+          this.pullEvents(run);
+          toInspect.push(run);
+        }
       }
     }
     batch.status = 'canceled';
@@ -921,6 +963,8 @@ export class AgentManager {
     this.persist(batch);
     this.notify();
     if (wasActive) this.pumpQueue();
+    // 复查是异步的：取消要立刻返回，界面先显示"已停止"，几秒后补上语法结论
+    for (const run of toInspect) void this.inspectInterrupted(batch, run);
     return batch;
   }
 
@@ -1200,14 +1244,126 @@ export class AgentManager {
     this.readRun(batch, run);
   }
 
-  private readRun(batch: AgentBatch, run: AgentRun): void {
-    // 增量：只读新追加的字节。以前每 300ms 全量解析一次，几百步后就是每秒几 MB 的
-    // 临时对象，4GB 堆顶不住（27 分钟 OOM 过一次）。
+  /**
+   * 把事件文件里新增的部分读进来，并顺手记下"这一轮写过哪些脚本"。
+   *
+   * 增量：只读新追加的字节。以前每 300ms 全量解析一次，几百步后就是每秒几 MB 的
+   * 临时对象，4GB 堆顶不住（27 分钟 OOM 过一次）。
+   */
+  private pullEvents(run: AgentRun): AgentEvent[] {
     const cursor = this.eventCursors.get(run.id) ?? { offset: 0 };
     this.eventCursors.set(run.id, cursor);
     const fresh = readEventTail(run.eventsFile, cursor);
-    if (fresh.length === 0) return;
+    if (fresh.length === 0) return fresh;
     run.events.push(...fresh);
+    for (const event of fresh) this.noteScriptWrite(run, event);
+    return fresh;
+  }
+
+  /**
+   * 记一笔写入。
+   *
+   * `tool/start` 记"开始了"，`tool/end` 才敢记"写成功了"。两笔都要留：
+   * 取消时进程是被 kill 的，最常见的情况正是"start 了、没 end"——那笔文件
+   * 可能只写了一半，恰恰是取消之后最需要复查的东西。
+   */
+  private noteScriptWrite(run: AgentRun, event: AgentEvent): void {
+    const tool = String(event.tool ?? '');
+    if (!PATH_WRITE_TOOLS.has(tool)) return;
+    if (event.type === 'tool/start') {
+      const path = String((event.args as Record<string, unknown> | undefined)?.path ?? '');
+      if (!path) return;
+      const queue = this.writeQueue.get(run.id) ?? [];
+      queue.push(path);
+      this.writeQueue.set(run.id, queue);
+      const pending = this.pendingWrites.get(run.id) ?? new Set<string>();
+      pending.add(path);
+      this.pendingWrites.set(run.id, pending);
+      return;
+    }
+    if (event.type !== 'tool/end') return;
+    const queued = this.writeQueue.get(run.id) ?? [];
+    const path = queued.shift();
+    if (path) this.pendingWrites.get(run.id)?.delete(path);
+    if (!path || event.ok !== true || !path.endsWith('.gd')) return;
+    const written = this.writtenScripts.get(run.id) ?? new Set<string>();
+    written.add(path);
+    this.writtenScripts.set(run.id, written);
+  }
+
+  /**
+   * 取消之后复查"项目有没有被改坏"。
+   *
+   * 取消不是撤销：kill 掉进程时它可能正写到一个函数中间。以前界面只显示"已取消"，
+   * 用户会以为只是没做完，接着在这个可能 parse 不过的项目上发下一句。
+   * 这里用 agent 的同一套 check_script 判据，把结论写进界面。
+   */
+  private async inspectInterrupted(batch: AgentBatch, run: AgentRun): Promise<void> {
+    const written = [...(this.writtenScripts.get(run.id) ?? [])];
+    const pending = [...(this.pendingWrites.get(run.id) ?? [])];
+    this.writtenScripts.delete(run.id);
+    this.writeQueue.delete(run.id);
+    this.pendingWrites.delete(run.id);
+    const at = new Date().toISOString();
+    const record = (status: AgentInterruptedCheck['status'], message: string): void => {
+      run.interrupted = {
+        at,
+        status,
+        checked: written,
+        ...(pending.length > 0 ? { pendingWrites: pending } : {}),
+        message,
+      };
+      run.events.push({
+        seq: (run.events[run.events.length - 1]?.seq ?? 0) + 1,
+        at,
+        type: 'run/interrupted',
+        status,
+        message,
+      });
+      this.persist(batch);
+      this.notify();
+    };
+    const halfWritten = pending.length > 0
+      ? `有一笔写入没写完（${pending[0]} 等 ${pending.length} 个），文件可能只写了一半。`
+      : '';
+    // 只查最近改的几个：一个几十文件的轮次全查一遍要好几分钟，而取消后最先要
+    // 确认的是"最后一笔有没有把项目弄坏"
+    const targets = written.slice(-4);
+    if (targets.length === 0) {
+      record('none', `${halfWritten}这一轮还没写成功过脚本，但功能可能只做了一半。`);
+      return;
+    }
+    if (!existsSync(join(run.outDir, 'project.godot'))) {
+      record('unknown', `${halfWritten}这不是 Godot 工程，没有自动复查语法。`);
+      return;
+    }
+    try {
+      const godot = await detectGodot({ env: this.env });
+      if (!godot) {
+        record('unknown', `${halfWritten}没找到 Godot，没能复查语法；项目可能停在一半。`);
+        return;
+      }
+      const broken: string[] = [];
+      for (const path of targets) {
+        const result = await checkScript(run.outDir, path, godot);
+        if (!result.ok) {
+          const first = result.output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)[0] ?? 'parse error';
+          broken.push(`${path}: ${first.slice(0, 160)}`);
+        }
+      }
+      if (broken.length > 0) {
+        record('fail', `${halfWritten}被中断后语法检查没过：${broken.join(' / ')}`);
+        return;
+      }
+      record('pass', `${halfWritten}改过的 ${targets.length} 个脚本仍能解析；但这一轮是被中断的，功能可能只做了一半。`);
+    } catch (error) {
+      record('unknown', `${halfWritten}复查没跑成：${(error as Error).message}`);
+    }
+  }
+
+  private readRun(batch: AgentBatch, run: AgentRun): void {
+    const fresh = this.pullEvents(run);
+    if (fresh.length === 0) return;
     // 审批从新事件增量维护，避免每次把全部事件再扫一遍
     run.approvals = approvalsFromEvents(run.events);
     for (const event of fresh) {
@@ -1243,6 +1399,12 @@ export class AgentManager {
     const KEEP_EVENTS = 600;
     if (run.events.length > KEEP_EVENTS * 2) {
       run.events = run.events.slice(-KEEP_EVENTS);
+    }
+    // 正常收尾的轮次不需要留写入账本；canceled 要留着——复查还没跑
+    if (run.status === 'finished' || run.status === 'failed' || run.status === 'budget-exceeded') {
+      this.writtenScripts.delete(run.id);
+      this.writeQueue.delete(run.id);
+      this.pendingWrites.delete(run.id);
     }
     const pending = run.approvals.some((approval) => approval.status === 'pending');
     if (pending && run.status === 'running') run.status = 'awaiting-approval';

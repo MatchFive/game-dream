@@ -57,6 +57,10 @@ function eventText(event: AgentEvent, t: (key: string, vars?: Record<string, str
       });
     case 'run/error':
       return `${t('studio.agentRunError')}: ${String(event.error ?? '')}`;
+    // 取消之后的复查结论要出现在日志里：界面上的"已停止"只是一句状态，
+    // 用户真正要知道的是"它停在了哪、项目有没有被写坏"
+    case 'run/interrupted':
+      return `${t('studio.agentInterrupted')}: ${String(event.message ?? '')}`;
     default:
       return null;
   }

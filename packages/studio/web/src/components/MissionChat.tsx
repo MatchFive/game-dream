@@ -72,7 +72,18 @@ interface MissionChatProps {
     status: string;
     error?: string;
     steps?: number;
+    /** finished / auto-finished / max-steps …（来自这一轮的结束原因） */
+    reason?: string;
     denied: string[];
+    /**
+     * 被取消那一轮的复查结果：取消不是撤销，项目可能停在半个函数里。
+     * 这句话不能说成"已停止"就完了——用户会接着在坏项目上发下一句。
+     */
+    interrupted?: {
+      status: 'pass' | 'fail' | 'none' | 'unknown';
+      message: string;
+      checked: string[];
+    };
   };
   onRetry: () => void;
   onApprove: (allowed: boolean) => void;
@@ -411,6 +422,19 @@ export function MissionChat({
             )}
           </div>
           {outcome.error && <p className="chat-outcome-msg">{outcome.error}</p>}
+          {/* 闸门全绿、模型却没自己收工：这一轮是替它结束的，得说清楚 */}
+          {outcome.status === 'finished' && outcome.reason === 'auto-finished' && (
+            <p className="chat-outcome-msg">{t('studio.outcomeAutoFinished')}</p>
+          )}
+          {/* 被中断的一轮必须说清"项目可能停在一半"：只写"已停止"，
+              用户会以为只是没做完，接着在可能 parse 不过的项目上发下一句 */}
+          {outcome.status === 'canceled' && (
+            <p className="chat-outcome-msg">
+              {outcome.interrupted
+                ? outcome.interrupted.message
+                : `${t('studio.outcomeInterrupted')} ${t('studio.outcomeChecking')}`}
+            </p>
+          )}
           {/* 成功的轮次不提被拒的工具：它已经绕过去了，说了反而像出了问题 */}
           {outcome.status !== 'finished' && outcome.denied.length > 0 && (
             <p className="chat-outcome-note">

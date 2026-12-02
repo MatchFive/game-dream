@@ -49,6 +49,15 @@ if (resume) {
   write({ type: 'run/end', report: { finished: true, steps: 1, actions: ['finish'], missingMarkers: [], verify: { gates: { G1: { status: 'pass' }, G2: { status: 'pass' }, G3: { status: 'pass' } } } } });
   process.exit(0);
 }
+if (prompt.includes('half-write fixture')) {
+  // 模拟"正在写文件时被 kill"：start 了、没有 end
+  write({ type: 'tool/start', tool: 'write_file', args: { path: 'game/half.gd' } });
+  if (outDir) {
+    mkdirSync(join(outDir, 'game'), { recursive: true });
+    writeFileSync(join(outDir, 'game', 'half.gd'), 'extends Node func _ready(): if true', 'utf8');
+  }
+  await new Promise((resolve) => setTimeout(resolve, 30000));
+}
 write({ type: 'approval/request', id: 'approval-1', tool: 'scaffold', args: { outDir } });
 if (approvalDir) {
   const decision = join(approvalDir, 'approval-1.decision.json');
@@ -809,4 +818,58 @@ it('passes option-like prompts after --', async () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   expect(runStart?.prompt).toBe('--yes fixture');
+});
+
+/**
+ * 取消不是撤销。
+ *
+ * 现场：agent 正在写一个 GDScript，用户点了停止，进程被 kill——文件停在函数中间，
+ * 项目从此 parse 不过。界面只显示"已取消"，下一轮开局 check_script 直接挂。
+ * 所以取消之后要复查，并且明确说"可能停在一半"。
+ */
+it('checks the project after cancel and names what was half-written', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'gamedream-studio-agent-cancel-'));
+  const cliEntry = fakeAgent(root);
+  studio = await startStudioServer({ projectDir: root, port: 0, cliEntry });
+  const started = await fetch(`${studio.url}/api/agent/start`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt: 'half-write fixture', candidates: 1 }),
+  });
+  expect(started.status).toBe(202);
+
+  let batchId = '';
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const data = await getAgent(studio.url);
+    batchId = data.active?.id ?? data.batches[0]?.id ?? '';
+    const events = data.active?.candidates[0]?.events ?? data.batches[0]?.candidates[0]?.events ?? [];
+    if (events.some((event) => event.type === 'tool/start')) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect(batchId).not.toBe('');
+
+  await fetch(`${studio.url}/api/agent/batches/${batchId}/cancel`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+
+  type Checked = {
+    status: string;
+    message: string;
+    pendingWrites?: string[];
+  };
+  let check: Checked | undefined;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const payload = (await (await fetch(`${studio.url}/api/agent`)).json()) as {
+      batches: Array<{ candidates: Array<{ interrupted?: Checked }> }>;
+    };
+    check = payload.batches[0]?.candidates[0]?.interrupted;
+    if (check) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect(check?.status).toBe('none');
+  expect(check?.pendingWrites).toContain('game/half.gd');
+  expect(check?.message).toContain('没写完');
+  expect(check?.message).toContain('只做了一半');
 });

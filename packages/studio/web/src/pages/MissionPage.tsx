@@ -159,6 +159,18 @@ export function MissionPage() {
         ...(ended.candidates[0]?.report?.steps !== undefined
           ? { steps: ended.candidates[0].report.steps }
           : {}),
+        ...(ended.candidates[0]?.report?.reason
+          ? { reason: ended.candidates[0].report.reason }
+          : {}),
+        ...(ended.candidates[0]?.interrupted
+          ? {
+              interrupted: {
+                status: ended.candidates[0].interrupted.status,
+                message: ended.candidates[0].interrupted.message,
+                checked: ended.candidates[0].interrupted.checked,
+              },
+            }
+          : {}),
         denied: (ended.candidates[0]?.approvals ?? [])
           .filter((approval) => approval.status === 'denied')
           .map((approval) => approval.tool),
