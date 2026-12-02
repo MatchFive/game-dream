@@ -27,6 +27,8 @@ const FILES = {
   analysis: read('packages/studio/web/src/components/AgentAnalysis.tsx'),
   refactorHint: read('packages/studio/web/src/lib/refactor-hint.ts'),
   refactorHintTest: read('packages/studio/web/src/lib/refactor-hint.test.ts'),
+  survivorMain: read('modules/system.survivor/src/survivor.gd'),
+  structureTest: read('packages/cli/test/template-structure.test.ts'),
   loopTest: read('packages/agent/test/harness-loop.test.ts'),
   sessionTest: read('packages/agent/test/harness-session.test.ts'),
   kindsTest: read('packages/agent/test/tool-kinds.test.ts'),
@@ -86,6 +88,9 @@ const CHECKS = [
   // AS54：任务粒度产品化
   ['AS54 重构需求识别', 'refactorHint', 'looksLikeRefactor', 'refactorHintTest', 'catches the phrasings'],
   ['AS54 边界说明模板', 'refactorHint', 'boundaryHint', 'refactorHintTest', 'four things'],
+  // AS55/AS56：按系统拆分做进模板
+  ['AS55 模板按系统分文件', 'survivorMain', 'SpawnSystem.tick', 'structureTest', 'splits the run into one file per system'],
+  ['AS55 编排器不写规则', 'survivorMain', 'HudSystem.tick', 'structureTest', 'keeps the orchestrator free of gameplay rules'],
   ['路径候选', 'develop', 'export function suggestPaths', 'developTest', 'points at the project copy'],
   ['拒写镜像', 'develop', 'function mirrorWriteDenied', 'developTest', 'refuses to write into the kit mirror'],
   ['list_files 标注镜像', 'develop', 'kit mirror — ', 'developTest', 'mirror directory is labelled'],
