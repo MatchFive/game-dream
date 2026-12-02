@@ -1761,6 +1761,8 @@ export const TOOLS: Tool[] = [
         previous = undefined;
       }
       let comparison = '';
+      /** 本次新出现、但没登记进 game.manifest.json 的标记 */
+      let undeclared: string[] = [];
       if (previous) {
         const before = new Set(previous.markers);
         const now = new Set(markers);
@@ -1775,7 +1777,18 @@ export const TOOLS: Tool[] = [
           comparison = `vs last run: nothing lost (${previous.markers.length} → ${markers.length}`
             + `${added.length > 0 ? `, added ${added.join(' ')}` : ', unchanged'})`;
         }
+        // 新标记要登记成"验收点"，否则下一轮读到的清单里没有它——现场加完连杀奖励，
+        // 三个 STREAK 标记都打了，manifest 里还是原来那 13 个，后续轮次不知道它们是验收项。
+        // 只在"本次新增"时提示：历史遗留的未登记标记（这个项目有 34 个）不该反复唠叨。
+        if (added.length > 0) {
+          const declared = new Set(existingMarkers(context.outDir, 500));
+          undeclared = added.filter((marker) => !declared.has(marker));
+        }
       }
+      const undeclaredNote = undeclared.length > 0
+        ? `new marker(s) not declared in game/game.manifest.json acceptance.markers: `
+          + `${undeclared.join(' ')} — add them there so later runs treat them as acceptance points.`
+        : '';
       try {
         mkdirSync(dirname(markerFile), { recursive: true });
         writeFileSync(
@@ -1793,6 +1806,7 @@ export const TOOLS: Tool[] = [
           `exit=${result.exitCode} frames=${frames}`,
           `markers (${markers.length}): ${markers.join(' ') || '(none)'}`,
           ...(comparison ? [comparison] : []),
+          ...(undeclaredNote ? [undeclaredNote] : []),
           'stdout tail:',
           tail || '(no output)',
           stderrTail ? `stderr tail:\n${stderrTail}` : '',

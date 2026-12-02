@@ -98,6 +98,16 @@ vs last run: nothing lost (47 → 47, unchanged)
 agent 手上没有"原有标记清单"，就只能反复重跑对照（现场一轮跑了 5 次：450/200/5000/1200/300 帧）。
 差集放在工具里算一次，比让模型自己数五次便宜得多。
 
+**新标记要点名登记**。本次新增、但不在 `acceptance.markers` 里的标记会被单独指出：
+
+```
+vs last run: nothing lost (47 → 50, added GAMEDREAM_STREAK_3 …)
+new marker(s) not declared in game/game.manifest.json acceptance.markers: GAMEDREAM_STREAK_3 … — add them there so later runs treat them as acceptance points.
+```
+
+只在"本次新增"时提示：这个项目历史上还有 34 个未登记的标记，每次都说等于噪音。
+新功能加完就该登记，否则下一轮读到的清单里没有它，没人知道那是验收点。
+
 ## 3. 单文件长度预算
 
 **600 行**（`GAMEDREAM_MAX_SCRIPT_LINES` 可覆盖）。`survivor.gd` 3493 行，5.8 倍（2026-12-02 实测）。

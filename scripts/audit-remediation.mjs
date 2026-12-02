@@ -80,6 +80,7 @@ const CHECKS = [
   // AS52：run_game 报告标记差集
   ['AS52 标记差集', 'develop', 'last-run-markers.json', 'markersTest', 'marker diff'],
   ['AS52 帧数不足不比较', 'develop', 'ran fewer frames, not compared', 'markersTest', 'does not compare a shorter run'],
+  ['AS53 点名未登记的新标记', 'develop', 'not declared in game/game.manifest.json', 'markersTest', 'does not declare'],
   ['路径候选', 'develop', 'export function suggestPaths', 'developTest', 'points at the project copy'],
   ['拒写镜像', 'develop', 'function mirrorWriteDenied', 'developTest', 'refuses to write into the kit mirror'],
   ['list_files 标注镜像', 'develop', 'kit mirror — ', 'developTest', 'mirror directory is labelled'],

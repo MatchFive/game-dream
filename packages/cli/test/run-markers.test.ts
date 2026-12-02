@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { makeTempDir } from '@gamedream/testing';
@@ -81,5 +81,64 @@ describe('run_game marker diff', () => {
       context(outDir, 'GAMEDREAM_BOOT_OK\nGAMEDREAM_HUD_OK\n'),
     );
     expect(after.output).toContain('added GAMEDREAM_HUD_OK');
+  });
+});
+
+/**
+ * 新标记要登记成验收点。
+ *
+ * 现场：加完连杀奖励，三个 STREAK 标记都打印了、verify 也过了，但
+ * `game/game.manifest.json` 的 acceptance.markers 还是原来那 13 个——下一轮读到的
+ * 清单里没有它们，于是没人知道这三个标记是验收项。
+ *
+ * 只在"本次新增"时提示：这个项目历史上还有 34 个未登记的标记，不该反复唠叨。
+ */
+describe('undeclared new markers', () => {
+  const runGame = TOOLS.find((tool) => tool.name === 'run_game')!;
+
+  const projectWithManifest = (markers: string[]): string => {
+    const outDir = join(makeTempDir('gamedream undeclared '), 'proj');
+    mkdirSync(join(outDir, 'game'), { recursive: true });
+    writeFileSync(
+      join(outDir, 'game', 'game.manifest.json'),
+      JSON.stringify({ acceptance: { markers } }),
+      'utf8',
+    );
+    return outDir;
+  };
+
+  it('points at a new marker that the manifest does not declare', async () => {
+    const outDir = projectWithManifest(['GAMEDREAM_BOOT_OK']);
+    // 先建立基线
+    await runGame.run({ frames: 900 }, context(outDir, 'GAMEDREAM_BOOT_OK\n'));
+    // 这次多了 STREAK_3，但 manifest 没登记
+    const after = await runGame.run(
+      { frames: 900 },
+      context(outDir, 'GAMEDREAM_BOOT_OK\nGAMEDREAM_STREAK_3\n'),
+    );
+    expect(after.output).toContain('not declared in game/game.manifest.json');
+    expect(after.output).toContain('GAMEDREAM_STREAK_3');
+  });
+
+  it('stays quiet when the new marker is already declared', async () => {
+    const outDir = projectWithManifest(['GAMEDREAM_BOOT_OK', 'GAMEDREAM_STREAK_3']);
+    await runGame.run({ frames: 900 }, context(outDir, 'GAMEDREAM_BOOT_OK\n'));
+    const after = await runGame.run(
+      { frames: 900 },
+      context(outDir, 'GAMEDREAM_BOOT_OK\nGAMEDREAM_STREAK_3\n'),
+    );
+    expect(after.output).not.toContain('not declared');
+  });
+
+  it('does not nag about it again on the next run', async () => {
+    const outDir = projectWithManifest(['GAMEDREAM_BOOT_OK']);
+    await runGame.run({ frames: 900 }, context(outDir, 'GAMEDREAM_BOOT_OK\n'));
+    await runGame.run({ frames: 900 }, context(outDir, 'GAMEDREAM_BOOT_OK\nGAMEDREAM_STREAK_3\n'));
+    const third = await runGame.run(
+      { frames: 900 },
+      context(outDir, 'GAMEDREAM_BOOT_OK\nGAMEDREAM_STREAK_3\n'),
+    );
+    // 基线已经更新过，第二次不该再说"新增未登记"
+    expect(third.output).not.toContain('not declared');
   });
 });
