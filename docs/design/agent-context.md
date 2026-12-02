@@ -81,6 +81,23 @@ outline {"path":"modules/system.survivor/src/survivor.gd"}
 - 36KB 必须小于 loop 的 `MAX_TOOL_OUTPUT`（40KB）：那里的截断是"切掉尾巴"，
   而这里的尾巴是路标。切掉路标比切掉正文更贵。
 
+### 2.4 `run_game`
+
+验收的最终依据，它得把"标记有没有少"直接算出来：
+
+```
+exit=0 frames=900
+markers (47): GAMEDREAM_ARENA_ART_OK ...
+vs last run: nothing lost (47 → 47, unchanged)
+```
+
+上一趟的标记记在 `.gamedream/last-run-markers.json`。**只在本次帧数 ≥ 上次时才比较**——
+跑 200 帧当然打印得少，那不是"标记消失"，是跑得短。
+
+为什么需要这行：`game.manifest.json` 里只登记了 13 个验收标记，实际运行会打印 47–50 个。
+agent 手上没有"原有标记清单"，就只能反复重跑对照（现场一轮跑了 5 次：450/200/5000/1200/300 帧）。
+差集放在工具里算一次，比让模型自己数五次便宜得多。
+
 ## 3. 单文件长度预算
 
 **600 行**（`GAMEDREAM_MAX_SCRIPT_LINES` 可覆盖）。`survivor.gd` 3493 行，5.8 倍（2026-12-02 实测）。

@@ -35,6 +35,7 @@ const FILES = {
   rollbackTest: read('packages/cli/test/write-rollback.test.ts'),
   finishTest: read('packages/cli/test/finish-decision.test.ts'),
   toolsTest: read('packages/cli/test/tool-selection.test.ts'),
+  markersTest: read('packages/cli/test/run-markers.test.ts'),
   mapTest: read('packages/cli/test/project-map.test.ts'),
   metricsTest: read('packages/studio/test/agent-metrics.test.ts'),
   sessionsTest: read('packages/studio/test/sessions.test.ts'),
@@ -76,6 +77,9 @@ const CHECKS = [
   ['AS51 compose 按模板文件裁剪', 'develop', 'configuredTemplate', 'toolsTest', 'not in the mirror'],
   ['AS51 res:// 路径归一化', 'develop', "replace(/^res:", 'rollbackTest', 'res:// path form'],
   ['AS51 压缩记录已列目录', 'session', 'listings', 'sessionTest', 'listing log'],
+  // AS52：run_game 报告标记差集
+  ['AS52 标记差集', 'develop', 'last-run-markers.json', 'markersTest', 'marker diff'],
+  ['AS52 帧数不足不比较', 'develop', 'ran fewer frames, not compared', 'markersTest', 'does not compare a shorter run'],
   ['路径候选', 'develop', 'export function suggestPaths', 'developTest', 'points at the project copy'],
   ['拒写镜像', 'develop', 'function mirrorWriteDenied', 'developTest', 'refuses to write into the kit mirror'],
   ['list_files 标注镜像', 'develop', 'kit mirror — ', 'developTest', 'mirror directory is labelled'],

@@ -1738,14 +1738,64 @@ export const TOOLS: Tool[] = [
       const markers = [...new Set(stdout.match(/GAMEDREAM_[A-Z0-9_]+/g) ?? [])].sort();
       const tail = stdout.trim().split(/\r?\n/).slice(-25).join('\n');
       const stderrTail = (result.stderr ?? '').trim().split(/\r?\n/).slice(-10).join('\n');
+
+      // 和上一趟比标记，agent 就不用靠反复重跑来确认"有没有少"。
+      //
+      // 现场：一轮改完之后跑了 5 次 run_game（450/200/5000/1200/300 帧）。因为
+      // manifest 只登记 13 个标记而实际打印 47-50 个，它对不上账，只能自己数。
+      // 帧数不同触发的标记数本来就不一样，所以只在"跑得不比上次短"时比较。
+      const markerFile = join(context.outDir, '.gamedream', 'last-run-markers.json');
+      let previous: { markers: string[]; frames: number } | undefined;
+      try {
+        const parsed = JSON.parse(readFileSync(markerFile, 'utf8')) as {
+          markers?: unknown;
+          frames?: unknown;
+        };
+        if (Array.isArray(parsed.markers)) {
+          previous = {
+            markers: parsed.markers.map(String),
+            frames: Number(parsed.frames ?? 0) || 0,
+          };
+        }
+      } catch {
+        previous = undefined;
+      }
+      let comparison = '';
+      if (previous) {
+        const before = new Set(previous.markers);
+        const now = new Set(markers);
+        const added = markers.filter((marker) => !before.has(marker));
+        const lost = previous.markers.filter((marker) => !now.has(marker));
+        if (frames < previous.frames) {
+          comparison = `vs last run (${previous.frames} frames): ran fewer frames, not compared`;
+        } else if (lost.length > 0) {
+          comparison = `vs last run: ${lost.length} marker(s) GONE — ${lost.join(' ')}`
+            + (added.length > 0 ? `; added ${added.join(' ')}` : '');
+        } else {
+          comparison = `vs last run: nothing lost (${previous.markers.length} → ${markers.length}`
+            + `${added.length > 0 ? `, added ${added.join(' ')}` : ', unchanged'})`;
+        }
+      }
+      try {
+        mkdirSync(dirname(markerFile), { recursive: true });
+        writeFileSync(
+          markerFile,
+          JSON.stringify({ markers, frames, at: new Date().toISOString() }, null, 2),
+          'utf8',
+        );
+      } catch {
+        // 记录写不进去不影响这次运行的结果
+      }
+
       return {
         ok: result.exitCode === 0,
         output: [
           `exit=${result.exitCode} frames=${frames}`,
           `markers (${markers.length}): ${markers.join(' ') || '(none)'}`,
+          ...(comparison ? [comparison] : []),
           'stdout tail:',
           tail || '(no output)',
-          stderrTail ? `stderr tail://n${stderrTail}` : '',
+          stderrTail ? `stderr tail:\n${stderrTail}` : '',
         ].filter(Boolean).join('\n'),
         data: { markers, exitCode: result.exitCode },
       };
