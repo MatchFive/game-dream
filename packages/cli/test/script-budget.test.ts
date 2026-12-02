@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { makeTempDir } from '@gamedream/testing';
@@ -82,5 +83,45 @@ describe('script line budget', () => {
     );
     expect(text).toContain('[size] 1 changed script(s) over the 600-line budget');
     expect(text).toContain('modules/system.survivor/src/survivor.gd  900 lines');
+  });
+});
+
+/**
+ * 超预算提示要指路，而不是只讲道理。
+ *
+ * 有 systems/ 的模块，正确的动作是「放进管这件事的那个系统」；只说「拆成新脚本」
+ * 会让 agent 又在 src/ 下平铺一个 xxx_v2.gd，结构反而更乱。
+ */
+describe('oversized script points at the owning system', () => {
+  const writeFile = TOOLS.find((tool) => tool.name === 'write_file')!;
+
+  const withSystems = (): string => {
+    const outDir = join(makeTempDir('gamedream budget systems '), 'proj');
+    const systems = join(outDir, 'modules', 'x', 'src', 'systems');
+    mkdirSync(systems, { recursive: true });
+    writeFileSync(join(systems, 'hud_system.gd'), 'extends RefCounted\n', 'utf8');
+    return outDir;
+  };
+
+  it('tells the agent which place owns the new behaviour', async () => {
+    const outDir = withSystems();
+    const result = await writeFile.run(
+      { path: 'modules/x/src/survivor.gd', content: script(700) },
+      context(outDir),
+    );
+    expect(result.output).toContain('[size]');
+    expect(result.output).toContain('split by system');
+    expect(result.output).toContain('systems/ file that owns it');
+  });
+
+  it('keeps the generic wording when the module is not split', async () => {
+    const outDir = join(makeTempDir('gamedream budget flat '), 'proj');
+    mkdirSync(join(outDir, 'modules', 'x', 'src'), { recursive: true });
+    const result = await writeFile.run(
+      { path: 'modules/x/src/solo.gd', content: script(700) },
+      context(outDir),
+    );
+    expect(result.output).toContain('[size]');
+    expect(result.output).not.toContain('split by system');
   });
 });

@@ -5,8 +5,8 @@ const RunState := preload("res://modules/system.survivor/src/run_state.gd")
 ## 这里只做四件事：装配各系统、处理输入与移动、把绘制委托出去、判定开局与收尾。
 ## 具体规则都在 systems/ 下：刷怪 / 敌人 / 武器 / 掉落 / 成长 / HUD 各一个文件。
 ##
-## 加新功能时先看该改哪个系统文件，别再往这个文件里堆——它一旦长回 500 行，
-## 「改一个功能要读整个文件」的老问题就回来了。
+## 加新功能时先看该改哪个系统文件，别再往这个文件里堆——判断标准不是行数够不够短，
+## 而是「这里有没有别的系统的规则」。装配写多长都行，塞进一条玩法规则就不行。
 
 const SpawnSystem := preload("res://modules/system.survivor/src/systems/spawn_system.gd")
 const EnemySystem := preload("res://modules/system.survivor/src/systems/enemy_system.gd")

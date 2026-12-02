@@ -52,3 +52,45 @@ describe('project map', () => {
     expect(map).toContain('Top level');
   });
 });
+
+/**
+ * 按系统拆过的模块，地图要直接说「哪个文件管什么」。
+ *
+ * 现场：agent 每轮都要从零认识项目，改一个 HUD 功能得先翻主文件确认该动哪。
+ * 地图里写清职责，它第一步就能定位到 systems/ 下那一个文件，不用翻主文件。
+ */
+describe('project map with systems', () => {
+  it('lists each system with its one-line responsibility', () => {
+    const dir = join(makeTempDir('gamedream map systems '), 'proj');
+    const systems = join(dir, 'modules', 'system.demo', 'src', 'systems');
+    mkdirSync(systems, { recursive: true });
+    writeFileSync(join(dir, 'modules', 'system.demo', 'src', 'game.gd'), 'extends Node2D\n', 'utf8');
+    writeFileSync(
+      join(systems, 'hud_system.gd'),
+      'extends RefCounted\n## HUD：状态栏刷新与升级面板。\n\nstatic func tick(_state) -> void:/n/tpass/n',
+      'utf8',
+    );
+    writeFileSync(
+      join(systems, 'spawn_system.gd'),
+      'extends RefCounted\n## 刷怪：出场节奏与敌人类型。\n\nstatic func tick(_state) -> void:/n/tpass/n',
+      'utf8',
+    );
+
+    const map = projectMap(dir);
+    expect(map).toContain('game.gd (orchestrator)');
+    expect(map).toContain('one job per file');
+    // 职责来自文件里第一个 `##` 注释
+    expect(map).toContain('hud_system.gd — HUD：状态栏刷新与升级面板。');
+    expect(map).toContain('spawn_system.gd — 刷怪：出场节奏与敌人类型。');
+  });
+
+  it('falls back to the flat listing when there is no systems directory', () => {
+    const dir = join(makeTempDir('gamedream map flat '), 'proj');
+    const src = join(dir, 'modules', 'system.demo', 'src');
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(src, 'game.gd'), 'extends Node2D\n', 'utf8');
+    const map = projectMap(dir);
+    expect(map).toContain('game.gd (start)');
+    expect(map).not.toContain('orchestrator');
+  });
+});

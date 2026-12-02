@@ -23,7 +23,7 @@
 当前验证基线：
 
 - `pnpm typecheck` / `pnpm build`：exit `0`
-- 全量测试：**769 passed / 15 skipped**
+- 全量测试：**773 passed / 15 skipped**
 - Agent focused tests：**20 passed**
 - 真实 Godot runtime：`G1=pass`、`G2=pass`、`G3=pass`、`engine=present`
 - 真实 Unity 6000.6.9f1：EditorVerifier、Windows build、runtime smoke、截图、BGM smoke **4/4 pass**
@@ -136,8 +136,9 @@
 | AS52 | `run_game` 报告标记差集：上一趟标记记在 `.gamedream/last-run-markers.json`，本次输出 `vs last run: nothing lost (47 → 47, unchanged)`；**只在本次帧数 ≥ 上次时比较**（跑 200 帧当然打印得少，那不是标记消失） | 现场一轮改完后跑了 5 次 `run_game`（450/200/5000/1200/300 帧）：manifest 只登记 13 个标记、实际打印 47–50 个，agent 没有基线只能自己数。`run-markers.test.ts` 4 条 | Done |
 | AS53 | `run_game` 点名"新标记未登记"：本次新增、但不在 `game/game.manifest.json` 的 `acceptance.markers` 里的标记单独提示一句；**只在本次新增时提示**（该项目历史上有 34 个未登记标记，每次都说等于噪音） | 现场：加完连杀奖励，三个 STREAK 标记都打印、verify 也过，但 manifest 仍是原来 13 个——下一轮读到的清单里没有它们。`run-markers.test.ts` 3 条 | Done |
 | AS54 | 任务粒度产品化：Studio 的 composer 识别重构/拆分需求（`lib/refactor-hint.ts` 关键词表），在输入框上方给一行提示，点一下把「边界要求」追加进需求（一次一个单元 / 依赖边界 / 逐字照搬 / 搬不动要说清）；**不阻断发送、不自动改写、只对重构类出现**；顺带让输入框按内容自动长高（原来固定 48px，追加后看不见内容） | 实测依据：8 函数跨 1800 行两轮 0 写入，1 函数三轮 `finished`，首改 22 → 7。`refactor-hint.test.ts` 4 条 + 浏览器实测三条行为 | Done |
-| AS55 | **按系统拆分做进模板**：`system.survivor` 拆成 `run_state.gd`（唯一状态）+ `systems/{spawn,enemy,weapon,loot,growth,hud}.gd`（各 `static func`）+ `survivor.gd` 只做装配（157 行）。规矩：状态只有一份、系统无状态、依赖单向（weapon→enemy→loot→growth→hud）、编排器不写规则 | 生成新项目实测 10 个标记全在、`exit=0`、跑满 60 秒；`template-structure.test.ts` 4 条钉住文件清单/行数上限/编排器无规则/api.md 说明；`engine-contract.test.ts` 改为扫整个 src（不再绑单文件名） | Done |
+| AS55 | **按系统拆分做进模板**：`system.survivor` 拆成 `run_state.gd`（唯一状态）+ `systems/{spawn,enemy,weapon,loot,growth,hud}.gd`（各 `static func`）+ `survivor.gd` 只做装配（157 行）。规矩：状态只有一份、系统无状态、依赖单向（weapon→enemy→loot→growth→hud）、编排器不写规则 | 生成新项目实测 10 个标记全在、`exit=0`、跑满 60 秒；`template-structure.test.ts` 4 条钉住文件清单/**字段归属**/编排器无规则/api.md 说明（**不用行数当判据**：系统会随玩法自然变长，长文件不是病，装着别人的事才是）；`engine-contract.test.ts` 改为扫整个 src（不再绑单文件名） | Done |
 | AS56 | 迁移路径成文：`docs/design/system-split.md` —— 为什么拆（536 → 3454 行）、目标结构、三条规矩、新建项目已具备、**已有项目一次一个系统**的四步（先出归类表 → 先搬状态 → 一系统一条需求 → 每步用 `run_game` 差集验证） | 三片实测（1 函数 21–37 步 finished / 8 函数两轮 0 写入）已写进文档；`refactor-hint` 的粒度提示改为「一个函数 / 一个系统」 | Done |
+| AS57 | 结构判据从「行数」改为「字段归属」：`template-structure.test.ts` 里一张「文件 → 允许碰的 state 字段」表，越界即失败并点名（实测往 hud_system 塞 `boss_phase` 会被拦）。**删掉 200 行硬上限**——系统会随玩法变长，长文件不是病，装着别人的事才是。配套：`projectMap` 列出 `systems/` 每个文件的一句话职责（取首个 `##` 注释，成为硬约定）；超预算提示在有 `systems/` 时直接指路「放进管这件事的系统」；系统提示加「改功能先找所属系统」 | `project-map.test.ts` +2（含 systems 时列职责 / 无则回落平铺）；`script-budget.test.ts` +2（有 systems 时指路 / 没有时保持通用措辞） | Done |
 | AS7 | ComfyUI 工作流目录 | 一个工作流一个 JSON（name/description/kind/graph/bindings），UI 选择，Agent 可保存；旧单文件 fallback | Done |
 | AS9 | 素材画布迁 React Flow（v13）：节点=React 组件（图片+prompt 摘要+label），parentId→虚线 Edge；拖拽 `onNodeDragStop` 回写坐标；NodeToolbar 选中浮出 编辑/去背景/删除；就地编辑面板（最小 320px，Ctrl+Enter 提交）；Shift 多选/框选/Delete 删除；按代际整理 || Done |
 | AS10 | 画布编辑能力：NodeResizer 拖边缘改宽度（只提交 width，高度由图片比例带出，120–560）；拖动吸附 16px 网格；小地图仅在节点 > 12 时出现（少量节点时视口遮罩会盖满缩略图） || Done |

@@ -91,6 +91,10 @@ const CHECKS = [
   // AS55/AS56：按系统拆分做进模板
   ['AS55 模板按系统分文件', 'survivorMain', 'SpawnSystem.tick', 'structureTest', 'splits the run into one file per system'],
   ['AS55 编排器不写规则', 'survivorMain', 'HudSystem.tick', 'structureTest', 'keeps the orchestrator free of gameplay rules'],
+  // AS57：判据从行数改为字段归属
+  ['AS57 字段归属检查', 'structureTest', 'OWNERSHIP', 'structureTest', 'keeps each system inside its own slice'],
+  ['AS57 地图列系统职责', 'develop', 'systemPitch', 'mapTest', 'lists each system with its one-line responsibility'],
+  ['AS57 超预算指路到系统', 'develop', 'split by system', 'budgetTest', 'points at the owning system'],
   ['路径候选', 'develop', 'export function suggestPaths', 'developTest', 'points at the project copy'],
   ['拒写镜像', 'develop', 'function mirrorWriteDenied', 'developTest', 'refuses to write into the kit mirror'],
   ['list_files 标注镜像', 'develop', 'kit mirror — ', 'developTest', 'mirror directory is labelled'],

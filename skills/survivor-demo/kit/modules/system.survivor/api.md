@@ -17,7 +17,8 @@ The run is split by system — change the file that owns the behaviour, not `sur
 
 Systems are stateless (`static func`), read and write `RunState`, and only call
 downstream systems: weapon → enemy, enemy → loot, loot → growth, growth → hud.
-Do not add gameplay rules back into `survivor.gd`; it should stay under ~200 lines.
+Do not add gameplay rules back into `survivor.gd`; it should only assemble. Length is not the
+criterion — a system file may grow with the gameplay, but a file must not carry another system's rules.
 
 ## Behavior
 

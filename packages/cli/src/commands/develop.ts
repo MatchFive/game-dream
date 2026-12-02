@@ -759,15 +759,27 @@ function scriptLineBudget(env: NodeJS.ProcessEnv | undefined): number {
 }
 
 /** 写完之后提醒一次："这个文件已经超预算了，新代码该另起脚本" */
-function oversizedScriptNote(relative: string, lines: number, budget: number): string {
+function oversizedScriptNote(
+  relative: string,
+  lines: number,
+  budget: number,
+  outDir?: string,
+): string {
   if (lines <= budget) return '';
   const ratio = (lines / budget).toFixed(1);
+  // 有 systems/ 的项目，指路比讲道理有用：直接说「去哪个文件」
+  const systemHint = outDir && existsSync(join(outDir, dirname(relative), 'systems'))
+    ? ' This module is split by system: put the new behaviour in the systems/ file that owns it '
+      + '(the project map says which one), and keep the orchestrator as assembly only.'
+    : '';
   if (lines > budget * 2) {
     return `\n[size] ${relative} is now ${lines} lines (${ratio}x the ${budget}-line budget). `
-      + 'Do not add more code here: put the new behaviour in its own script and preload it from this one.';
+      + 'Do not add more code here: put the new behaviour in its own script and preload it from this one.'
+      + systemHint;
   }
   return `\n[size] ${relative} is ${lines} lines, over the ${budget}-line budget. `
-    + 'Prefer moving one cohesive group of functions into its own script before adding more.';
+    + 'Prefer moving one cohesive group of functions into its own script before adding more.'
+    + systemHint;
 }
 
 /** 搜索时跳过的目录：构建产物、依赖、工具链状态都不该出现在结果里 */
@@ -1479,7 +1491,7 @@ export const TOOLS: Tool[] = [
         writeFileSync(path, next, 'utf8');
         const editedRelative = relative(context.outDir, path).replaceAll('\\', '/');
         const editedSize = path.endsWith('.gd')
-          ? oversizedScriptNote(editedRelative, next.split('\n').length, scriptLineBudget(context.env))
+          ? oversizedScriptNote(editedRelative, next.split('\n').length, scriptLineBudget(context.env), context.outDir)
           : '';
         // 改完也要校验，失败就退回原文。
         //
@@ -1529,7 +1541,7 @@ export const TOOLS: Tool[] = [
         writeFileSync(path, content, 'utf8');
         const relativePath = relative(context.outDir, path).replaceAll('\\', '/');
         const sizeNote = path.endsWith('.gd')
-          ? oversizedScriptNote(relativePath, content.split('\n').length, scriptLineBudget(context.env))
+          ? oversizedScriptNote(relativePath, content.split('\n').length, scriptLineBudget(context.env), context.outDir)
           : '';
         if (path.endsWith('.gd')) {
           const checked = await checkGdScript(context, relativePath);
@@ -1847,6 +1859,24 @@ function settingsModelEnv(projectDir: string, workspaceDir?: string): NodeJS.Pro
  * 现在按"结构优先"生成：顶层 → 模块与其入口 → 游戏目录与已有场景 → 建议起点。
  * 总行数封顶 40，宁可少列资产，也要把"该改哪个文件"说清楚。
  */
+/**
+ * 系统文件的一句话职责：取文件里第一个 `##` 注释。
+ *
+ * 这是个硬约定：每个 systems/*.gd 开头必须用一句 `##` 说清自己管什么。
+ * 项目地图靠它告诉 agent「该改哪个文件」，写不清楚就等于没写。
+ */
+function systemPitch(path: string): string {
+  try {
+    const match = /^##\s*(.+)$/m.exec(readFileSync(path, 'utf8'));
+    if (!match) return '';
+    const pitch = match[1].trim();
+    // 地图是给模型看的，一句话够了
+    return pitch.length > 34 ? ` — ${pitch.slice(0, 34)}…` : ` — ${pitch}`;
+  } catch {
+    return '';
+  }
+}
+
 export function projectMap(dir: string): string {
   const skip = new Set(['.godot', '.git', 'node_modules', '.gamedream', 'dist', 'build']);
   const listDir = (path: string): string[] => {
@@ -1889,7 +1919,24 @@ export function projectMap(dir: string): string {
     lines.push('Modules (this game\'s own copies — code to change lives here):');
     for (const id of modules) {
       const entry = entryOf(id);
-      const src = listFile(join(dir, 'modules', id, 'src'), /\.gd$/, 20)
+      const moduleSrc = join(dir, 'modules', id, 'src');
+      // 按系统拆过的模块：直接给出「哪个文件管什么」，比列目录有用得多。
+      //
+      // 现场：agent 每轮都要重新认识项目，改一个 HUD 功能要先翻主文件确认该动哪。
+      // 地图里写清职责，它第一步就能定位到 systems/ 下的那一个文件。
+      const systemsDir = join(moduleSrc, 'systems');
+      const systemFiles = listFile(systemsDir, /\.gd$/, 12);
+      if (systemFiles.length > 0) {
+        lines.push(`  modules/${id}/src: ${entry ? `${entry} (orchestrator)` : '(no entry)'}`);
+        lines.push(`    systems/ (one job per file — change the file that owns it):`);
+        for (const name of systemFiles) {
+          lines.push(`      ${name}${systemPitch(join(systemsDir, name))}`);
+        }
+        const hasYaml = listFile(join(dir, 'modules', id), /^module\.yaml$/, 1).length > 0;
+        if (hasYaml) lines.push('    (+module.yaml)');
+        continue;
+      }
+      const src = listFile(moduleSrc, /\.gd$/, 20)
         .filter((name) => name !== entry)
         .slice(0, 5);
       // 入口排第一位并标出来：只按字母序列，survivor.gd 会被一串 arena_* 挤掉
@@ -2007,7 +2054,10 @@ function systemPrompt(
     'Locate before you read: grep for the symbol/marker you need, outline a large file, then read only those lines.',
     'Never page through a 3000-line script from the top — that is how a run burns 30 steps without changing anything.',
     'Read what you need (2-5 files), then write. The work counts only when files change.',
-    'Keep one script under ~600 lines (one responsibility). If a file is already over budget, put new behaviour in a',
+    'If the project has src/systems/ (the project map lists what each file owns), that is where behaviour lives:',
+    'pick the system that owns the change and edit it. Keep the orchestrator for assembly only — never move another',
+    "system's rules into it, even if the file is short.",
+    'Otherwise keep one script under ~600 lines (one responsibility). If a file is already over budget, put new behaviour in a',
     'new script and preload/instantiate it from the old one — do not keep growing a 3000-line file.',
     'Call finish only when verification passes AND every acceptance item in the request is met.',
     'finish takes {"summary","acceptance":[{"item","evidence"}]}: one entry per acceptance item, evidence names the file/marker/gate that proves it. It is rejected otherwise.',
