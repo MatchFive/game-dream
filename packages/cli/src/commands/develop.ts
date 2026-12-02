@@ -694,6 +694,14 @@ function readArtIndexFile(file: string): ArtIndexFile | undefined {
   }
 }
 
+/**
+ * 单次 read_file 结果的字符预算。
+ *
+ * 必须略小于 loop 的 `MAX_TOOL_OUTPUT`（40k）：那里的截断是"切掉尾巴"，
+ * 而 read_file 的尾巴恰好是"下一段从第几行开始"的指引。切掉它，模型就只能猜 offset。
+ */
+const READ_RESULT_BUDGET = 36_000;
+
 export const TOOLS: Tool[] = [
   {
     name: 'scaffold',
@@ -1049,15 +1057,31 @@ export const TOOLS: Tool[] = [
         const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 1;
         const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(2000, Math.floor(rawLimit)) : 2000;
         const from = offset - 1;
-        const slice = lines.slice(from, from + limit);
-        const body = slice
-          .map((line, index) => `${String(from + index + 1).padStart(4, ' ')}| ${line}`)
-          .join('\n');
-        const header = `lines ${from + 1}-${Math.min(from + slice.length, lines.length)} of ${lines.length}`;
-        const footer = from + slice.length < lines.length
-          ? `\n… ${lines.length - (from + slice.length)} more lines; call read_file again with offset=${from + slice.length + 1}`
+        // 结果必须在**这里**就控制住大小。
+        //
+        // 以前是把行数交给上层 `MAX_TOOL_OUTPUT` 截断：一次要求 2000 行、结果被切在
+        // 40k 字符（实际只到第 1022 行），而写着 "call again with offset=2001" 的
+        // footer 恰好被切掉——模型于是不知道读到哪，只能猜 offset（1020/1350/1550…），
+        // 一个 3482 行的文件读了 15 次。现在按字符累加，读到哪写到哪，footer 永远在。
+        const rows: string[] = [];
+        let chars = 0;
+        for (let index = from; index < lines.length && rows.length < limit; index += 1) {
+          const row = `${String(index + 1).padStart(4, ' ')}| ${lines[index]}`;
+          if (chars + row.length + 1 > READ_RESULT_BUDGET) break;
+          rows.push(row);
+          chars += row.length + 1;
+        }
+        // 单行就超预算（压缩过的一行几千字符）：给这一行本身截断，别回空
+        if (rows.length === 0 && from < lines.length) {
+          rows.push(`${String(from + 1).padStart(4, ' ')}| ${lines[from].slice(0, 2000)}`);
+          chars = rows[0].length;
+        }
+        const end = from + rows.length;
+        const header = `lines ${from + 1}-${end} of ${lines.length}`;
+        const footer = end < lines.length
+          ? `\n… ${lines.length - end} more lines; call read_file again with offset=${end + 1}`
           : '';
-        return { ok: true, output: `${header}\n${body}${footer}` };
+        return { ok: true, output: `${header}\n${rows.join('\n')}${footer}` };
       } catch (error) {
         return { ok: false, output: (error as Error).message };
       }
