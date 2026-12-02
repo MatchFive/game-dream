@@ -494,18 +494,20 @@ describe('AgentLoop finish nudges', () => {
           content: '',
           toolCalls: [{
             id: `c${turn}`,
-            name: 'read_file',
-            arguments: JSON.stringify({ path: `src/f${turn}.gd` }),
+            name: 'todo_write',
+            arguments: JSON.stringify({ items: [{ title: `s${turn}`, status: 'active' }] }),
           }],
           usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
         };
       },
     };
+    // 用 todo_write 推进步数：read_file 会撞上研究硬闸，30 步就被结束，
+    // 那样只能观测到一次收工提醒，测不出"按间隔重提"。
     const tools: HarnessTool<{ value: string }>[] = [{
-      name: 'read_file',
-      description: 'Read',
-      async execute(args) {
-        return { ok: true, output: `lines 1-1 of 1\n  1| ${String(args.path)}` };
+      name: 'todo_write',
+      description: 'Plan',
+      async execute() {
+        return { ok: true, output: '1. [>] x' };
       },
     }];
     const loop = new AgentLoop<{ value: string }>({
@@ -590,25 +592,45 @@ describe('AgentLoop research pressure', () => {
  * 现场：加压提示在第 20/25/30 步各发一次，模型照读不误，一路读到 36 步，
  * 还在 grep 同一个文件的不同关键字。拿不到新内容，它才会去写。
  */
+/**
+ * 研究硬闸：软提示无效时断开信息供给。
+ *
+ * 现场：加压提示在第 20/25/30 步各发一次，模型照读不误，一路读到 36 步，
+ * 还在 grep 同一个文件的不同关键字。拿不到新内容，它才会去写。
+ */
 describe('AgentLoop research block', () => {
-  it('refuses reads after 25 idle steps, but lets it recover after a write', async () => {
+  const makeTools = (): HarnessTool<{ value: string }>[] => [
+    {
+      name: 'todo_write',
+      description: 'Plan',
+      async execute() {
+        return { ok: true, output: '1. [>] x' };
+      },
+    },
+    {
+      name: 'read_file',
+      description: 'Read a page',
+      async execute(args) {
+        return { ok: true, output: `page ${String(args.offset)} of ${String(args.path)}` };
+      },
+    },
+    {
+      name: 'write_file',
+      description: 'Write',
+      async execute() {
+        return { ok: true, output: 'Wrote 3 bytes to game/a.gd (+1 −0 lines)' };
+      },
+    },
+  ];
+
+  const scripted = (name: string, args: Record<string, unknown>) => ({
+    content: '',
+    toolCalls: [{ id: `c_${Math.random().toString(36).slice(2, 8)}`, name, arguments: JSON.stringify(args) }],
+    usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
+  });
+
+  it('closes reads once the gate opens, and ends the turn if it keeps trying', async () => {
     let turn = 0;
-    const tools: HarnessTool<{ value: string }>[] = [
-      {
-        name: 'read_file',
-        description: 'Read a page',
-        async execute(args) {
-          return { ok: true, output: `page ${String(args.offset)} content` };
-        },
-      },
-      {
-        name: 'write_file',
-        description: 'Write',
-        async execute() {
-          return { ok: true, output: 'Wrote 3 bytes to game/a.gd (+1 −0 lines)' };
-        },
-      },
-    ];
     const provider: ModelProvider = {
       name: 'research-block-test',
       async complete() {
@@ -616,19 +638,69 @@ describe('AgentLoop research block', () => {
       },
       async completeChatWithUsage(): Promise<ChatResult> {
         turn += 1;
-        // 前 34 步只读（中途会被连拒 5 次），第 35 步写一次
-        const name = turn === 35 ? 'write_file' : 'read_file';
-        return {
-          content: '',
-          toolCalls: [{
-            id: `c${turn}`,
-            name,
-            arguments: JSON.stringify(name === 'write_file' ? { path: 'game/a.gd', content: 'x' } : { path: 'big.gd', offset: turn * 10 }),
-          }],
-          usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0 },
-        };
+        // 一直读**新**文件：第一批 24 步用计划推进，之后每步一个新文件
+        return scripted(
+          turn <= 24 ? 'todo_write' : 'read_file',
+          turn <= 24
+            ? { items: [{ title: 'x', status: 'active' }] }
+            : { path: `modules/x/src/f${turn}.gd`, offset: 1 },
+        );
       },
     };
+    const loop = new AgentLoop<{ value: string }>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools: makeTools(),
+      context: { value: 'ctx' },
+      maxSteps: 60,
+      stallSteps: 999,
+      noWriteLimit: 999,
+      nativeTools: true,
+      canFinish: () => ({ ok: false }),
+    });
+    const result = await loop.run();
+    const reads = result.session.events.filter(
+      (event) => event.type === 'tool/result' && event.tool === 'read_file',
+    );
+    const blocked = reads.filter((event) => !event.ok);
+    // 第 6 次是"拒满即结束"那次，同样记为 blocked
+    expect(blocked.length).toBe(6);
+    expect(blocked.at(-1)?.content).toContain('reading is closed for this turn');
+    expect(blocked[0].content).toContain('reading is paused');
+    expect(result.stopReason).toBe('no-write');
+    expect(result.stalled).toBe(true);
+    // 第 25 步开闸 + 5 次拒绝 ≈ 第 30 步结束，远小于 60
+    expect(result.steps).toBeLessThanOrEqual(31);
+  });
+
+  it('keeps locate tools available while the gate is closed', async () => {
+    // 硬闸拦"开新战场"，但定位（grep/outline/list_files）是必要动作，给固定额度。
+    // 上一版把定位和阅读混在一起：grep 的 path 是目录，命中不了文件豁免表，
+    // 于是它先把配额烧光，反过来把 read_file 也解封了。
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'locate-budget-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        if (turn <= 24) return scripted('todo_write', { items: [{ title: 'x', status: 'active' }] });
+        // 每次换 pattern，避开同参重复守卫
+        return scripted('grep', { pattern: `sym_${turn}`, path: 'modules/x/src' });
+      },
+    };
+    const tools: HarnessTool<{ value: string }>[] = [
+      ...makeTools(),
+      {
+        name: 'grep',
+        description: 'Search',
+        async execute(args) {
+          return { ok: true, output: `modules/x/src/a.gd:1: ${String(args.pattern)}` };
+        },
+      },
+    ];
     const loop = new AgentLoop<{ value: string }>({
       system: 'system',
       initialUser: 'build',
@@ -642,14 +714,90 @@ describe('AgentLoop research block', () => {
       canFinish: () => ({ ok: false }),
     });
     const result = await loop.run();
+    const greps = result.session.events.filter(
+      (event) => event.type === 'tool/result' && event.tool === 'grep',
+    );
+    // 计数在步末才累加：第 25 步还没过闸线，所以是"1 次免检 + 8 次额度"
+    expect(greps.slice(0, 9).every((event) => event.ok)).toBe(true);
+    expect(greps[9].ok).toBe(false);
+  });
+
+  it('lets a write reset the gate', async () => {
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'research-reset-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        // 24 步计划 → 第 25/26 步读（被拒）→ 第 27 步写 → 之后 lại 读，应当被允许
+        if (turn <= 24) return scripted('todo_write', { items: [{ title: 'x', status: 'active' }] });
+        if (turn === 27) return scripted('write_file', { path: 'game/a.gd', content: 'x' });
+        if (turn > 27) return scripted('read_file', { path: `modules/x/src/n${turn}.gd`, offset: 1 });
+        return scripted('read_file', { path: `modules/x/src/n${turn}.gd`, offset: 1 });
+      },
+    };
+    const loop = new AgentLoop<{ value: string }>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools: makeTools(),
+      context: { value: 'ctx' },
+      maxSteps: 32,
+      stallSteps: 999,
+      noWriteLimit: 999,
+      nativeTools: true,
+      canFinish: () => ({ ok: false }),
+    });
+    const result = await loop.run();
     const reads = result.session.events.filter(
       (event) => event.type === 'tool/result' && event.tool === 'read_file',
     );
-    const blocked = reads.filter((event) => !event.ok && event.content.startsWith('[blocked]'));
-    // 第 26 步起开始拒，连拒 5 次后放行（避免死锁），之后能继续读
-    expect(blocked.length).toBe(5);
-    expect(blocked[0].content).toContain('reading is paused');
-    // 拒够 5 次就放行：后面几步的读必须能成功，否则等于死锁
-    expect(reads.slice(-3).some((event) => event.ok)).toBe(true);
+    // 写完之后的读必须能成功：闸只是"催它动手"，不是永久封锁
+    expect(reads.at(-1)?.ok).toBe(true);
+  });
+
+  it('lets it keep reading a file it already opened, up to the page budget', async () => {
+    let turn = 0;
+    const provider: ModelProvider = {
+      name: 'opened-file-test',
+      async complete() {
+        throw new Error('legacy complete should not be used');
+      },
+      async completeChatWithUsage(): Promise<ChatResult> {
+        turn += 1;
+        // 前 3 步读 big.gd（建立"已开启"），再用计划把 noWriteSteps 顶到 24
+        if (turn <= 3) {
+          return scripted('read_file', { path: 'modules/x/src/big.gd', offset: turn * 400 });
+        }
+        if (turn <= 24) {
+          return scripted('todo_write', { items: [{ title: 'x', status: 'active' }] });
+        }
+        return scripted('read_file', { path: 'modules/x/src/big.gd', offset: turn * 400 });
+      },
+    };
+    const loop = new AgentLoop<{ value: string }>({
+      system: 'system',
+      initialUser: 'build',
+      provider,
+      tools: makeTools(),
+      context: { value: 'ctx' },
+      maxSteps: 32,
+      stallSteps: 999,
+      noWriteLimit: 999,
+      nativeTools: true,
+      canFinish: () => ({ ok: false }),
+    });
+    const result = await loop.run();
+    const reads = result.session.events.filter(
+      (event) => event.type === 'tool/result' && event.tool === 'read_file',
+    );
+    // 已开启文件在硬闸期继续被放行（配额 6 次），不是一开闸就断供
+    const lateReads = reads.slice(3);
+    expect(lateReads[0].ok).toBe(true);
+    expect(lateReads[1].ok).toBe(true);
+    // 配额用尽后才拒
+    expect(lateReads.some((event) => !event.ok)).toBe(true);
   });
 });

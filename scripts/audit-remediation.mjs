@@ -66,8 +66,16 @@ const CHECKS = [
   ['AS48 标记清单注入', 'develop', 'function existingMarkers', 'developTest', 'carries the project map'],
   ['AS48 initialUser 共用', 'develop', 'new AgentSession(system, initialUser)', 'developTest', 'carries the project map'],
   ['AS49 研究硬闸 25 步', 'loop', 'RESEARCH_BLOCK = 25', 'loopTest', 'research block'],
-  ['AS49 硬闸只拒 5 次', 'loop', 'RESEARCH_BLOCK_GRACE = 5', 'loopTest', 'toBe(5)'],
+  ['AS49 硬闸只拒 5 次', 'loop', 'RESEARCH_BLOCK_GRACE = 5', 'loopTest', 'blocked.length).toBe(6)'],
   ['AS49 写入后阈值收紧', 'loop', 'writesThisTurn * 5', 'loopTest', 'research block'],
+  // AS50：硬闸判据细化（定位 vs 阅读、拒满即停、已开启文件豁免）
+  ['AS50 定位额度独立计量', 'loop', 'LOCATE_BUDGET', 'loopTest', 'keeps locate tools available'],
+  ['AS50 只对阅读类限新文件', 'loop', 'READING_TOOLS', 'loopTest', 'already opened'],
+  ['AS50 拒满即结束本轮', 'loop', 'researchGiveUp', 'loopTest', 'reading is closed for this turn'],
+  // AS51：工具摩擦（compose 裁剪、res://、压缩记目录）
+  ['AS51 compose 按模板文件裁剪', 'develop', 'configuredTemplate', 'toolsTest', 'not in the mirror'],
+  ['AS51 res:// 路径归一化', 'develop', "replace(/^res:", 'rollbackTest', 'res:// path form'],
+  ['AS51 压缩记录已列目录', 'session', 'listings', 'sessionTest', 'listing log'],
   ['路径候选', 'develop', 'export function suggestPaths', 'developTest', 'points at the project copy'],
   ['拒写镜像', 'develop', 'function mirrorWriteDenied', 'developTest', 'refuses to write into the kit mirror'],
   ['list_files 标注镜像', 'develop', 'kit mirror — ', 'developTest', 'mirror directory is labelled'],

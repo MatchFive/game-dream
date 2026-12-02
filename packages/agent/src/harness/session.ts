@@ -197,6 +197,13 @@ export class AgentSession {
   private readLog(): string {
     const pending = new Map<string, { name: string; args: Record<string, unknown> }>();
     const ranges = new Map<string, Array<[number, number]>>();
+    /**
+     * 已经列过哪些目录、各有几项。
+     *
+     * 全项目统计里 `list_files` 被调了 823 次，其中 212 次是同参重复——压一次就忘了
+     * 刚列过什么，于是重新列。read_file 有区间记录，目录也得有。
+     */
+    const listings = new Map<string, number>();
     const notes: string[] = [];
     for (const event of this.events) {
       if (event.type === 'assistant/tool_calls') {
@@ -227,6 +234,13 @@ export class AgentSession {
         const hits = /--- (\d+) match/.exec(event.content)?.[1];
         const pattern = String(call.args.pattern ?? '').slice(0, 40);
         if (pattern) notes.push(`grep "${pattern}" → ${hits ?? '?'} hit(s)`);
+      } else if (call?.name === 'list_files') {
+        const dir = path || '.';
+        listings.set(dir, event.content.split('\n').filter((line) => line.trim().length > 0).length);
+      } else if (call?.name === 'glob') {
+        const files = /--- (\d+) file/.exec(event.content)?.[1];
+        const pattern = String(call.args.pattern ?? '').slice(0, 40);
+        if (pattern) notes.push(`glob "${pattern}" → ${files ?? '?'} file(s)`);
       }
     }
     const lines: string[] = [];
@@ -234,6 +248,9 @@ export class AgentSession {
       const shown = list.slice(-3).map(([from, to]) => `${from}-${to}`).join(', ');
       const extra = list.length > 3 ? ` (+${list.length - 3} earlier)` : '';
       lines.push(`- ${path}: lines ${shown}${extra}`);
+    }
+    for (const [dir, count] of [...listings.entries()].slice(-5)) {
+      lines.push(`- listed ${dir}: ${count} entries`);
     }
     for (const note of notes.slice(-4)) lines.push(`- ${note}`);
     if (lines.length === 0) return '';

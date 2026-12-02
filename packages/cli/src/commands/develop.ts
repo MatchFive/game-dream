@@ -315,7 +315,10 @@ function mcpServerNames(options: DevelopOptions): string[] | undefined {
 }
 
 function inside(root: string, relative: string): string {
-  const target = resolve(root, relative);
+  // Godot 的 `res://` 就是项目根，模型会自然这么写（现场 check_script 因此失败一次）。
+  // 在唯一边界处归一化，所有路径工具一起受益；越界检查照旧在解析后做。
+  const normalized = relative.replace(/^res:\/\//, '').replace(/^\.\//, '');
+  const target = resolve(root, normalized);
   const normalizedRoot = resolve(root) + sep;
   if (target !== resolve(root) && !target.startsWith(normalizedRoot)) {
     throw new Error(`path escapes project: ${relative}`);
@@ -1581,7 +1584,12 @@ export const TOOLS: Tool[] = [
     description:
       'Parse one generated GDScript file with Godot --check-only before verify. Use after compose returns.',
     async run(args, context) {
-      const relative = String(args.path ?? '').replaceAll('\\', '/');
+      // 模型很自然会写 Godot 的 `res://` 形式；工具收的是项目相对路径。
+      // 不认这个前缀会让一次正确的调用白白失败一轮（现场第 28 步）。
+      const relative = String(args.path ?? '')
+        .replaceAll('\\', '/')
+        .replace(/^res:\/\//, '')
+        .replace(/^\.\//, '');
       if (!relative.endsWith('.gd')) {
         return { ok: false, output: 'check_script requires a .gd path' };
       }
@@ -1867,10 +1875,31 @@ function scriptedProvider(): ModelProvider {
  *   它**必然**失败（现场全项目 45 次调用、0% 成功）。更糟的是模型会把"compose 失败"
  *   读成"那我直接改镜像里的源码"，于是写出 8 次不生效的改动。
  */
+/**
+ * gamedream.yaml 里 `genre.template` 指定的模板名。
+ *
+ * 只做行匹配，不引 yaml 解析：这里只用它判一个文件在不在。
+ */
+function configuredTemplate(outDir: string): string | undefined {
+  try {
+    const text = readFileSync(join(outDir, 'gamedream.yaml'), 'utf8');
+    return /^[ \t]*template:[ \t]*([\w.-]+)[ \t]*$/m.exec(text)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
 export function selectTools(outDir: string, hasMcp: boolean): Tool[] {
-  const kitMirrorReady =
-    existsSync(join(outDir, '.gamedream', 'modules'))
-    && existsSync(join(outDir, '.gamedream', 'templates'));
+  // compose 只从 `.gamedream/modules` + `.gamedream/templates/<genre.template>` 重新生成。
+  // 光判"目录存在"不够：现场 gamedream.yaml 写的是 `survivor-topdown`，而镜像里只有
+  // `survivor-demo`——两个目录都在，compose 却必然 ENOENT。一次失败就够让模型怀疑
+  // 自己的改动会不会被覆盖，接着去翻模板和镜像（实测第 9/15/19 步都花在这上面）。
+  const template = configuredTemplate(outDir);
+  const templatesDir = join(outDir, '.gamedream', 'templates');
+  const kitMirrorReady = existsSync(join(outDir, '.gamedream', 'modules'))
+    && (template
+      ? existsSync(join(templatesDir, template, 'template.yaml'))
+      : existsSync(templatesDir));
   return TOOLS.filter((tool) => {
     if (tool.name === 'mcp') return hasMcp;
     if (tool.name === 'compose') return kitMirrorReady;

@@ -124,3 +124,31 @@ describe('edit_file rollback', () => {
     expect(readFileSync(target, 'utf8')).toContain('Node2D');
   });
 });
+
+/**
+ * Godot 的 `res://` 就是项目根，模型会自然这么写。
+ *
+ * 现场第 28 步 check_script 传了 `res://modules/.../hud.gd`，工具不认识这个前缀，
+ * 回了一句 "script not found"——一次正确的调用白失败一步。路径归一化放在
+ * `inside()` 这一个边界上，所有路径工具一起受益。
+ */
+describe('res:// path form', () => {
+  it('resolves a res:// script path the same as a project-relative one', async () => {
+    const outDir = project();
+    mkdirSync(join(outDir, 'modules', 'x', 'src'), { recursive: true });
+    writeFileSync(join(outDir, 'modules', 'x', 'src', 'a.gd'), 'extends Node\n', 'utf8');
+    const check = TOOLS.find((tool) => tool.name === 'check_script')!;
+
+    const withScheme = await check.run(
+      { path: 'res://modules/x/src/a.gd' },
+      context(outDir, okGodot),
+    );
+    expect(withScheme.ok).toBe(true);
+
+    const withoutScheme = await check.run(
+      { path: 'modules/x/src/a.gd' },
+      context(outDir, okGodot),
+    );
+    expect(withoutScheme.ok).toBe(true);
+  });
+});

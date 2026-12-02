@@ -109,6 +109,17 @@ function describeGuard(event: { kind: string; tool: string; step: number; refSte
   return `已经拦下第 ${event.step} 步的 ${event.tool}：同样的调用重复太多次，结果不会变。`;
 }
 
+/**
+ * 硬闸期间"定位"类工具可以再用几次。
+ *
+ * 定位（grep/glob/outline/list_files）每次几 KB，是"找到地方"的必要动作；
+ * 阅读（read_file）每次几十 KB。混在一起计量会让定位先把配额烧光。
+ */
+const LOCATE_BUDGET = 8;
+
+/** 会往上下文里灌大段原文的工具：只有它们受"新文件"限制 */
+const READING_TOOLS = new Set(['read_file']);
+
 /** 会产生"新信息"的工具：读了没见过的内容，就算有进展 */
 const INFO_TOOLS = new Set([
   'read_file', 'list_files', 'read_skill', 'search', 'grep', 'glob', 'outline', 'list_art', 'find_art',
@@ -338,6 +349,18 @@ export class AgentLoop<TContext> {
     const seenResults = new Set<string>();
     /** 研究硬闸已经拒了几次（写成功即清零） */
     let researchBlocks = 0;
+    /** 本轮成功读过哪些文件、各读了几次：硬闸用它区分"读完一个文件"和"到处乱翻" */
+    const fileReads = new Map<string, number>();
+    /** 硬闸期间还能做几次"定位"（grep/glob/outline/list_files） */
+    let locateUsed = 0;
+    /** 拒满次数后置位：主循环据此结束本轮 */
+    let researchGiveUp = false;
+    /** 同一个文件在硬闸期间还能继续读几次（一遍读完 3000 行约 4-5 次） */
+    const FILE_READ_PASS = 6;
+    const bumpFileRead = (path: unknown): void => {
+      if (typeof path !== 'string' || path.length === 0) return;
+      fileReads.set(path, (fileReads.get(path) ?? 0) + 1);
+    };
     /** 这一轮写成功过几次：用来收紧下一次的阻断阈值 */
     let writesThisTurn = 0;
     /** 这一轮为什么结束；在 finally 里定稿，随结果带出去 */
@@ -361,17 +384,62 @@ export class AgentLoop<TContext> {
      *
      * 只在"很久没写 + 还没拒够"时拒；拒够次数就放行，宁可让它继续读也不要死锁。
      */
-    const researchBlocked = (tool: string): HarnessToolResult | undefined => {
+    const researchBlocked = (
+      tool: string,
+      args: Record<string, unknown>,
+    ): HarnessToolResult | undefined => {
       if (!READ_ONLY.has(tool)) return undefined;
       const blockAt = Math.max(12, RESEARCH_BLOCK - writesThisTurn * 5);
       if (noWriteSteps < blockAt) return undefined;
-      if (researchBlocks >= RESEARCH_BLOCK_GRACE) return undefined;
+
+      // 拒满次数还不停手，说明提示对它没用——结束这一轮，而不是放行。
+      //
+      // 上一版是"拒够 5 次就放行"，实测代价很大：第 26-27 步的 grep 吃掉了配额，
+      // 之后 read_file 全被放行，39 步零写入磨到手动喊停。既然它是"不听"，就别再喂。
+      if (researchBlocks >= RESEARCH_BLOCK_GRACE) {
+        researchGiveUp = true;
+        return {
+          ok: false,
+          output: '[blocked] reading is closed for this turn: too many steps without an edit. '
+            + 'Ending the turn so the next attempt starts from a written change instead of more reading.',
+        };
+      }
+
+      // 两类读取分开计量，因为代价差一个数量级：
+      //
+      // 1) 定位（grep / glob / outline / list_files）：几 KB，用来"找到地方"，给固定额度；
+      // 2) 阅读（read_file）：几十 KB 原文，只放行"已经把开头读过的那个文件"。
+      //
+      // 上一版把两者混在一起，且只豁免 read_file 的 path。grep 的 path 是**目录**，
+      // 永远命中不了豁免表，于是它先把配额烧光，反过来把 read_file 也解封了。
+      if (!READING_TOOLS.has(tool)) {
+        if (locateUsed < LOCATE_BUDGET) {
+          locateUsed += 1;
+          return undefined;
+        }
+      } else {
+        // 豁免：把**已经开始读的那个文件**读完。
+        //
+        // 硬闸要拦的是"到处开新战场"，不是"把要搬的代码读全"。现场一次重构里，
+        // 它刚 outline 出结构、正要分页读 _build_hud 全文就被拦，只好凭记忆编——
+        // 结果 5 个 HUD 常量里 4 个是编的（HUD_TOP_BAR_HEIGHT 112 写成 40，
+        // HUD_BOTTOM_BAR_RECT 换成了另一套 1280x720 坐标）。搬运类任务里，
+        // 编造的值会静默改变行为，比不写更糟。
+        //
+        // 限额是为了不退化成"无限翻同一个文件"：一遍读完 3000 行约 4-5 次。
+        const path = typeof args.path === 'string' ? args.path : '';
+        const opened = path ? fileReads.get(path) : undefined;
+        if (opened !== undefined && opened < FILE_READ_PASS) return undefined;
+      }
+
       researchBlocks += 1;
       return {
         ok: false,
         output: `[blocked] ${noWriteSteps} steps without a single edit: reading is paused so you actually change the project.\n`
           + 'Do this next: pick the file you have been reading most and make the smallest edit that moves the request forward '
-          + '(edit_file), then run verify. You already have enough context — more reading will not help.',
+          + '(edit_file), then run verify. You already have enough context — more reading will not help.\n'
+          + 'If the task is to move/refactor existing code, read the whole block you are moving first: '
+          + 'paged reads of a file you already opened are never blocked.',
       };
     };
 
@@ -499,11 +567,12 @@ export class AgentLoop<TContext> {
                   });
                 } else if (READ_ONLY.has(call.name)) {
                   // 平时只警告不拦；但"读了几十步还不写"时断开供给
-                  const blocked = researchBlocked(call.name);
+                  const blocked = researchBlocked(call.name, args);
                   if (blocked) {
                     result = blocked;
                   } else {
                     result = await tool.execute(args, options.context);
+                    if (result.ok) bumpFileRead(args.path);
                     const note = readNote();
                     if (note) result = { ...result, output: `${note}\n\n${result.output}` };
                   }
@@ -537,6 +606,7 @@ export class AgentLoop<TContext> {
               wroteThisStep = true;
               researchBlocks = 0;
               writesThisTurn += 1;
+              locateUsed = 0;
             }
           }
           session.record('step/end', steps);
@@ -568,6 +638,11 @@ export class AgentLoop<TContext> {
             break;
           }
           if (noWriteSteps >= noWriteLimit) {
+            stalled = 'no-write';
+            break;
+          }
+          // 拒满次数还在读：结束本轮，不要放行让它磨到步数上限
+          if (researchGiveUp) {
             stalled = 'no-write';
             break;
           }
@@ -608,11 +683,12 @@ export class AgentLoop<TContext> {
             ...(verdict.event.refStep ? { refStep: verdict.event.refStep } : {}),
           });
         } else {
-          const blocked = researchBlocked(action.tool);
+          const blocked = researchBlocked(action.tool, action.args);
           if (blocked) {
             result = blocked;
           } else {
             result = await tool.execute(action.args, options.context);
+            if (result.ok) bumpFileRead(action.args.path);
             const note = readNote();
             if (note) result = { ...result, output: `${note}\n\n${result.output}` };
           }
@@ -640,6 +716,7 @@ export class AgentLoop<TContext> {
           wroteThisStep = true;
           researchBlocks = 0;
           writesThisTurn += 1;
+          locateUsed = 0;
         }
         idleSteps = wroteThisStep || freshThisStep ? 0 : idleSteps + 1;
         noWriteSteps = wroteThisStep ? 0 : noWriteSteps + 1;
@@ -681,6 +758,10 @@ export class AgentLoop<TContext> {
           break;
         }
         if (noWriteSteps >= noWriteLimit) {
+          stalled = 'no-write';
+          break;
+        }
+        if (researchGiveUp) {
           stalled = 'no-write';
           break;
         }

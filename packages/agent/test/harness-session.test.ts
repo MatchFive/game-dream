@@ -217,3 +217,45 @@ describe('AgentSession read log', () => {
     expect(compact).toContain('4 hit(s)');
   });
 });
+
+/**
+ * 压缩也要留下"列过哪些目录"。
+ *
+ * 全项目统计：`list_files` 823 次，其中 212 次同参重复。压一次就忘了刚列过什么，
+ * 于是重新列——和 read_file 反复重读是同一个病。
+ */
+describe('AgentSession listing log', () => {
+  it('keeps which directories were listed', () => {
+    const session = new AgentSession('system', '拆 HUD');
+    session.appendAssistantToolCalls('', [{
+      id: 'l1',
+      name: 'list_files',
+      arguments: JSON.stringify({ path: 'modules/system.survivor/src' }),
+    }]);
+    session.appendTool('survivor.gd\nhud.gd\narena.gd', 'list_files', true, 'l1');
+    session.appendAssistantToolCalls('', [{
+      id: 'l2',
+      name: 'glob',
+      arguments: JSON.stringify({ pattern: '**/*.gd' }),
+    }]);
+    session.appendTool('a.gd\nb.gd\n--- 2 file(s)', 'glob', true, 'l2');
+    // compact 要求消息数 > 8
+    for (let index = 0; index < 4; index += 1) {
+      session.appendAssistantToolCalls('', [{
+        id: `r${index}`,
+        name: 'read_file',
+        arguments: JSON.stringify({ path: `modules/x/p${index}.gd`, limit: 50 }),
+      }]);
+      session.appendTool('lines 1-50 of 50', 'read_file', true, `r${index}`);
+    }
+    session.appendAssistant('x'.repeat(2000));
+
+    expect(session.compact(200)).toBe(true);
+    const compact = JSON.stringify(
+      session.events.filter((event) => event.type === 'session/compact').at(-1),
+    );
+    expect(compact).toContain('listed modules/system.survivor/src: 3 entries');
+    expect(compact).toContain('glob');
+    expect(compact).toContain('2 file(s)');
+  });
+});
