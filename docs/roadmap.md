@@ -120,7 +120,7 @@
 
 | ID | 事项 | 验收标准 | 状态 |
 |---|---|---|---|
-| AS39 | 空转治理：读预算改为**只警告不拦截**（内容照给）；新增空转早停（连续 30 步无成功写入 → `turn/end reason=stalled`、界面「空转早停」）；`todo_write` 不再重置空转计数（现场靠它刷了 21 次预算）；`turn/end` / `report` 带 `stopReason` | 连续 12 步读不同文件全部返回内容且第 10 步起带 `[warning]`；连续多步只读不写 → `stalled=true`；读+todo+读 仍累加 | Done |
+| AS39 | 空转治理：读预算改为**只警告不拦截**（内容照给）；新增停滞早停（`stalled`＝连续 30 步无**新信息**；`no-write`＝连续 80 步无写入）；`todo_write` 不再重置计数（现场靠它刷了 21 次预算）；`turn/end` / `report` 带 `stopReason`。**12-02 修正**：首版按「30 步无写入」判定，误杀了分页读 3482 行文件的正常探索（实测该轮 30 步 `maxIdle=1`、43 个不同结果） | 连续 12 步读不同文件全部返回内容且第 10 步起带 `[warning]`；连续多步只读不写 → `stalled=true`；读+todo+读 仍累加 | Done |
 | AS40 | 路径与镜像：`read_file`/`edit_file` 的 `not a file` 带**最近候选路径**（镜像前缀自动换真身）；写工具**拒绝** `.gamedream/modules`、`.gamedream/templates` 并给出 `modules/<id>/` 真实路径；`scaffold` noop 顺手从 skill kit 补回缺失镜像（compose 不再永久 ENOENT）；`compose` 缺镜像时给可操作报错 | 读镜像路径能拿到真身；镜像写入被拒且文件确实未创建；镜像缺失时 scaffold 后 compose 可用 | Done |
 | AS41 | 上下文与重跑：`compact` 从 events 合成**工作日志**（改过哪些文件 +a −b、最近 gate、当前计划）；`retry` 用 `previousRoundHandoff` 把上一轮改动与停止原因写进 prompt，并要求优先改已有文件；收工提醒由"只发一次"改为按间隔重提（实测 8 轮闸门全过却只调 3 次 finish） | 压缩后仍能看到已改文件与计划；重跑 prompt 含上一轮文件清单；长轮次出现 ≥2 次 finish 提醒 | Done |
 | AS42 | 执行分析体系：`packages/studio/src/agent-metrics.ts` 汇总工具成功率、空转分类、有效 vs 镜像写入、首改步数、结局、闸门，输出按严重度排序的诊断；入口 `gamedream report`（`--request/--limit/--json`，high 项退出码 4）、`GET /api/agent/metrics`、舞台「分析」页签；同时修 `SessionTranscript.changes`（流水截断导致 8 个文件报成 1 个） | 三处入口同一套口径；报告能复算出基线数字；截断不影响统计并显式标注 | Done |

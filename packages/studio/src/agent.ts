@@ -221,7 +221,10 @@ function describeFailure(report: AgentReport | undefined, maxSteps?: number): st
   const steps = report?.steps ?? 0;
   // 空转早停要先说清楚：它和"步数用尽"是两种病，治法不一样
   if (report?.reason === 'stalled') {
-    return `空转早停：连续多步没有改动任何文件（第 ${steps} 步停下）`;
+    return `原地打转：连续多步没有拿到新信息（第 ${steps} 步停下）`;
+  }
+  if (report?.reason === 'no-write') {
+    return `只看不改：读了很久没动一行代码（第 ${steps} 步停下）`;
   }
   if (maxSteps && steps >= maxSteps) {
     return `步数熔断：${steps}/${maxSteps} 步用完还没收工`;

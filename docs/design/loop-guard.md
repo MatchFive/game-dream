@@ -196,8 +196,11 @@ resultFingerprint = sha1(normalize(output))     // 只看内容，不拼 tool/ar
    扣住信息不会让模型写出正确代码，只会把步数烧在试探上。
    现在的做法：**只警告不拦截**（内容照给，结果头加一行 warning），
    并由"连续 N 步没有改动"承担真正的止损（见 2）。
-2. **没有停滞判定**：一路被拒也要磨到 400 步。现在连续 30 步没有任何成功写入
-   就提前结束，`turn/end` 记 `reason: 'stalled'`，界面显示"空转早停"。
+2. **没有停滞判定**：一路被拒也要磨到 400 步。现在有两条闸（2026-12-02 修正过口径）：
+   - `stalled`：连续 30 步**没有拿到新信息**（工具结果指纹都见过）→ 原地打转；
+   - `no-write`：连续 80 步**没有写入**，哪怕每步都在读新内容 → 只看不改。
+   第一版只有一条"连续 30 步没有写入"，上线当晚就误杀了一轮：模型在分页读一个
+   3482 行的文件，30 步全有信息增量，却被判成空转。**探索不是空转**——重复才是。
 3. **镜像目录被当成源码**：`.gamedream/modules` / `.gamedream/templates` 是 kit 镜像，
    `compose` 只从镜像重新生成；镜像在当前工程里还缺着，于是 compose 12 次 ENOENT，
    模型把它读成"我应该直接改镜像里的文件"，8 次成功写入全打在那里，游戏零变化。
@@ -221,7 +224,8 @@ resultFingerprint = sha1(normalize(output))     // 只看内容，不拼 tool/ar
 | 场景 | 期望 |
 | --- | --- |
 | 连续 12 步读不同文件 | 全部返回内容；第 10 步起结果头带 `[warning]`，`ok` 仍为 true |
-| 连续多步只读不写 | 达到 `stallSteps` 即停，`reason=stalled`、`stalled=true` |
+| 反复读到同一内容 | 达到 `stallSteps` 即停，`reason=stalled`、`stalled=true` |
+| 一直读新内容但不写 | 达到 `noWriteLimit` 才停，`reason=no-write` |
 | 读 + `todo_write` + 读 | 不算进展，空转计数继续累加 |
 | 读 `.gamedream/modules/x/src/y.gd`（不存在） | 错误里给出 `modules/x/src/y.gd` |
 | 写 `.gamedream/modules/...` | 拒绝，且文件真的没被创建 |
@@ -233,7 +237,7 @@ resultFingerprint = sha1(normalize(output))     // 只看内容，不拼 tool/ar
 本文回答"**怎么防止它空转**"，[`agent-metrics.md`](agent-metrics.md) 回答"**怎么知道它还在空转**"。
 
 - 本文的每个守卫都应该在分析报告里有一个对应读数：`dup-call` → 空转分类 `dupCall`；
-  读预算 → `readBudget`；空转早停 → 结局 `stalled`。
+  读预算 → `readBudget`；原地打转 → 结局 `stalled`；只看不改 → 结局 `no-write`。
 - 分析报告里 `dupCall` / `readBudget` 占比下降，才说明守卫改对了；单看某一轮"没停"不算。
 - 报告里出现新的失败分类（`waste` 里 `other` 变多），先看样本，再决定是加守卫还是加错误提示。
 

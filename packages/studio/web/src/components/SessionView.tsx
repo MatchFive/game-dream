@@ -31,6 +31,7 @@ export function SessionView({ data, footer }: { data?: SessionTranscript; footer
     if (turn.finished) return { text: t('studio.turnFinished'), tone: 'ok' as const };
     if (turn.reason === 'max-steps') return { text: t('studio.turnMaxSteps'), tone: 'warn' as const };
     if (turn.reason === 'stalled') return { text: t('studio.turnStalled'), tone: 'warn' as const };
+    if (turn.reason === 'no-write') return { text: t('studio.turnNoWrite'), tone: 'warn' as const };
     if (turn.reason === 'budget') return { text: t('studio.turnBudget'), tone: 'warn' as const };
     return { text: t('studio.turnStopped'), tone: 'warn' as const };
   }, [turn, t]);
