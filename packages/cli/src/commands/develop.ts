@@ -30,7 +30,7 @@ import {
   type ProviderKind,
 } from '@gamedream/agent';
 import { composeProject, copyPath } from '@gamedream/core';
-import { detectGodot, runCommand, type CommandRunner } from '@gamedream/godot';
+import { checkScript, detectGodot, runCommand, type CommandRunner } from '@gamedream/godot';
 import { verifyCommand, type VerifyReport } from './verify.js';
 import {
   McpRegistry,
@@ -391,24 +391,10 @@ async function checkGdScript(
 ): Promise<{ ok: boolean; output: string }> {
   const godot = await detectGodot({ env: context.env, runner: context.runner });
   if (!godot) return { ok: false, output: 'Godot 4.4+ not found' };
-  const runner = context.runner ?? runCommand;
-  const result = await runner.run(
-    godot.bin,
-    [
-      '--headless',
-      '--path',
-      context.outDir,
-      '--check-only',
-      '--script',
-      `res://${relative}`,
-    ],
-    { timeoutMs: 60_000 },
-  );
-  const output = `${result.stdout}\n${result.stderr}`.trim();
-  const failed =
-    result.exitCode !== 0 ||
-    /parse error|script error|failed to load script/i.test(output);
-  return { ok: !failed, output: output || `exit ${result.exitCode}` };
+  // 参数与判据在 @gamedream/godot 里只有一份：Studio 取消后查"项目有没有被改坏"
+  // 走的也是它，两处不一致就会出现"agent 说没问题、界面说坏了"。
+  const checked = await checkScript(context.outDir, relative, godot, context.runner);
+  return { ok: checked.ok, output: checked.output };
 }
 
 /**
@@ -1801,6 +1787,57 @@ export const TOOLS: Tool[] = [
         ? `new marker(s) not declared in game/game.manifest.json acceptance.markers: `
           + `${undeclared.join(' ')} — add them there so later runs treat them as acceptance points.`
         : '';
+      /**
+       * 连续几趟都没跑出新标记时，说清"再跑没用"。
+       *
+       * 现场：为了一个不肯出现的标记，一轮里跑了 6 次 run_game（300/900/1200/1500/2200/3000 帧），
+       * 帧数越调越大，标记集合一模一样；间隙里还在改 autoplay 走位、调敌人伤害，想让标记"跑出来"。
+       * 帧数不是变量：真触发不了，要么代码路径没执行（修代码），要么规则本身不可达（写进 finish）。
+       * 这条提示只说事实（连续 N 趟没有新标记），并把"改玩法凑标记"点名为错误做法。
+       */
+      const progressFile = join(context.outDir, '.gamedream', 'marker-progress.json');
+      let progress = { best: [] as string[], runsWithoutNew: 0, frames: [] as number[] };
+      try {
+        const parsed = JSON.parse(readFileSync(progressFile, 'utf8')) as {
+          best?: unknown;
+          runsWithoutNew?: unknown;
+          frames?: unknown;
+        };
+        progress = {
+          best: Array.isArray(parsed.best) ? parsed.best.map(String) : [],
+          runsWithoutNew: Number(parsed.runsWithoutNew ?? 0) || 0,
+          frames: Array.isArray(parsed.frames) ? parsed.frames.map(Number).filter(Number.isFinite) : [],
+        };
+      } catch {
+        progress = { best: [], runsWithoutNew: 0, frames: [] };
+      }
+      const best = new Set(progress.best);
+      const grew = markers.some((marker) => !best.has(marker));
+      // 跑崩的那趟不算"没有新标记"：那是另一类问题（先修崩溃）
+      const runsWithoutNew = result.exitCode === 0
+        ? (grew ? 0 : progress.runsWithoutNew + 1)
+        : progress.runsWithoutNew;
+      const framesSeen = [...progress.frames, frames].slice(-4);
+      try {
+        mkdirSync(dirname(progressFile), { recursive: true });
+        writeFileSync(
+          progressFile,
+          JSON.stringify(
+            { best: [...new Set([...progress.best, ...markers])], runsWithoutNew, frames: framesSeen },
+            null,
+            2,
+          ),
+          'utf8',
+        );
+      } catch {
+        // 记不进去不影响这次运行
+      }
+      const staleNote = runsWithoutNew >= 3
+        ? `${runsWithoutNew} runs in a row produced no new marker (frames ${framesSeen.join('/')}). `
+          + 'More frames will not change that: either the code path that should print the missing marker '
+          + 'never runs (fix that code), or the stated rules make it unreachable — say so in finish with what '
+          + 'you measured. Do not change gameplay, autoplay/targeting, spawn rates or damage to force a marker.'
+        : '';
       try {
         mkdirSync(dirname(markerFile), { recursive: true });
         writeFileSync(
@@ -1819,6 +1856,7 @@ export const TOOLS: Tool[] = [
           `markers (${markers.length}): ${markers.join(' ') || '(none)'}`,
           ...(comparison ? [comparison] : []),
           ...(undeclaredNote ? [undeclaredNote] : []),
+          ...(staleNote ? [staleNote] : []),
           'stdout tail:',
           tail || '(no output)',
           stderrTail ? `stderr tail:\n${stderrTail}` : '',
@@ -2054,6 +2092,13 @@ function systemPrompt(
     'Locate before you read: grep for the symbol/marker you need, outline a large file, then read only those lines.',
     'Never page through a 3000-line script from the top — that is how a run burns 30 steps without changing anything.',
     'Read what you need (2-5 files), then write. The work counts only when files change.',
+    'Do not invent mechanics the request did not ask for. If an acceptance condition cannot be met under the stated',
+    'rules, say so in finish (what you tried, why it cannot happen) instead of adding new systems, constants, or',
+    'damage sources to force it. A marker that only fires because you invented a new attack is not a passing feature.',
+    'Do not retune the game to make a marker fire either: no rewritten autoplay/targeting, no faster spawns, no',
+    'bigger damage. Measure first if you need proof (a temporary print, one run_game), then report it — "X cannot',
+    'happen because Y" is a good, complete answer. Breaking the demo (G3 fails) while chasing a marker is a failure,',
+    'not a partial pass.',
     'If the project has src/systems/ (the project map lists what each file owns), that is where behaviour lives:',
     'pick the system that owns the change and edit it. Keep the orchestrator for assembly only — never move another',
     "system's rules into it, even if the file is short.",
